@@ -5233,6 +5233,45 @@ bool has_model_part(const Slic3r::ModelObject& object)
                        [](const Slic3r::ModelVolume* volume) { return volume->is_model_part(); });
 }
 
+// TriangleMeshDeal::smooth_triangle_mesh() hands the mesh to igl::loop()
+// without the validation its TODO leaves open, and igl::loop() reads and
+// writes past its arrays on a mesh it does not expect: it sizes the vertex
+// adjacency by the highest vertex a triangle uses but walks every vertex, and
+// the sorted adjacency assumes that no triangle repeats a vertex and no edge
+// joins more than two triangles (Crashlytics 68777e90). Unused vertices are
+// dropped here, which changes no shape; any other such mesh is not ok, for
+// which upstream already says the mesh contains errors and needs a repair.
+Slic3r::TriangleMesh smooth_checked_mesh(const Slic3r::TriangleMesh& mesh, bool& ok)
+{
+    indexed_triangle_set its = mesh.its;
+    Slic3r::its_compactify_vertices(its);
+    std::vector<std::uint64_t> edges;
+    edges.reserve(its.indices.size() * 3);
+    for (const stl_triangle_vertex_indices& face : its.indices) {
+        for (int i = 0; i < 3; ++i) {
+            const auto a = std::uint32_t(face(i));
+            const auto b = std::uint32_t(face((i + 1) % 3));
+            if (a == b) {
+                ok = false;
+                return {};
+            }
+            edges.push_back(std::uint64_t(std::min(a, b)) << 32 | std::max(a, b));
+        }
+    }
+    std::sort(edges.begin(), edges.end());
+    for (std::size_t i = 2; i < edges.size(); ++i) {
+        if (edges[i] == edges[i - 2]) {
+            ok = false;
+            return {};
+        }
+    }
+    if (its.indices.empty()) {
+        ok = false;
+        return {};
+    }
+    return Slic3r::TriangleMeshDeal::smooth_triangle_mesh(Slic3r::TriangleMesh(std::move(its)), ok);
+}
+
 // fix_model_with_cgal_gui() of FixModelByCgal.cpp without its progress
 // dialog: the volume at volume_idx, or every volume for -1, split into its
 // shells, the shells that are not solids dropped, and every open mesh
@@ -6085,7 +6124,7 @@ ImportedModels edit_object(
             bool has_show_smooth_mesh_error_dlg = false;
             const auto smooth = [&](Slic3r::ModelVolume* mv) {
                 bool ok;
-                auto result_mesh = Slic3r::TriangleMeshDeal::smooth_triangle_mesh(mv->mesh(), ok);
+                auto result_mesh = smooth_checked_mesh(mv->mesh(), ok);
                 if (ok) {
                     const std::optional<Slic3r::TriangleSelector::SavedPainting> saved_painting =
                         keep_painting ? mv->save_painting() : std::optional<Slic3r::TriangleSelector::SavedPainting>{};

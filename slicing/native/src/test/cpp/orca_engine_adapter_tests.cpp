@@ -5554,6 +5554,65 @@ TEST_CASE("Subdivision mesh gives every triangle four, and the object rests on t
     CHECK(copy.box_center[2] == Catch::Approx(copy.size_z / 2).margin(1e-4));
 }
 
+TEST_CASE("Subdivision mesh takes a mesh with unused vertices, and refuses one with an edge of four triangles", "[Adapter][Edit]")
+{
+    require_engine();
+    const auto smooth = [](const std::string& name, const std::string& obj_text) {
+        const std::string obj = device_dir + "/tmp/import/" + name + ".obj";
+        write_text(obj, obj_text);
+        const orca::ImportedModels imported = orca::import_model(obj, k2_plus_profiles(), {}, import_prefix(name), {});
+        INFO(imported.message);
+        REQUIRE(imported.objects.size() == 1);
+        REQUIRE(imported.objects.front().instances.front().open_edges == 0);
+        return orca::edit_object({plate_object_of(imported.objects.front())}, 0, orca::ObjectEdit::smooth_mesh, -1, k2_plus_profiles(),
+                                 import_prefix(name + "-smoothed"), {});
+    };
+
+    // A vertex no triangle uses, last: igl::loop() read past its adjacency (Crashlytics 68777e90).
+    const orca::ImportedModels unused = smooth("smooth-unused-vertex", cube_obj(20.0) + "v 50 50 50\n");
+    INFO(unused.message);
+    REQUIRE(unused.status == orca::SceneStatus::success);
+    REQUIRE(unused.objects.size() == 1);
+    CHECK(unused.objects.front().instances.front().facet_count == 48);
+    CHECK(unused.notices.empty());
+
+    // Two cubes on one edge, which four triangles share: the mesh error upstream shows, the mesh as it was.
+    std::vector<std::string> vertices;
+    std::string faces;
+    for (const std::string& cube : {cube_obj(20.0), cube_obj_at(20.0, 20.0, 20.0, 0.0)}) {
+        std::vector<std::size_t> index;
+        std::istringstream lines(cube);
+        for (std::string line; std::getline(lines, line);) {
+            if (line.rfind("v ", 0) == 0) {
+                const auto found = std::find(vertices.begin(), vertices.end(), line);
+                index.push_back(std::size_t(found - vertices.begin()) + 1);
+                if (found == vertices.end()) {
+                    vertices.push_back(line);
+                }
+            } else if (line.rfind("f ", 0) == 0) {
+                std::istringstream corners(line.substr(2));
+                faces += "f";
+                for (std::size_t corner = 0; corners >> corner;) {
+                    faces += " " + std::to_string(index[corner - 1]);
+                }
+                faces += "\n";
+            }
+        }
+    }
+    REQUIRE(vertices.size() == 14);
+    std::string shared;
+    for (const std::string& vertex : vertices) {
+        shared += vertex + "\n";
+    }
+    const orca::ImportedModels refused = smooth("smooth-shared-edge", shared + faces);
+    INFO(refused.message);
+    REQUIRE(refused.status == orca::SceneStatus::success);
+    REQUIRE(refused.objects.size() == 1);
+    CHECK(refused.objects.front().instances.front().facet_count == 24);
+    REQUIRE(refused.notices.size() == 1);
+    CHECK(refused.notices.front().id == "smooth_mesh_error");
+}
+
 TEST_CASE("Mesh boolean makes one mesh of the object and its copies, its negative volumes taken out", "[Adapter][Edit]")
 {
     require_engine();
