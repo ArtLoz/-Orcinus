@@ -1,0 +1,14 @@
+<en-US>
+Fixed several crashes:
+- Split to parts, Fix model and Subdivision mesh on models with flat or damaged pieces.
+- Measuring, when a measurement could not be shown on screen.
+- Opening a model file that another app was still downloading or had moved to the trash.
+- Tapping Back twice quickly on a settings page.
+</en-US>
+<ru-RU>
+Исправлено несколько вылетов:
+- «Разделить на части», «Починить модель» и «Сгладить сетку» на моделях с плоскими или повреждёнными кусками.
+- Измерение, когда результат нельзя было показать на экране.
+- Открытие файла модели, который другое приложение ещё скачивало или переместило в корзину.
+- Быстрое двойное нажатие «Назад» на странице настроек.
+</ru-RU>
