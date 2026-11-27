@@ -128,6 +128,55 @@ orca_exclude_sources(
 )
 list(TRANSFORM libslic3r_sources PREPEND "${LIBSLIC3R_DIR}/")
 
+# Fixes OrcaSlicer made after the submodule's version, each a patch over one
+# libslic3r source (patches/libslic3r-*.patch, paths relative to
+# src/libslic3r, see README.md). The file is copied into the build tree with
+# LF line endings, patched there and compiled instead of the upstream one; its
+# includes still resolve through LIBSLIC3R_DIR. The copy is redone whenever
+# the upstream file or the patch changes, and a patch that no longer applies
+# stops the configure: OrcaSlicer has the fix, and the patch goes.
+find_package(Git REQUIRED)
+set(LIBSLIC3R_PATCHED_DIR "${CMAKE_CURRENT_BINARY_DIR}/libslic3r-patched")
+function(orca_patch_libslic3r_source source patch)
+    set(upstream "${LIBSLIC3R_DIR}/${source}")
+    set(patched "${LIBSLIC3R_PATCHED_DIR}/${source}")
+    get_filename_component(patch_name "${patch}" NAME)
+    file(READ "${upstream}" content)
+    string(REPLACE "\r\n" "\n" content "${content}")
+    file(READ "${patch}" patch_text)
+    string(REPLACE "\r\n" "\n" patch_text "${patch_text}")
+    string(SHA256 stamp "${content}${patch_text}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${upstream}" "${patch}")
+    set(stamp_file "${patched}.stamp")
+    set(previous_stamp "")
+    if(EXISTS "${stamp_file}")
+        file(READ "${stamp_file}" previous_stamp)
+    endif()
+    if(NOT previous_stamp STREQUAL stamp)
+        file(WRITE "${patched}" "${content}")
+        file(WRITE "${LIBSLIC3R_PATCHED_DIR}/${patch_name}" "${patch_text}")
+        # The ceiling keeps git from treating the copy as part of this repository.
+        execute_process(
+            COMMAND "${CMAKE_COMMAND}" -E env "GIT_CEILING_DIRECTORIES=${CMAKE_CURRENT_BINARY_DIR}"
+                "${GIT_EXECUTABLE}" apply --verbose "${LIBSLIC3R_PATCHED_DIR}/${patch_name}"
+            WORKING_DIRECTORY "${LIBSLIC3R_PATCHED_DIR}"
+            RESULT_VARIABLE patch_result
+        )
+        if(NOT patch_result EQUAL 0)
+            message(FATAL_ERROR "patches/${patch_name} does not apply to ${upstream}; remove it if OrcaSlicer already has the fix")
+        endif()
+        file(WRITE "${stamp_file}" "${stamp}")
+    endif()
+    list(FIND libslic3r_sources "${upstream}" index)
+    if(index EQUAL -1)
+        message(FATAL_ERROR "patches/${patch_name}: ${source} is no longer a libslic3r source")
+    endif()
+    list(REMOVE_AT libslic3r_sources ${index})
+    list(INSERT libslic3r_sources ${index} "${patched}")
+    set(libslic3r_sources "${libslic3r_sources}" PARENT_SCOPE)
+endfunction()
+orca_patch_libslic3r_source(Model.cpp "${CMAKE_CURRENT_LIST_DIR}/patches/libslic3r-model-volume-split.patch")
+
 orca_read_cmake_list("${LIBSLIC3R_CMAKE}" "add_library\\(libslic3r_cgal STATIC" libslic3r_cgal_sources)
 list(TRANSFORM libslic3r_cgal_sources PREPEND "${LIBSLIC3R_DIR}/")
 
@@ -197,7 +246,6 @@ target_precompile_headers(libslic3r PRIVATE "${LIBSLIC3R_DIR}/pchheader.hpp")
 # there (patches/libvgcode-opengl-es.patch, see README.md). The copy is redone
 # whenever the upstream sources or the patch change.
 # ---------------------------------------------------------------------------
-find_package(Git REQUIRED)
 set(LIBVGCODE_UPSTREAM_DIR "${LIBDIR}/libvgcode")
 set(LIBVGCODE_PATCH "${CMAKE_CURRENT_LIST_DIR}/patches/libvgcode-opengl-es.patch")
 # The copy lies in libvgcode/ of its own folder, so that code including

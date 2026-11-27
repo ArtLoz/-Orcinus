@@ -5224,9 +5224,8 @@ bool is_not_3dimensional_part(const Slic3r::TriangleMesh& mesh)
     return false;
 }
 
-// Whether the object still has a solid part. The repair and
-// ModelVolume::split() drop the volumes that are not solids (flat or empty
-// shells, and volumes without a convex hull), so an object made of such
+// Whether the object still has a solid part. The repair drops the volumes
+// that are not solids (flat or empty shells), so an object made of such
 // shells alone is left without one, or without any volume at all.
 bool has_model_part(const Slic3r::ModelObject& object)
 {
@@ -6016,14 +6015,6 @@ ImportedModels edit_object(
                 break;
             }
             volume->split(unsigned(std::max<std::size_t>(profiles.filaments.size(), 1)), keep_painting);
-            // Deviation: the split drops its flat pieces, and of a part made of
-            // them alone upstream keeps an object without a solid part; here
-            // the object stays as it was.
-            if (!has_model_part(*object)) {
-                dialogs.inform("split_failed", {detail::ui_text("The selected object couldn't be split."), detail::ui_text("\n\n"),
-                                                detail::ui_text("The volume of the object is zero")});
-                break;
-            }
             object->input_file.clear();
             edited.push_back(object);
             break;

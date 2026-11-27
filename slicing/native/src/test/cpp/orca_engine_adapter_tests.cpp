@@ -5458,6 +5458,37 @@ TEST_CASE("Fix model closes an open mesh with CGAL", "[Adapter][Edit]")
     CHECK(fixed.notices.front().text.front().msgid == "Following model object has been repaired");
 }
 
+TEST_CASE("Split to parts drops a flat shell, even the one the volume keeps", "[Adapter][Edit]")
+{
+    require_engine();
+    // A 20 mm cube and a flat 10 mm square beside it, the square's faces
+    // first, so that the first piece of the split, which the volume itself
+    // becomes, is the flat one.
+    std::string vertices;
+    std::string cube_faces;
+    std::istringstream cube(cube_obj(20.0));
+    for (std::string line; std::getline(cube, line);) {
+        (line.rfind("v ", 0) == 0 ? vertices : cube_faces) += line + "\n";
+    }
+    const std::string obj = device_dir + "/tmp/import/cube-and-square.obj";
+    write_text(obj, vertices + "v 30 0 10\nv 40 0 10\nv 40 10 10\nv 30 10 10\nf 9 10 11\nf 9 11 12\n" + cube_faces);
+    const orca::ImportedModels imported = orca::import_model(obj, k2_plus_profiles(), {}, import_prefix("cube-and-square"), {});
+    INFO(imported.message);
+    REQUIRE(imported.objects.size() == 1);
+    REQUIRE(imported.objects.front().volume_splittable);
+
+    // OrcaSlicer 2.4.2 deleted the volume itself here and read it after
+    // (Crashlytics 489cae1a); patches/libslic3r-model-volume-split.patch.
+    const orca::ImportedModels split = orca::edit_object({plate_object_of(imported.objects.front())}, 0, orca::ObjectEdit::split_to_parts,
+                                                         -1, k2_plus_profiles(), import_prefix("cube-and-square-parts"), {});
+    INFO(split.message);
+    REQUIRE(split.status == orca::SceneStatus::success);
+    REQUIRE(split.objects.size() == 1);
+    CHECK(split.objects.front().parts.empty());
+    CHECK(split.objects.front().instances.front().facet_count == 12);
+    CHECK(split.objects.front().instances.front().size_x == Catch::Approx(20.0));
+}
+
 TEST_CASE("Fix model of a flat mesh fails and leaves the object as it was", "[Adapter][Edit]")
 {
     require_engine();
