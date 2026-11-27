@@ -7,6 +7,8 @@ import app.orcinus.shadow.render.scene.math.Vec3
 import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class OrcaCameraTest {
@@ -37,6 +39,19 @@ class OrcaCameraTest {
         assertEquals(45.0, camera.zenit, 1e-6)
         // The plate's 350 mm width with the margin fills the narrower side.
         assertEquals(1000.0 / (350.0 * 1.25), camera.zoom, 1e-9)
+    }
+
+    @Test
+    fun aPointWithoutAPlaceOnTheScreenProjectsToNothing() {
+        val camera = OrcaCamera()
+        camera.setViewport(1000, 2000)
+        camera.selectPlateView()
+        camera.zoomToBox(plate, 1.25)
+        camera.applyProjection(plate)
+
+        assertNotNull(camera.project(Vec3(175.0, 175.0, 0.0)))
+        // A measurement with NaN coordinates, whose label crashed the layout (Crashlytics 18322af3).
+        assertNull(camera.project(Vec3(Double.NaN, 175.0, 0.0)))
     }
 
     @Test

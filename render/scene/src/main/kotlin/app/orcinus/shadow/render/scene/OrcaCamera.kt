@@ -269,14 +269,21 @@ internal class OrcaCamera {
         return Line3(unproject(0.0) ?: return null, unproject(1.0) ?: return null)
     }
 
-    /** The point of the viewport, in pixels from the top left, that [point] projects to; null behind the eye. */
+    /**
+     * The point of the viewport, in pixels from the top left, that [point]
+     * projects to; null behind the eye, and null when it has no place on the
+     * screen: a measurement can come with NaN coordinates, which OrcaSlicer
+     * hands to ImGui as they are, while Compose cannot place them.
+     */
     fun project(point: Vec3): Pair<Double, Double>? {
         val m = Matrix4.multiply(projectionMatrix, viewMatrix.elements())
         val w = m[3] * point.x + m[7] * point.y + m[11] * point.z + m[15]
-        if (w <= 0.0) return null
+        if (!(w > 0.0)) return null
         val ndcX = (m[0] * point.x + m[4] * point.y + m[8] * point.z + m[12]) / w
         val ndcY = (m[1] * point.x + m[5] * point.y + m[9] * point.z + m[13]) / w
-        return Pair((ndcX + 1.0) * 0.5 * viewportWidth, viewportHeight - (ndcY + 1.0) * 0.5 * viewportHeight)
+        val x = (ndcX + 1.0) * 0.5 * viewportWidth
+        val y = viewportHeight - (ndcY + 1.0) * 0.5 * viewportHeight
+        return if (x.isFinite() && y.isFinite()) Pair(x, y) else null
     }
 
     /** Camera::look_at() */
