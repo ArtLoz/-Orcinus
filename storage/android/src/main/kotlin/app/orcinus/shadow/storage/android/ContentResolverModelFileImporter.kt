@@ -12,6 +12,7 @@ import app.orcinus.shadow.storage.api.ModelFileImporter
 import app.orcinus.shadow.storage.api.ModelSources
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
@@ -54,7 +55,8 @@ class ContentResolverModelFileImporter(
         val uri = Uri.parse(reference.value)
         val metadata = try {
             readMetadata(uri)
-        } catch (error: SecurityException) {
+        } catch (error: RuntimeException) {
+            // A provider tells a document that is gone, or that the app may not read, by throwing.
             return readFailure(error.message ?: "Access to the selected document was denied")
         }
         if (metadata.size != null && metadata.size > MAX_MODEL_BYTES) {
@@ -72,8 +74,7 @@ class ContentResolverModelFileImporter(
         val destination = File(folder, metadata.displayName.toFileName())
         val temporary = File(folder, TEMPORARY_FILE_NAME)
         return try {
-            val input = applicationContext.contentResolver.openInputStream(uri)
-                ?: return readFailure("Unable to open the selected document")
+            val input = openDocument(uri) ?: return readFailure("Unable to open the selected document")
             val copiedBytes = input.use { source ->
                 temporary.outputStream().buffered().use { target ->
                     copyWithLimit(source, target)
@@ -108,6 +109,18 @@ class ContentResolverModelFileImporter(
             temporary.delete()
             readFailure(error.message ?: "Access to the selected document was denied")
         }
+    }
+
+    /**
+     * The document's content. A provider tells a document that is gone, or
+     * that the app may not read, by throwing: MediaStore throws
+     * IllegalStateException for an item another app has not finished writing
+     * or has put in the trash. That is a read failure like any other.
+     */
+    private fun openDocument(uri: Uri): InputStream? = try {
+        applicationContext.contentResolver.openInputStream(uri)
+    } catch (error: RuntimeException) {
+        throw IOException(error.message ?: "Access to the selected document was denied", error)
     }
 
     private fun readMetadata(uri: Uri): DocumentMetadata {

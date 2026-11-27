@@ -35,7 +35,8 @@ class AppConfigFiles(context: Context) : ConfigFiles {
             } ?: return@withContext null
         } catch (error: IOException) {
             return@withContext null
-        } catch (error: SecurityException) {
+        } catch (error: RuntimeException) {
+            // A provider tells a document that is gone, or that the app may not read, by throwing.
             return@withContext null
         }
         destination.absolutePath
@@ -87,7 +88,7 @@ class AppConfigFiles(context: Context) : ConfigFiles {
                 val column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                 if (column >= 0 && cursor.moveToFirst()) cursor.getString(column) else null
             } ?: DEFAULT_NAME
-        } catch (error: SecurityException) {
+        } catch (error: RuntimeException) {
             DEFAULT_NAME
         }
     }

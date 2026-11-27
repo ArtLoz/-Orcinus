@@ -89,7 +89,8 @@ class AppArchiveFiles(context: Context) : ArchiveFiles {
             target
         } catch (error: IOException) {
             null
-        } catch (error: SecurityException) {
+        } catch (error: RuntimeException) {
+            // A provider tells a document that is gone, or that the app may not read, by throwing.
             null
         }
     }
@@ -101,9 +102,7 @@ class AppArchiveFiles(context: Context) : ArchiveFiles {
             applicationContext.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
                 if (cursor.moveToFirst()) cursor.getString(0) else null
             }
-        } catch (error: SecurityException) {
-            null
-        } catch (error: IllegalArgumentException) {
+        } catch (error: RuntimeException) {
             null
         }
         return queried ?: uri.lastPathSegment?.substringAfterLast('/').orEmpty()

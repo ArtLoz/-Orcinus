@@ -264,9 +264,12 @@ private class PageMessages {
 
 /** A copy of the picked document in the app's cache, under its own name, for the upload. */
 private suspend fun copyForUpload(context: Context, uri: Uri): String? = withContext(Dispatchers.IO) {
-    val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-        if (cursor.moveToFirst()) cursor.getString(0) else null
-    } ?: "upload.gcode"
+    // A provider tells a document that is gone, or that the app may not read, by throwing.
+    val name = runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }.getOrNull() ?: "upload.gcode"
     val directory = File(context.cacheDir, "page-uploads").apply { mkdirs() }
     val file = File(directory, name.substringAfterLast('/'))
     runCatching {
