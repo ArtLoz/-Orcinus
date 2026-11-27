@@ -5090,6 +5090,13 @@ bool write_objects(const std::vector<Slic3r::ModelObject*>& objects, const std::
 {
     for (std::size_t index = 0; index < objects.size(); ++index) {
         Slic3r::ModelObject& object = *objects[index];
+        // The app keeps an object by its own mesh, the first volume: an edit
+        // that left none fails here instead of reading past the volumes.
+        if (object.volumes.empty()) {
+            result.status = SceneStatus::write_failed;
+            result.message = "The object " + object.name + " has no volume left";
+            return false;
+        }
         const std::string base = output_prefix + "-" + std::to_string(index);
         ImportedObject& out = result.objects.emplace_back();
         out.name = object.name;
@@ -5217,6 +5224,16 @@ bool is_not_3dimensional_part(const Slic3r::TriangleMesh& mesh)
     return false;
 }
 
+// Whether the object still has a solid part. The repair and
+// ModelVolume::split() drop the volumes that are not solids (flat or empty
+// shells, and volumes without a convex hull), so an object made of such
+// shells alone is left without one, or without any volume at all.
+bool has_model_part(const Slic3r::ModelObject& object)
+{
+    return std::any_of(object.volumes.begin(), object.volumes.end(),
+                       [](const Slic3r::ModelVolume* volume) { return volume->is_model_part(); });
+}
+
 // fix_model_with_cgal_gui() of FixModelByCgal.cpp without its progress
 // dialog: the volume at volume_idx, or every volume for -1, split into its
 // shells, the shells that are not solids dropped, and every open mesh
@@ -5290,6 +5307,12 @@ void fix_model_with_cgal(Slic3r::ModelObject& model_object, int volume_idx, bool
     }
 
     model_object.invalidate_bounding_box();
+
+    // Deviation: a model whose every shell is flat or empty loses them all
+    // here, and upstream goes on with an object without a solid part. Here the
+    // repair fails instead, and the caller keeps the object as it was.
+    if (!has_model_part(model_object))
+        throw Slic3r::RuntimeError(Slic3r::I18N::translate("The volume of the object is zero"));
 }
 
 }  // namespace
@@ -5993,6 +6016,14 @@ ImportedModels edit_object(
                 break;
             }
             volume->split(unsigned(std::max<std::size_t>(profiles.filaments.size(), 1)), keep_painting);
+            // Deviation: the split drops its flat pieces, and of a part made of
+            // them alone upstream keeps an object without a solid part; here
+            // the object stays as it was.
+            if (!has_model_part(*object)) {
+                dialogs.inform("split_failed", {detail::ui_text("The selected object couldn't be split."), detail::ui_text("\n\n"),
+                                                detail::ui_text("The volume of the object is zero")});
+                break;
+            }
             object->input_file.clear();
             edited.push_back(object);
             break;
@@ -6293,6 +6324,11 @@ ImportedModels edit_object(
             // and the parts join the end of it (load_model_objects(new_objects, false, false)).
             model.delete_object(object);
             for (const Slic3r::ModelObject* part : new_objects) {
+                // Deviation: a piece the repair left without a solid part
+                // (see has_model_part()) does not join the plate.
+                if (!has_model_part(*part)) {
+                    continue;
+                }
                 Slic3r::ModelObject* joined = model.add_object(*part);
                 joined->sort_volumes(true);
                 offer_to_scale_down(*joined, bed_size, dialogs, edited.size());
@@ -6777,6 +6813,23 @@ ImportedModels edit_objects(
                 if (edited.empty() || edited.back() != object) {
                     edited.push_back(object);
                 }
+            }
+            // A failed repair keeps what it changed, as upstream does, except
+            // an object it left without a solid part (see has_model_part()):
+            // that one is written as the plate has it.
+            Slic3r::Model untouched;
+            for (Slic3r::ModelObject*& written : edited) {
+                if (has_model_part(*written)) {
+                    continue;
+                }
+                if (untouched.objects.empty()) {
+                    if (!load_plate(plate, config, untouched, result.message)) {
+                        return result;
+                    }
+                    untouched.update_print_volume_state(build_volume_of(config));
+                }
+                const std::size_t index = std::size_t(std::find(objects.begin(), objects.end(), written) - objects.begin());
+                written = untouched.objects[object_indexes[index]];
             }
             // The CgalFinished notification.
             std::vector<UiText> summary;

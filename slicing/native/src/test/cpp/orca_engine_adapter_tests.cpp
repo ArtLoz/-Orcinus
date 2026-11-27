@@ -5458,6 +5458,45 @@ TEST_CASE("Fix model closes an open mesh with CGAL", "[Adapter][Edit]")
     CHECK(fixed.notices.front().text.front().msgid == "Following model object has been repaired");
 }
 
+TEST_CASE("Fix model of a flat mesh fails and leaves the object as it was", "[Adapter][Edit]")
+{
+    require_engine();
+    // A 10 mm square 10 mm above the origin: a surface without thickness,
+    // whose signed volume still passes the zero-volume check of the import.
+    const std::string obj = device_dir + "/tmp/import/flat-square.obj";
+    write_text(obj, "v 0 0 10\nv 10 0 10\nv 10 10 10\nv 0 10 10\nf 1 2 3\nf 1 3 4\n");
+    const orca::ImportedModels flat = orca::import_model(obj, k2_plus_profiles(), {}, import_prefix("flat-square"), {});
+    INFO(flat.message);
+    REQUIRE(flat.objects.size() == 1);
+
+    // The repair drops the square as not a solid; the object would be left
+    // without a volume, which crashed writing it (Crashlytics a0afdc96).
+    const orca::ImportedModels fixed = orca::edit_object({plate_object_of(flat.objects.front())}, 0, orca::ObjectEdit::fix, -1,
+                                                         k2_plus_profiles(), import_prefix("flat-square-fixed"), {});
+    INFO(fixed.message);
+    REQUIRE(fixed.status == orca::SceneStatus::success);
+    CHECK(fixed.objects.empty());
+    REQUIRE(fixed.notices.size() == 1);
+    REQUIRE(fixed.notices.front().text.size() == 2);
+    CHECK(fixed.notices.front().text.front().msgid == "Failed to repair following model object");
+    CHECK(fixed.notices.front().text[1].args.back() == "The volume of the object is zero");
+
+    // Of several objects, the flat one is written as the plate has it, in its place.
+    const std::string cube = device_dir + "/tmp/import/fix-cube.obj";
+    write_text(cube, cube_obj(20.0));
+    const orca::ImportedModels solid = orca::import_model(cube, k2_plus_profiles(), {}, import_prefix("fix-cube"), {});
+    REQUIRE(solid.objects.size() == 1);
+    const orca::ImportedModels pair = orca::edit_objects({plate_object_of(solid.objects.front()), plate_object_of(flat.objects.front())}, {0, 1},
+                                                         orca::ObjectEdit::fix, k2_plus_profiles(), import_prefix("fix-pair"), {});
+    INFO(pair.message);
+    REQUIRE(pair.status == orca::SceneStatus::success);
+    REQUIRE(pair.objects.size() == 2);
+    CHECK(pair.objects[0].instances.front().facet_count == 12);
+    CHECK(pair.objects[1].instances.front().facet_count == 2);
+    REQUIRE(pair.notices.size() == 1);
+    CHECK(pair.notices.front().text.back().args.back() == "The volume of the object is zero");
+}
+
 // A generated cylinder, a tenth of the bed wide, made 7 mm wide and moved into
 // the middle of a 20 mm cube, through its top.
 orca::ObjectPart through_hole(orca::ObjectPart part)
