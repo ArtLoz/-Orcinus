@@ -56,42 +56,42 @@ interface AboutViewModelFactory {
 /**
  * Registers the About page, the license pages it opens, the Troubleshoot
  * Center and the Network Test. [logo] draws the app icon; [onNavigate] pushes
- * a page and [onBack] closes the current one.
+ * a page and [onBack] closes the page with the key it is given.
  */
 fun EntryProviderScope<NavKey>.aboutEntries(
     appInfo: AppInfo,
     viewModels: AboutViewModelFactory,
     logo: @Composable () -> Unit,
     onNavigate: (NavKey) -> Unit,
-    onBack: () -> Unit,
+    onBack: (NavKey) -> Unit,
 ) {
-    entry<AboutNavKey> {
+    entry<AboutNavKey> { key ->
         AboutScreen(
             appInfo = appInfo,
             logo = logo,
             onOpenLicense = { onNavigate(LicenseNavKey(it.value)) },
             onOpenThirdParty = { onNavigate(ThirdPartyNavKey) },
-            onBack = onBack,
+            onBack = { onBack(key) },
         )
     }
-    entry<ThirdPartyNavKey> {
+    entry<ThirdPartyNavKey> { key ->
         ThirdPartyRoute(
             viewModel = viewModel { viewModels.thirdPartyViewModel() },
             onOpenComponent = { onNavigate(ComponentNoticeNavKey(it.value)) },
-            onBack = onBack,
+            onBack = { onBack(key) },
         )
     }
     entry<ComponentNoticeNavKey> { key ->
-        NoticeRoute(viewModel = viewModel { viewModels.componentNoticeViewModel(ComponentId(key.componentId)) }, onBack = onBack)
+        NoticeRoute(viewModel = viewModel { viewModels.componentNoticeViewModel(ComponentId(key.componentId)) }, onBack = { onBack(key) })
     }
     entry<LicenseNavKey> { key ->
-        NoticeRoute(viewModel = viewModel { viewModels.licenseNoticeViewModel(LicenseId(key.licenseId)) }, onBack = onBack)
+        NoticeRoute(viewModel = viewModel { viewModels.licenseNoticeViewModel(LicenseId(key.licenseId)) }, onBack = { onBack(key) })
     }
     // Over the workspace, as the Preferences: the dialog's No goes back to the project as it was.
-    entry<TroubleshootNavKey>(metadata = overlayPageMetadata) {
-        TroubleshootRoute(viewModel = viewModel { viewModels.troubleshootViewModel() }, logo = logo, onBack = onBack)
+    entry<TroubleshootNavKey>(metadata = overlayPageMetadata) { key ->
+        TroubleshootRoute(viewModel = viewModel { viewModels.troubleshootViewModel() }, logo = logo, onBack = { onBack(key) })
     }
-    entry<NetworkTestNavKey>(metadata = overlayPageMetadata) {
-        NetworkTestRoute(viewModel = viewModel { viewModels.networkTestViewModel() }, onBack = onBack)
+    entry<NetworkTestNavKey>(metadata = overlayPageMetadata) { key ->
+        NetworkTestRoute(viewModel = viewModel { viewModels.networkTestViewModel() }, onBack = { onBack(key) })
     }
 }

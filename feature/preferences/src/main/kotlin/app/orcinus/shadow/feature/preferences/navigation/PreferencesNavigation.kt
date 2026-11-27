@@ -19,11 +19,12 @@ data object PreferencesNavKey : NavKey
  */
 fun EntryProviderScope<NavKey>.preferencesEntry(
     createViewModel: () -> PreferencesViewModel,
-    onBack: () -> Unit,
+    /** Closes the page with this key. */
+    onBack: (NavKey) -> Unit,
     onOpenNetworkTest: () -> Unit = {},
 ) {
     // The page opens over the workspace, as the desktop app opens its dialog over the plater.
-    entry<PreferencesNavKey>(metadata = overlayPageMetadata) {
-        PreferencesRoute(viewModel = viewModel { createViewModel() }, onBack = onBack, onOpenNetworkTest = onOpenNetworkTest)
+    entry<PreferencesNavKey>(metadata = overlayPageMetadata) { key ->
+        PreferencesRoute(viewModel = viewModel { createViewModel() }, onBack = { onBack(key) }, onOpenNetworkTest = onOpenNetworkTest)
     }
 }

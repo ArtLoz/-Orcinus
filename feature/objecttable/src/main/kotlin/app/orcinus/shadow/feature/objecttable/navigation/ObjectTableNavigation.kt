@@ -38,13 +38,14 @@ data class ObjectTableNavKey(val mesh: String? = null, val volume: Int? = null) 
  */
 fun EntryProviderScope<NavKey>.objectTableEntry(
     createViewModel: () -> ObjectTableViewModel,
-    onBack: () -> Unit,
+    /** Closes the page with this key. */
+    onBack: (NavKey) -> Unit,
 ) {
     // The table opens over the workspace, as the desktop app's modal dialog over the plater.
     entry<ObjectTableNavKey>(metadata = overlayPageMetadata) { key ->
         ObjectTableRoute(
             viewModel = viewModel { createViewModel() },
-            onBack = onBack,
+            onBack = { onBack(key) },
             openOn = key.item,
         )
     }

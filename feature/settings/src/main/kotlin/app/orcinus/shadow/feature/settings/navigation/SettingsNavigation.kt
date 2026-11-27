@@ -32,7 +32,8 @@ data class PresetSettingsNavKey(
  */
 fun EntryProviderScope<NavKey>.presetSettingsEntry(
     createViewModel: (PresetKind) -> PresetSettingsViewModel,
-    onBack: () -> Unit,
+    /** Closes the page with this key. */
+    onBack: (NavKey) -> Unit,
     /** A setting the search found on another tab opens that tab's page on it. */
     onOpenTab: (SearchOption) -> Unit = {},
 ) {
@@ -41,7 +42,7 @@ fun EntryProviderScope<NavKey>.presetSettingsEntry(
     entry<PresetSettingsNavKey>(metadata = overlayPageMetadata) { key ->
         PresetSettingsRoute(
             viewModel = viewModel { createViewModel(key.kind) },
-            onBack = onBack,
+            onBack = { onBack(key) },
             onOpenTab = onOpenTab,
             openOption = key.option,
             openPage = key.page,

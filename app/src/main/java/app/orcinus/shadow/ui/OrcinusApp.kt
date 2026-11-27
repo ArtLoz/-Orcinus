@@ -283,9 +283,16 @@ fun OrcinusApp(
             backStack.add(SetupNavKey(SetupStart.FIRST_RUN))
         }
     }
+    // A page closes itself only while it is on top: it stays on screen, and
+    // takes taps, through its exit animation, and a second tap on its back
+    // button closed the page under it, or emptied the back stack, which
+    // NavDisplay refuses (Crashlytics 895174dd). The workspace never closes.
+    val closePage: (NavKey) -> Unit = { page ->
+        if (page != WorkspaceNavKey && backStack.lastOrNull() == page) backStack.removeLastOrNull()
+    }
     NavDisplay(
         backStack = backStack,
-        onBack = { backStack.removeLastOrNull() },
+        onBack = { if (backStack.size > 1) backStack.removeLastOrNull() },
         modifier = modifier,
         // A page can open over the workspace instead of replacing it.
         sceneStrategies = remember { listOf(PageOverlaySceneStrategy<NavKey>()) },
@@ -337,7 +344,7 @@ fun OrcinusApp(
             )
             presetSettingsEntry(
                 createViewModel = container::presetSettingsViewModel,
-                onBack = { backStack.removeLastOrNull() },
+                onBack = closePage,
                 // A setting the search found on another tab opens that tab in
                 // its place, as the desktop app's search jumps between tabs.
                 onOpenTab = { option ->
@@ -347,19 +354,19 @@ fun OrcinusApp(
             )
             preferencesEntry(
                 createViewModel = container::preferencesViewModel,
-                onBack = { backStack.removeLastOrNull() },
+                onBack = closePage,
                 onOpenNetworkTest = { backStack.add(NetworkTestNavKey) },
             )
             objectTableEntry(
                 createViewModel = container::objectTableViewModel,
-                onBack = { backStack.removeLastOrNull() },
+                onBack = closePage,
             )
             aboutEntries(
                 appInfo = container.appInfo,
                 viewModels = container,
                 logo = { AppLogo() },
                 onNavigate = { backStack.add(it) },
-                onBack = { backStack.removeLastOrNull() },
+                onBack = closePage,
             )
         },
     )
@@ -745,7 +752,7 @@ private fun Workspace(
     ) {
         NavDisplay(
             backStack = backStack,
-            onBack = { backStack.removeLastOrNull() },
+            onBack = { if (backStack.size > 1) backStack.removeLastOrNull() },
             entryDecorators = listOf(
                 rememberSaveableStateHolderNavEntryDecorator(),
                 rememberViewModelStoreNavEntryDecorator(),
