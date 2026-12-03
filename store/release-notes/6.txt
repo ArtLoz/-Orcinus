@@ -1,0 +1,12 @@
+<en-US>
+Fixed several crashes:
+- Changing the number of extruders in the printer settings.
+- Opening Create printer when a saved printer's original profile is no longer installed.
+- Running out of memory on plates with many painted objects.
+</en-US>
+<ru-RU>
+Исправлено несколько вылетов:
+- Изменение количества экструдеров в настройках принтера.
+- Открытие «Создать принтер», когда исходный профиль сохранённого принтера больше не установлен.
+- Нехватка памяти на столе с множеством раскрашенных объектов.
+</ru-RU>
