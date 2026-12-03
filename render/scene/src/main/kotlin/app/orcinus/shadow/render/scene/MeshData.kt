@@ -118,8 +118,15 @@ internal fun nativeBuffer(bytes: Int): ByteBuffer {
     return buffer.order(ByteOrder.nativeOrder())
 }
 
-/** Smaller buffers stay in the heap: shared memory takes a file descriptor and whole pages. */
-private const val SHARED_MEMORY_MIN_BYTES = 1 shl 20
+/**
+ * Smaller buffers stay in the heap: shared memory takes whole pages and a
+ * system call to map. A megabyte was too much: the meshes under it (some
+ * fourteen thousand triangles) with their painted surfaces, edges and search
+ * trees add up on a plate of many painted objects, and filled the heap
+ * together (Crashlytics 6e77a44e). Under 64 KiB stay the gizmos' meshes and
+ * the like.
+ */
+private const val SHARED_MEMORY_MIN_BYTES = 1 shl 16
 
 /** The corners of [this] as GL_TRIANGLES points: x, y, z per corner. */
 internal fun MeshData.cornerPositions(): FloatArray {
