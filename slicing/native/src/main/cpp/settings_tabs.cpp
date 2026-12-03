@@ -2064,7 +2064,11 @@ PresetSettings save_preset(const PresetKind kind, const std::string& name, const
             // Can still be set for all after creation
             Slic3r::Preset& edited_preset = m_presets->get_edited_preset();
             if (m_presets->type() == Slic3r::Preset::TYPE_FILAMENT && !exist_preset && edited_preset.is_system) {
-                const Slic3r::Preset& current_printer = bundle.printers.get_selected_preset_base();
+                // Deviation: get_selected_preset_base() dereferences the base of
+                // a printer whose parent is gone; such a printer stands for itself.
+                const Slic3r::Preset& selected_printer = bundle.printers.get_selected_preset();
+                const Slic3r::Preset* printer_base = bundle.printers.get_preset_base(selected_printer);
+                const Slic3r::Preset& current_printer = printer_base != nullptr ? *printer_base : selected_printer;
                 auto* compatible_printers = edited_preset.config.option<Slic3r::ConfigOptionStrings>("compatible_printers");
                 if (compatible_printers != nullptr && compatible_printers->values.empty())
                     compatible_printers->values.push_back(current_printer.name);

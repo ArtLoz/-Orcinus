@@ -218,7 +218,11 @@ std::vector<std::pair<std::string, const Slic3r::Preset*>> visible_printers(cons
         if (!printer_preset.is_visible) {
             continue;
         }
-        if (bundle.printers.get_preset_base(printer_preset)->name != printer_preset.name) {
+        // Deviation: a user printer whose parent is gone (its vendor no longer
+        // installed, say) has no base, which upstream dereferences anyway
+        // (Crashlytics e4f1b66d); it is no base of its own either.
+        const Slic3r::Preset* base = bundle.printers.get_preset_base(printer_preset);
+        if (base == nullptr || base->name != printer_preset.name) {
             continue;
         }
         if (const auto* printer_model = printer_preset.config.opt<Slic3r::ConfigOptionString>("printer_model")) {
