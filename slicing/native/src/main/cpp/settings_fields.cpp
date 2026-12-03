@@ -1032,14 +1032,16 @@ boost::any field_value(const Slic3r::ConfigOptionDef& opt, const std::string& op
         const bool checked = opt.type == Slic3r::coBool ? boost::any_cast<bool>(value) : boost::any_cast<unsigned char>(value) != 0;
         return checked == (current_text == "1") ? boost::any() : value;
     }
-    case FieldControl::spin: {
-        const int held = opt.type == Slic3r::coInts ? config.opt_int(opt.opt_key, size_t(opt_index == -1 ? 0 : opt_index)) : config.opt_int(opt.opt_key);
-        return held == boost::any_cast<int>(value) ? boost::any() : value;
-    }
+    // The number the field holds is held_value, as config_value() reads it
+    // (nullable vectors included). A field the config has no value for, such
+    // as "extruders_count", which TabPrinter shows itself, takes any number:
+    // reading it from the config dereferenced nothing (Crashlytics 1f0b4f62),
+    // and extruders_count_changed() keeps an unchanged count as it is.
+    case FieldControl::spin:
+        return !held_value.empty() && boost::any_cast<int>(held_value) == boost::any_cast<int>(value) ? boost::any() : value;
     case FieldControl::choice: {
         if (opt.type == Slic3r::coEnum || opt.type == Slic3r::coEnums) {
-            const int held = opt.type == Slic3r::coEnum ? config.option(opt.opt_key)->getInt() : config.opt_int(opt.opt_key, size_t(opt_index == -1 ? 0 : opt_index));
-            return held == boost::any_cast<int>(value) ? boost::any() : value;
+            return !held_value.empty() && boost::any_cast<int>(held_value) == boost::any_cast<int>(value) ? boost::any() : value;
         }
         std::string held_text = current_text;
         const boost::any held = value_by_opt_type(opt, opt_id, held_text, {}, nullptr);

@@ -3306,6 +3306,17 @@ TEST_CASE("The printer tab shows how many extruders the printer has", "[Adapter]
                                     [](const orca::SettingState& state) { return state.key == "extruders_count"; });
     REQUIRE(count != settings.settings.end());
     CHECK(count->value == "1");
+
+    // Changing it compared the number with the preset's value, which it has
+    // none of, and crashed (Crashlytics 1f0b4f62).
+    const orca::PresetSettings two = orca::change_setting(orca::PresetKind::printer, "Multimaterial", "extruders_count", "2", {});
+    INFO(two.message);
+    REQUIRE(two.status == orca::SceneStatus::success);
+    const auto changed = std::find_if(two.settings.begin(), two.settings.end(),
+                                      [](const orca::SettingState& state) { return state.key == "extruders_count"; });
+    REQUIRE(changed != two.settings.end());
+    CHECK(changed->value == "2");
+    REQUIRE(orca::reset_settings(orca::PresetKind::printer, {}, {}, {}, {}).status == orca::SceneStatus::success);
 }
 
 TEST_CASE("The condition of compatible presets is edited only while none is listed", "[Adapter][Settings]")
