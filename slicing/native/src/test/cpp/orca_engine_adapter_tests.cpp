@@ -5624,6 +5624,38 @@ TEST_CASE("Subdivision mesh takes a mesh with unused vertices, and refuses one w
     CHECK(refused.notices.front().id == "smooth_mesh_error");
 }
 
+TEST_CASE("Painting that does not fit the mesh is dropped instead of read past it", "[Adapter][Edit]")
+{
+    require_engine();
+    const orca::ModelInspection cube = orca::inspect_model({}, k2_plus_profiles(), output_path("unfit-paint.mesh"), {});
+    REQUIRE(cube.status == orca::SceneStatus::success);
+    // The cube subdivided: each triangle becomes four, so its top lies past the cube's twelve.
+    const orca::ImportedModels smoothed = orca::edit_object(plate_of({}, matrix_of(cube)), 0, orca::ObjectEdit::smooth_mesh, -1,
+                                                            k2_plus_profiles(), import_prefix("unfit-smoothed"), {});
+    REQUIRE(smoothed.objects.size() == 1);
+    const orca::PlateObject fine = plate_object_of(smoothed.objects.front());
+    orca::ProfileSelection profiles = k2_plus_profiles();
+    profiles.filaments = {profiles.filament, profiles.filament};
+    REQUIRE(orca::begin_painting(fine, orca::PaintKind::color, profiles, output_path("unfit-paint")).status == orca::SceneStatus::success);
+    orca::PaintStroke stroke;
+    stroke.origin[0] = smoothed.objects.front().instances.front().instance_matrix[12];
+    stroke.origin[1] = smoothed.objects.front().instances.front().instance_matrix[13];
+    stroke.origin[2] = 100.0;
+    stroke.direction[2] = -1.0;
+    stroke.state = 2;
+    stroke.radius = 6.0;
+    REQUIRE(orca::paint(stroke, output_path("unfit-paint")).hit);
+    const orca::PaintingState closed = orca::end_painting();
+    REQUIRE_FALSE(closed.facets.empty());
+
+    // That painting on the cube itself, as painting kept for a mesh that changed:
+    // Print::apply() read past the cube's triangles (Crashlytics c6f469ec).
+    std::vector<orca::PlateObject> coarse = plate_of({}, matrix_of(cube));
+    coarse.front().painted = closed.facets;
+    const orca::PlateValidation validation = orca::validate_plate(coarse, profiles, {});
+    CHECK(validation.read);
+}
+
 TEST_CASE("Mesh boolean makes one mesh of the object and its copies, its negative volumes taken out", "[Adapter][Edit]")
 {
     require_engine();

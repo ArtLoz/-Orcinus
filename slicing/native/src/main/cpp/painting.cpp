@@ -19,6 +19,8 @@
 #include <string>
 #include <vector>
 
+#include <boost/log/trivial.hpp>
+
 #include "libslic3r/AABBMesh.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Polyline.hpp"
@@ -676,6 +678,20 @@ bool apply_painted_facets(Slic3r::ModelVolume& volume, const std::string& path)
         Slic3r::TriangleSelector::TriangleSplittingData data;
         if (!deserialize_facets(kinds[kind], data)) {
             return false;
+        }
+        // TriangleSelector::deserialize() only asserts that every painted
+        // triangle is one of the mesh's and that its bits are in the stream,
+        // and reads past the mesh otherwise (Crashlytics c6f469ec, from
+        // Print::apply). Painting that does not fit the mesh is dropped, as
+        // OrcaSlicer drops a malformed triangle's paint since 490d134507.
+        const auto triangles = int(volume.mesh().its.indices.size());
+        const auto bits = int(data.bitstream.size());
+        const bool fits = std::all_of(data.triangles_to_split.begin(), data.triangles_to_split.end(), [&](const auto& split) {
+            return split.triangle_idx >= 0 && split.triangle_idx < triangles && split.bitstream_start_idx >= 0 && split.bitstream_start_idx < bits;
+        });
+        if (!fits) {
+            BOOST_LOG_TRIVIAL(warning) << "Painting of volume " << volume.name << " does not fit its mesh of " << triangles << " triangles, dropped";
+            continue;
         }
         facets_of(volume, kind).set_data(std::move(data));
     }
