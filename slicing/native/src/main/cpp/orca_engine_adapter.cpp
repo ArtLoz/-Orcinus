@@ -7123,10 +7123,19 @@ ImportedModels replace_volume(
             }
         } else {
             // Won't work well if mesh changed, but kept for old behavior
-            new_volume->supported_facets.assign(old_volume->supported_facets);
-            new_volume->seam_facets.assign(old_volume->seam_facets);
-            new_volume->mmu_segmentation_facets.assign(old_volume->mmu_segmentation_facets);
-            new_volume->fuzzy_skin_facets.assign(old_volume->fuzzy_skin_facets);
+            // Deviation: painting that names triangles the new mesh lacks is
+            // not copied; upstream copies it, and the next Print::apply()
+            // reads past the mesh (Crashlytics c6f469ec and 49eda803).
+            const std::size_t triangles = new_volume->mesh().its.indices.size();
+            const auto copy_fitting = [triangles](FacetsAnnotation& target, const FacetsAnnotation& source) {
+                if (detail::facets_fit(source.get_data(), triangles)) {
+                    target.assign(source);
+                }
+            };
+            copy_fitting(new_volume->supported_facets, old_volume->supported_facets);
+            copy_fitting(new_volume->seam_facets, old_volume->seam_facets);
+            copy_fitting(new_volume->mmu_segmentation_facets, old_volume->mmu_segmentation_facets);
+            copy_fitting(new_volume->fuzzy_skin_facets, old_volume->fuzzy_skin_facets);
         }
         std::swap(old_model_object->volumes[volume_index], old_model_object->volumes.back());
         old_model_object->delete_volume(old_model_object->volumes.size() - 1);

@@ -679,17 +679,12 @@ bool apply_painted_facets(Slic3r::ModelVolume& volume, const std::string& path)
         if (!deserialize_facets(kinds[kind], data)) {
             return false;
         }
-        // TriangleSelector::deserialize() only asserts that every painted
-        // triangle is one of the mesh's and that its bits are in the stream,
-        // and reads past the mesh otherwise (Crashlytics c6f469ec, from
-        // Print::apply). Painting that does not fit the mesh is dropped, as
-        // OrcaSlicer drops a malformed triangle's paint since 490d134507.
-        const auto triangles = int(volume.mesh().its.indices.size());
-        const auto bits = int(data.bitstream.size());
-        const bool fits = std::all_of(data.triangles_to_split.begin(), data.triangles_to_split.end(), [&](const auto& split) {
-            return split.triangle_idx >= 0 && split.triangle_idx < triangles && split.bitstream_start_idx >= 0 && split.bitstream_start_idx < bits;
-        });
-        if (!fits) {
+        // TriangleSelector::deserialize() reads past the mesh for painting
+        // that does not fit it (Crashlytics c6f469ec and 49eda803, from
+        // Print::apply). Such painting is dropped, as OrcaSlicer drops a
+        // malformed triangle's paint since 490d134507.
+        const std::size_t triangles = volume.mesh().its.indices.size();
+        if (!detail::facets_fit(data, triangles)) {
             BOOST_LOG_TRIVIAL(warning) << "Painting of volume " << volume.name << " does not fit its mesh of " << triangles << " triangles, dropped";
             continue;
         }
@@ -697,6 +692,19 @@ bool apply_painted_facets(Slic3r::ModelVolume& volume, const std::string& path)
     }
     return true;
 }
+
+namespace detail {
+
+bool facets_fit(const Slic3r::TriangleSelector::TriangleSplittingData& data, const std::size_t triangles)
+{
+    const auto bits = data.bitstream.size();
+    return std::all_of(data.triangles_to_split.begin(), data.triangles_to_split.end(), [&](const auto& split) {
+        return split.triangle_idx >= 0 && std::size_t(split.triangle_idx) < triangles && split.bitstream_start_idx >= 0 &&
+               std::size_t(split.bitstream_start_idx) < bits;
+    });
+}
+
+}  // namespace detail
 
 std::string painted_facets_of(const Slic3r::ModelVolume& volume, const std::string& path)
 {

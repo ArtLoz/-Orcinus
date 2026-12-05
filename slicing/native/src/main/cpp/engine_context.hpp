@@ -8,6 +8,7 @@
 #include "libslic3r/BuildVolume.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/TriangleMesh.hpp"
+#include "libslic3r/TriangleSelector.hpp"
 #include "orca_engine_adapter.hpp"
 
 #include "libslic3r/CutUtils.hpp"
@@ -110,6 +111,11 @@ Slic3r::ModelObject* add_shape_object(Slic3r::Model& model, const std::string& s
 
 // The objects written as import_model() writes them into result.
 bool write_objects(const std::vector<Slic3r::ModelObject*>& objects, const std::string& output_prefix, ImportedModels& result);
+
+// Whether painted facets fit a mesh of that many triangles: every painted
+// triangle one of the mesh's, and its bits in the stream. Painting made for
+// another mesh does not, and TriangleSelector::deserialize() only asserts it.
+bool facets_fit(const Slic3r::TriangleSelector::TriangleSplittingData& data, std::size_t triangles);
 
 // Calib_Params of the calibration.
 Slic3r::Calib_Params calib_params(const CalibrationParams& params);
