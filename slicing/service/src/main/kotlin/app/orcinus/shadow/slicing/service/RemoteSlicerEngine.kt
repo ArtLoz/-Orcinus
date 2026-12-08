@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.os.IBinder
 import android.os.RemoteException
+import android.util.Log
 import app.orcinus.shadow.core.model.AppConfigOutcome
 import app.orcinus.shadow.core.model.AssemblyAction
 import app.orcinus.shadow.core.model.BedPreview
@@ -1590,11 +1591,23 @@ class RemoteSlicerEngine(
     override suspend fun setRecentProjects(projects: List<String>): List<String>? =
         remote({ null }) { setRecentProjects(projects.toTypedArray()).toRecentProjects() }
 
+    /**
+     * A call into the slicer process. Beside its death (RemoteException), a
+     * call fails when the process never answers it, which an AIDL proxy reads
+     * as a null reply (transact() failed without an exception; Crashlytics
+     * 45ebe7dc), and when the service throws, which Android rethrows here: the
+     * app goes on with the call's failure either way.
+     */
     private suspend fun <T> remote(failure: (String) -> T, call: ISlicerService.() -> T): T = withContext(Dispatchers.IO) {
         try {
             service().call()
         } catch (_: RemoteException) {
             failure(PROCESS_DIED)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (error: RuntimeException) {
+            Log.w(TAG, "A call into the slicer process failed", error)
+            failure(error.message ?: PROCESS_DIED)
         }
     }
 
@@ -1745,6 +1758,7 @@ class RemoteSlicerEngine(
 
     private companion object {
         const val PROCESS_DIED = "The slicing engine process terminated unexpectedly"
+        const val TAG = "RemoteSlicerEngine"
 
         /** The values ISlicerService.profileUpdates() gives each update. */
         const val PROFILE_UPDATE_FIELDS = 4
