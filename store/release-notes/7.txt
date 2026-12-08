@@ -1,0 +1,14 @@
+<en-US>
+Fixed several crashes:
+- Slicing with several filaments after their number changed.
+- Painted models after Replace 3D file, and projects that kept such painting.
+- Sending a large G-code file to a Flashforge printer.
+- The home screen when the slicing engine did not answer.
+</en-US>
+<ru-RU>
+Исправлено несколько вылетов:
+- Нарезка с несколькими филаментами после изменения их количества.
+- Раскрашенные модели после «Заменить на другую модель» и проекты с такой раскраской.
+- Отправка большого файла G-code на принтер Flashforge.
+- Главный экран, когда движок нарезки не отвечал.
+</ru-RU>
