@@ -801,7 +801,7 @@ class PrintHostUploaderTest {
 
         data class Run(val host: String, val port: Int, val messages: List<String>)
 
-        override suspend fun run(host: String, port: Int, messages: List<SerialMessage>, queueDelayMillis: Long): Result<Unit> {
+        override suspend fun run(host: String, port: Int, messages: Iterable<SerialMessage>, queueDelayMillis: Long): Result<Unit> {
             runs += Run(host, port, messages.map { it.message })
             return Result.success(Unit)
         }

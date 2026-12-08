@@ -24,9 +24,10 @@ interface ConsoleClient {
     /**
      * run_queue(): the messages in order, to [host]:[port], with a pause of
      * [queueDelayMillis] before every one (set_tcp_queue_delay()); the error
-     * when the exchange failed.
+     * when the exchange failed. They are taken once, one at a time as they are
+     * sent, so a file's pieces can be read while it goes.
      */
-    suspend fun run(host: String, port: Int, messages: List<SerialMessage>, queueDelayMillis: Long = 0): Result<Unit>
+    suspend fun run(host: String, port: Int, messages: Iterable<SerialMessage>, queueDelayMillis: Long = 0): Result<Unit>
 }
 
 /**
@@ -41,7 +42,7 @@ class TcpConsole(
     private val connectTimeoutMillis: Int = 5_000,
     private val readTimeoutMillis: Int = 10_000,
 ) : ConsoleClient {
-    override suspend fun run(host: String, port: Int, messages: List<SerialMessage>, queueDelayMillis: Long): Result<Unit> = withContext(Dispatchers.IO) {
+    override suspend fun run(host: String, port: Int, messages: Iterable<SerialMessage>, queueDelayMillis: Long): Result<Unit> = withContext(Dispatchers.IO) {
         try {
             Socket().use { socket ->
                 socket.connect(InetSocketAddress(host, port), connectTimeoutMillis)

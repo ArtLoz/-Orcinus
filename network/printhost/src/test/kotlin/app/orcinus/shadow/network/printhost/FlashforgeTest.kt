@@ -161,8 +161,9 @@ class FlashforgeTest {
 
         data class Run(val host: String, val port: Int, val messages: List<String>, val types: List<SerialMessage.Type>)
 
-        override suspend fun run(host: String, port: Int, messages: List<SerialMessage>, queueDelayMillis: Long): Result<Unit> {
-            runs += Run(host, port, messages.map { it.message }, messages.map { it.type })
+        override suspend fun run(host: String, port: Int, messages: Iterable<SerialMessage>, queueDelayMillis: Long): Result<Unit> {
+            val taken = messages.toList()
+            runs += Run(host, port, taken.map { it.message }, taken.map { it.type })
             return Result.success(Unit)
         }
     }

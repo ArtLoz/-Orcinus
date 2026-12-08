@@ -10,6 +10,7 @@ import app.orcinus.shadow.core.model.PrintHostTestOutcome
 import app.orcinus.shadow.core.model.PrintHostUploadOutcome
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -109,13 +110,26 @@ internal class Flashforge(
         val connect = if (printer.gcodeFlavor == "klipper") CONNECT_KLIPPER else CONNECT_LEGACY
         console.run(printer.host, CONSOLE_PORT, listOf(CONTROL, DEVICE_INFO, connect, STATUS))
         val stored = sanitizeFilename(name, gcode.extension.let { if (it.isEmpty()) ".gcode" else ".$it" })
-        // The file goes as raw bytes; ISO 8859-1 carries every byte through a String unchanged.
-        val content = gcode.readBytes().toString(Charsets.ISO_8859_1)
-        val messages = buildList {
-            add(SerialMessage("~M28 ${gcode.length()} 0:/user/$stored"))
-            content.chunked(BUFFER_SIZE).forEach { add(SerialMessage(it, SerialMessage.Type.DATA)) }
+        // The file goes as raw bytes, a buffer at a time as it is read: the whole
+        // file and its pieces in the heap ran out of memory (Crashlytics bc7e5385).
+        // ISO 8859-1 carries every byte through a String unchanged.
+        val sent = try {
+            gcode.inputStream().use { input ->
+                val messages = sequence {
+                    yield(SerialMessage("~M28 ${gcode.length()} 0:/user/$stored"))
+                    val buffer = ByteArray(BUFFER_SIZE)
+                    while (true) {
+                        val read = input.readFully(buffer)
+                        if (read == 0) break
+                        yield(SerialMessage(String(buffer, 0, read, Charsets.ISO_8859_1), SerialMessage.Type.DATA))
+                    }
+                }
+                console.run(printer.host, CONSOLE_PORT, messages.asIterable())
+            }
+        } catch (error: IOException) {
+            Result.failure(error)
         }
-        console.run(printer.host, CONSOLE_PORT, messages).getOrElse { return PrintHostUploadOutcome.Failure(it.message.orEmpty()) }
+        sent.getOrElse { return PrintHostUploadOutcome.Failure(it.message.orEmpty()) }
         console.run(printer.host, CONSOLE_PORT, listOf(SAVE_FILE), queueDelayMillis = saveDelayMillis)
             .getOrElse { return PrintHostUploadOutcome.Failure(it.message.orEmpty()) }
         if (!startPrint) return PrintHostUploadOutcome.Success(stored)
@@ -363,4 +377,15 @@ class FlashforgeDiscovery(
     private companion object {
         const val POLL_MILLIS = 50L
     }
+}
+
+/** Fills [buffer] from the stream as far as it goes; the count read, 0 at its end. */
+private fun InputStream.readFully(buffer: ByteArray): Int {
+    var filled = 0
+    while (filled < buffer.size) {
+        val read = read(buffer, filled, buffer.size - filled)
+        if (read < 0) break
+        filled += read
+    }
+    return filled
 }
