@@ -112,6 +112,13 @@ Slic3r::ModelObject* add_shape_object(Slic3r::Model& model, const std::string& s
 // The objects written as import_model() writes them into result.
 bool write_objects(const std::vector<Slic3r::ModelObject*>& objects, const std::string& output_prefix, ImportedModels& result);
 
+// The flushing volumes of config brought to its filaments and nozzles, as
+// PresetBundle::update_multi_material_filament_presets() keeps the project's
+// when the filaments change. The plate keeps its own copy, which a change the
+// app did not follow leaves at another size, and ToolOrdering reads past such
+// a matrix while slicing (Crashlytics 47325b5f).
+void fit_flush_volumes(Slic3r::DynamicPrintConfig& config);
+
 // Whether painted facets fit a mesh of that many triangles: every painted
 // triangle one of the mesh's, and its bits in the stream. Painting made for
 // another mesh does not, and TriangleSelector::deserialize() only asserts it.

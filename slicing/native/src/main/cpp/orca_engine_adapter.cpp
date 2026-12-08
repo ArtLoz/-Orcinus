@@ -2427,6 +2427,7 @@ SliceResult slice(
         const Slic3r::DynamicPrintConfig presets_config =
             pa_pattern.mode == CalibrationMode::pa_pattern ? config : Slic3r::DynamicPrintConfig();
         config.apply(detail::model_config(plate_settings), true);
+        detail::fit_flush_volumes(config);
 
         Slic3r::Model model;
         if (!load_plate(objects, config, model, message)) {
@@ -2728,6 +2729,7 @@ PlateValidation validate_plate(
             return result;
         }
         config.apply(detail::model_config(plate_settings), true);
+        detail::fit_flush_volumes(config);
 
         Slic3r::Model model;
         if (!load_plate(plate, config, model, message)) {

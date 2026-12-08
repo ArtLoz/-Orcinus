@@ -2954,6 +2954,13 @@ TEST_CASE("The flushing volumes of the plate reach the G-code", "[Adapter][Scene
         }
     }
     CHECK(matrix == "; flush_volumes_matrix = 0,300,200,0");
+
+    // A matrix of one filament the plate kept from before the second joined:
+    // ToolOrdering read the rows of two past its end (Crashlytics 47325b5f).
+    plate_settings.values = {"0", "1"};
+    const orca::SliceResult stale = orca::slice("flush-stale", plate, output_path("flush-stale.gcode"), {}, profiles, plate_settings, {});
+    INFO(stale.message);
+    CHECK(stale.status == orca::SliceStatus::success);
 }
 
 TEST_CASE("A painting tool's section view hides the model beyond its plane", "[Adapter][Scene][PaintSection]")

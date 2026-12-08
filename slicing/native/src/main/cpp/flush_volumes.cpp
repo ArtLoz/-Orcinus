@@ -524,4 +524,38 @@ FlushVolumesUpdate update_flush_volumes(
     }
 }
 
+namespace detail {
+
+void fit_flush_volumes(Slic3r::DynamicPrintConfig& config)
+{
+    auto* const matrix = config.option<Slic3r::ConfigOptionFloats>("flush_volumes_matrix");
+    auto* const multipliers = config.option<Slic3r::ConfigOptionFloats>("flush_multiplier");
+    const auto* const colours = config.option<Slic3r::ConfigOptionStrings>("filament_colour");
+    const auto* const nozzles = config.option<Slic3r::ConfigOptionFloats>("nozzle_diameter");
+    if (matrix == nullptr || multipliers == nullptr || colours == nullptr || nozzles == nullptr) {
+        return;
+    }
+    const std::size_t num_filaments = colours->values.size();
+    const std::size_t nozzle_nums = std::max<std::size_t>(1, nozzles->values.size());
+    const auto fits = [&] {
+        return matrix->values.size() == nozzle_nums * num_filaments * num_filaments && multipliers->values.size() == nozzle_nums;
+    };
+    if (fits()) {
+        return;
+    }
+    std::vector<double> flush_volumes_vector;
+    if (const auto* const option = config.option<Slic3r::ConfigOptionFloats>("flush_volumes_vector")) {
+        flush_volumes_vector = option->values;
+    }
+    update_flush_matrix(matrix->values, multipliers->values, flush_volumes_vector, num_filaments, nozzle_nums, std::size_t(-1));
+    if (!fits()) {
+        // Only the count of nozzles changed, which update_flush_matrix()
+        // leaves alone: every pair gets the volumes of a new one.
+        matrix->values.clear();
+        update_flush_matrix(matrix->values, multipliers->values, flush_volumes_vector, num_filaments, nozzle_nums, std::size_t(-1));
+    }
+}
+
+}  // namespace detail
+
 }  // namespace orcinus::orca
