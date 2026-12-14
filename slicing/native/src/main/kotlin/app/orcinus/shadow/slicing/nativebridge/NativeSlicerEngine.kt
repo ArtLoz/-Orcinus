@@ -2119,6 +2119,24 @@ class NativeSlicerEngine(context: Context) :
         ).takeIf { it.isNotEmpty() }?.let(::ScenePath)
     }
 
+    override suspend fun sectionViewCut(
+        plate: List<PlacedModel>,
+        profiles: SlicingProfileSelection,
+        plane: ClippingPlane,
+        meshPath: ScenePath,
+    ): ScenePath? = withContext(Dispatchers.IO) {
+        if (!status().ready) return@withContext null
+        NativeBindings.sectionViewCut(
+            plate = nativePlate(plate),
+            printerProfile = profiles.printer.value,
+            filamentProfile = profiles.filament.value,
+            filamentProfiles = profiles.allFilaments.map(ProfileId::value).toTypedArray(),
+            processProfile = profiles.process.value,
+            plane = plane.values(),
+            meshPath = meshPath.value,
+        ).takeIf { it.isNotEmpty() }?.let(::ScenePath)
+    }
+
     override suspend fun undoPainting(meshPrefix: ScenePath): PaintingOutcome = withContext(Dispatchers.IO) {
         painting(NativeBindings.undoPainting(meshPrefix.value))
     }

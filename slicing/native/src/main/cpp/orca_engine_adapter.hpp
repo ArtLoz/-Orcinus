@@ -2841,6 +2841,17 @@ AssemblySection assembly_section(
     const std::string& mesh_path
 );
 
+// GLCanvas3D::_render_section_view_caps() of the canvas's section view: the
+// sections of every model part of every copy of every object of plate with
+// the plane (its normal and offset), kept above the plate, written as one mesh
+// in world coordinates; [mesh] is empty while the plane meets nothing.
+AssemblySection section_view_cut(
+    const std::vector<PlateObject>& plate,
+    const ProfileSelection& profiles,
+    const std::vector<double>& plane,
+    const std::string& mesh_path
+);
+
 // What the cut gizmo shows of a plane (ObjectCut::plane).
 struct CutPlane {
     SceneStatus status{SceneStatus::model_read_failed};

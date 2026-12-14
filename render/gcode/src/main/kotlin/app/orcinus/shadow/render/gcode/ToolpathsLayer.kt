@@ -2,6 +2,7 @@ package app.orcinus.shadow.render.gcode
 
 import android.os.Handler
 import android.os.Looper
+import app.orcinus.shadow.core.model.ClippingPlane
 import app.orcinus.shadow.core.model.ScenePath
 import app.orcinus.shadow.core.model.Vector3
 import app.orcinus.shadow.render.scene.LayerBounds
@@ -60,12 +61,14 @@ class ToolpathsLayer private constructor(
     private var appliedTimeMode: ToolpathsTimeMode? = null
     private var appliedLayerRange: Pair<Int, Int>? = null
     private var appliedVisibleMoves: Pair<Int, Int>? = null
+    private var clippingPlane: ClippingPlane? = null
 
     private val mutableView = MutableStateFlow<ToolpathsView?>(null)
 
     // The view the last frame was drawn from, and the frame of the whole print once the view keeps still.
     private var drawnView: FloatArray? = null
     private var drawnProjection: FloatArray? = null
+    private var drawnClippingPlane: ClippingPlane? = null
     private val settler = Handler(Looper.getMainLooper())
     private val settle = Runnable { synchronized(requests) { onChanged }?.invoke() }
 
@@ -127,6 +130,19 @@ class ToolpathsLayer private constructor(
     /** The legend's toggle of a move option. */
     fun setOptionVisible(option: ToolpathsOption, visible: Boolean) = request { optionVisibility[option] = visible }
 
+    /**
+     * GCodeViewer::set_clipping_plane() of the canvas's section view, null for
+     * none: a uniform of the shaders, so it waits for no [applyRequests].
+     */
+    fun setClippingPlane(plane: ClippingPlane?) {
+        val listener = synchronized(requests) {
+            if (plane == clippingPlane) return
+            clippingPlane = plane
+            onChanged
+        }
+        listener?.invoke()
+    }
+
     private fun request(change: () -> Unit) {
         val listener = synchronized(requests) {
             change()
@@ -170,13 +186,24 @@ class ToolpathsLayer private constructor(
             synchronized(requests) { dirty = true }
         }
         val rangesMoved = synchronized(requests) { dirty.also { dirty = false } } && applyRequests()
-        // While the camera moves, or the layers or the moves shown do, a print of
-        // millions of segments draws one in so many, MOVING_SEGMENTS at most,
-        // which a phone's GPU turns smoothly, where it draws the whole print a
-        // frame a second.
-        val moving = held || rangesMoved || !view.contentEquals(drawnView) || !projection.contentEquals(drawnProjection)
+        // GCodeViewer::set_clipping_plane(): the normal flipped to match
+        // ClippingPlane::distance(), so the side it points to, the camera's, is
+        // cut away; none clips nothing.
+        val plane = synchronized(requests) { clippingPlane }
+        if (plane == null) {
+            NativeToolpaths.setClippingPlane(viewer, 0f, 0f, 0f, 1f)
+        } else {
+            NativeToolpaths.setClippingPlane(viewer, -plane.normal.x.toFloat(), -plane.normal.y.toFloat(), -plane.normal.z.toFloat(), plane.offset.toFloat())
+        }
+        // While the camera moves, or the layers, the moves shown or the section do,
+        // a print of millions of segments draws one in so many, MOVING_SEGMENTS at
+        // most, which a phone's GPU turns smoothly, where it draws the whole print
+        // a frame a second.
+        val moving = held || rangesMoved || plane != drawnClippingPlane ||
+            !view.contentEquals(drawnView) || !projection.contentEquals(drawnProjection)
         drawnView = view.copyOf()
         drawnProjection = projection.copyOf()
+        drawnClippingPlane = plane
         NativeToolpaths.setSegmentBudget(viewer, if (moving) MOVING_SEGMENTS else 0)
         NativeToolpaths.render(viewer, view, projection)
         drawnInPart = moving

@@ -3009,6 +3009,26 @@ TEST_CASE("A painting tool's section view hides the model beyond its plane", "[A
     REQUIRE(orca::end_painting().status == orca::SceneStatus::success);
 }
 
+TEST_CASE("The canvas's section view caps the models where its plane cuts them", "[Adapter][SectionView]")
+{
+    require_engine();
+    const orca::ModelInspection cube = orca::inspect_model({}, k2_plus_profiles(), output_path("section-view.mesh"), {});
+    REQUIRE(cube.status == orca::SceneStatus::success);
+    const std::vector<orca::PlateObject> plate = plate_of({}, matrix_of(cube));
+    const std::vector<double> center = matrix_of(cube);
+
+    // A plane across the middle of the cube facing up caps its lower half.
+    const orca::AssemblySection cut = orca::section_view_cut(plate, k2_plus_profiles(), {0.0, 0.0, 1.0, center[14]}, output_path("section-view-cut.mesh"));
+    INFO(cut.message);
+    REQUIRE(cut.status == orca::SceneStatus::success);
+    CHECK_FALSE(cut.mesh.empty());
+    // Over the cube it meets nothing.
+    const orca::AssemblySection above =
+        orca::section_view_cut(plate, k2_plus_profiles(), {0.0, 0.0, 1.0, center[14] + 50.0}, output_path("section-view-above.mesh"));
+    REQUIRE(above.status == orca::SceneStatus::success);
+    CHECK(above.mesh.empty());
+}
+
 TEST_CASE("A model painted with a filament prints with it", "[Adapter][Scene]")
 {
     require_engine();

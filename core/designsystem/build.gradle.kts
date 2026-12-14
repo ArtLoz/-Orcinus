@@ -79,6 +79,8 @@ val orcaImages = rootProject.layout.projectDirectory.dir("upstream/OrcaSlicer/re
 // Icons used by the app, named as in OrcaSlicer.
 val orcaIconNames = listOf(
     "add", "cali_page_caption_prev", "canvas_menu", "canvas_zoom", "check_half", "checked",
+    // GLCanvas3D::_render_canvas_toolbar(): IC_CANVAS_SECTION and IC_CANVAS_SECTION_ACTIVE.
+    "canvas_section", "canvas_section_active",
     "check_half_disabled", "check_off", "check_off_disabled", "check_on", "check_on_disabled",
     "advanced", "cog", "collapse", "cross", "delete", "drop_down", "edit", "filament", "fuzzy_skin", "help", "hms_arrow",
     "im_hidden", "im_visible", "instance_add", "instance_remove", "monitor_item_cost", "monitor_item_prediction", "note",
@@ -187,8 +189,8 @@ val orcaDarkIconNames = listOf(
     "toolbar_meshboolean", "toolbar_support", "toolbar_seam", "toolbar_fuzzy_skin_paint",
     "toolbar_text", "toolbar_measure", "toolbar_assembly", "toolbar_brimears", "toolbar_assemble",
     "mmu_segmentation",
-    // GLCanvas3D::_render_canvas_toolbar(): IC_CANVAS_MENU_DARK and IC_CANVAS_ZOOM_DARK.
-    "canvas_menu", "canvas_zoom",
+    // GLCanvas3D::_render_canvas_toolbar(): IC_CANVAS_MENU_DARK, IC_CANVAS_ZOOM_DARK and the section's.
+    "canvas_menu", "canvas_zoom", "canvas_section", "canvas_section_active",
     // GLGizmoMeasure: ImGui::ClipboardBtnDarkIcon.
     "copy_menu",
     // PopNotification::render_close_button() and render_minimize_button(): ImGui::CloseNotifDarkButton and MinimalizeDarkButton.

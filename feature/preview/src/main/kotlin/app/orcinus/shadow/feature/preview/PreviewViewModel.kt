@@ -27,6 +27,10 @@ import app.orcinus.shadow.core.model.PrinterSlotsOutcome
 import app.orcinus.shadow.core.model.ProfileUpdate
 import app.orcinus.shadow.core.model.ProfileUpdatesNotice
 import app.orcinus.shadow.core.model.ScenePath
+import app.orcinus.shadow.core.model.ClippingPlane
+import app.orcinus.shadow.core.model.SectionView
+import app.orcinus.shadow.core.model.Vector3
+import app.orcinus.shadow.core.model.sectionViewSphere
 import app.orcinus.shadow.core.model.SliceJobId
 import app.orcinus.shadow.core.model.SliceMode
 import app.orcinus.shadow.core.model.mesh
@@ -60,6 +64,7 @@ import app.orcinus.shadow.domain.plate.currentBedType
 import app.orcinus.shadow.domain.plate.FindValidationSettingUseCase
 import app.orcinus.shadow.domain.plate.PlateSlice
 import app.orcinus.shadow.domain.plate.SaveProjectUseCase
+import app.orcinus.shadow.domain.plate.SectionViewStore
 import app.orcinus.shadow.domain.plate.plateSlices
 import app.orcinus.shadow.domain.preferences.AppPreferences
 import app.orcinus.shadow.domain.preferences.RecentSendChoicesUseCase
@@ -72,6 +77,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.channels.Channel
@@ -169,6 +175,10 @@ data class PreviewUiState(
     val printAllSupported: Boolean = false,
     /** PartPlateList::is_all_slice_results_ready_for_print(), which "Print all" needs. */
     val allReadyForPrint: Boolean = false,
+    /** The canvas section view the Prepare page shares (share_section_view()); null for none. */
+    val section: SectionView? = null,
+    /** _get_section_view_plane() of the Prepare page's objects; null while it clips nothing or the plate has none. */
+    val sectionPlane: ClippingPlane? = null,
 ) {
     /** The codes changed since the slice: its G-code no longer holds them (PartPlate's invalid slice result). */
     val outdated: Boolean get() = result != null && result.layerGcodes != layerGcodes
@@ -209,6 +219,8 @@ class PreviewViewModel(
     private val findValidationSetting: FindValidationSettingUseCase? = null,
     /** "Export plate sliced file" of the print button (Plater::export_gcode_3mf()). */
     private val saveProject: SaveProjectUseCase? = null,
+    /** The canvas section view, shared with the Prepare page. */
+    private val sectionView: SectionViewStore? = null,
 ) : ViewModel() {
     private val plate = observePlate()
 
@@ -264,8 +276,10 @@ class PreviewViewModel(
         }
     }
 
-    val state: StateFlow<PreviewUiState> = combine(observePlate(), connection) { plateState, printer -> plateState.toPreviewUiState(printer) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), observePlate().value.toPreviewUiState(null))
+    val state: StateFlow<PreviewUiState> =
+        combine(observePlate(), connection, sectionView?.section ?: flowOf(null)) { plateState, printer, section ->
+            plateState.toPreviewUiState(printer, section)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), observePlate().value.toPreviewUiState(null, sectionView?.section?.value))
 
     /** The slice button: the plate or all plates, as its drop-down chose. */
     fun slice() = sliceAction()
@@ -277,6 +291,24 @@ class PreviewViewModel(
 
     /** The plate bar's all plates stats item: every plate is sliced, then their statistics show. */
     fun showAllPlates() = showAllPlatesStats()
+
+    /** The canvas section view's slider, its button's long press and "Set viewing angle". */
+    fun setSectionRatio(ratio: Double) {
+        sectionView?.setRatio(ratio)
+    }
+
+    fun toggleSection() {
+        sectionView?.toggle()
+    }
+
+    fun alignSectionToCamera() {
+        sectionView?.alignToCamera()
+    }
+
+    /** align_section_view_to_camera(): the view's camera direction the plane faces (-get_dir_forward()). */
+    fun sectionAimed(normal: Vector3) {
+        sectionView?.aimed(normal)
+    }
 
     /** The layer slider's menu (IMSlider::add_code_as_tick, add_custom_gcode, delete_tick). */
     fun addPause(printZ: Double) = editLayerGcodes.add(printZ, LayerGcodeType.PAUSE_PRINT)
@@ -410,7 +442,7 @@ class PreviewViewModel(
     }
 }
 
-private fun PlateState.toPreviewUiState(connection: PrinterConnection?) = PreviewUiState(
+private fun PlateState.toPreviewUiState(connection: PrinterConnection?, section: SectionView?) = PreviewUiState(
     plate = plate,
     result = result,
     canSlice = canSlice,
@@ -461,6 +493,9 @@ private fun PlateState.toPreviewUiState(connection: PrinterConnection?) = Previe
     printAllSupported = presets?.plateBedTypeSelectable == true && connection != null && !useBblNetwork(connection) &&
         connection.settings.values[HOST_TYPE] == PrintHostType.SIMPLYPRINT.key,
     allReadyForPrint = allSliceResultsReady(),
+    section = section,
+    // The owner's objects, so the preview cuts where the Prepare page does.
+    sectionPlane = section?.takeIf { it.active }?.let { active -> sectionViewSphere()?.let { (center, radius) -> active.plane(center, radius) } },
 )
 
 /** PresetBundle::use_bbl_network(): a Bambu Lab printer that is not sent to a host of its own (bbl_use_printhost). */

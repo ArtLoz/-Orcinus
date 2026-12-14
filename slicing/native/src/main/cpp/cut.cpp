@@ -1493,6 +1493,74 @@ AssemblySection assembly_section(
     }
 }
 
+AssemblySection section_view_cut(
+    const std::vector<PlateObject>& plate,
+    const ProfileSelection& profiles,
+    const std::vector<double>& plane,
+    const std::string& mesh_path
+)
+{
+    AssemblySection result;
+    const std::lock_guard<std::mutex> engine_lock(detail::engine().mutex);
+    if (detail::engine().bundle == nullptr) {
+        result.status = SceneStatus::engine_not_ready;
+        result.message = "OrcaSlicer profiles are not loaded";
+        return result;
+    }
+    if (plane.size() != 4) {
+        result.message = "The section needs a plane";
+        return result;
+    }
+    try {
+        Slic3r::DynamicPrintConfig config;
+        if (detail::select_profiles(*detail::engine().bundle, profiles, config, result.message) != SliceStatus::success) {
+            result.status = SceneStatus::profile_not_found;
+            return result;
+        }
+        Slic3r::Model model;
+        if (!detail::load_plate(plate, config, model, result.message)) {
+            return result;
+        }
+        // GLCanvas3D::_render_section_view_caps(): a clipper of every model
+        // part of every copy of every object at its world matrix, limited to
+        // above the plate; the volumes the plane misses are skipped.
+        const ClippingPlane clipping_plane(Slic3r::Vec3d(plane[0], plane[1], plane[2]), plane[3]);
+        const ClippingPlane limiting_plane(Slic3r::Vec3d::UnitZ(), -Slic3r::SINKING_Z_THRESHOLD);
+        indexed_triangle_set section;
+        indexed_triangle_set contour;
+        for (const Slic3r::ModelObject* object : model.objects) {
+            for (const Slic3r::ModelInstance* instance : object->instances) {
+                const Slic3r::Geometry::Transformation inst_trafo = instance->get_transformation();
+                for (const Slic3r::ModelVolume* volume : object->volumes) {
+                    if (!volume->is_model_part())
+                        continue;
+                    const Slic3r::Geometry::Transformation trafo = inst_trafo * volume->get_transformation();
+                    const Slic3r::BoundingBoxf3 box = volume->mesh().transformed_bounding_box(trafo.get_matrix());
+                    if (std::abs(clipping_plane.distance(box.center())) > 0.5 * box.size().dot(clipping_plane.get_normal().cwiseAbs()))
+                        continue;
+                    Slic3r::ExPolygons islands;
+                    Slic3r::Transform3d island_trafo;
+                    clip(volume->mesh().its, trafo, clipping_plane, limiting_plane, 0.0, islands, island_trafo, section, contour);
+                }
+            }
+        }
+        result.status = SceneStatus::success;
+        if (!section.indices.empty()) {
+            if (!detail::write_mesh(section, mesh_path)) {
+                result.status = SceneStatus::write_failed;
+                result.message = "Unable to write " + mesh_path;
+                return result;
+            }
+            result.mesh = mesh_path;
+        }
+        return result;
+    } catch (const std::exception& error) {
+        result.status = SceneStatus::model_read_failed;
+        result.message = error.what();
+        return result;
+    }
+}
+
 void end_cut()
 {
     const std::lock_guard<std::mutex> engine_lock(detail::engine().mutex);

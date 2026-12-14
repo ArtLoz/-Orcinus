@@ -718,4 +718,6 @@ interface ISlicerService {
     void selectPlate(int index, int count);
 
     boolean cancel(String jobId);
+    /** The canvas's section view: plane holds the normal and the offset; the mesh written, null for none. */
+    @nullable String sectionViewCut(in PlacedModelParcel[] plate, in ProfilesParcel profiles, in double[] plane, String meshPath);
 }

@@ -206,6 +206,7 @@ import app.orcinus.shadow.core.ui.plate.PostProcessSkippedNotification
 import app.orcinus.shadow.core.ui.plate.ProfileUpdateAvailableNotification
 import app.orcinus.shadow.core.ui.plate.ProfileUpdateFinishedNotification
 import app.orcinus.shadow.core.ui.plate.RenameDialog
+import app.orcinus.shadow.core.ui.plate.SectionViewActions
 import app.orcinus.shadow.core.ui.plate.SelectionMenuActions
 import app.orcinus.shadow.core.ui.plate.SelectionMenuItems
 import app.orcinus.shadow.core.ui.plate.SeqPrintInfoNotification
@@ -393,14 +394,12 @@ internal fun PrepareRoute(
             enableFuzzySkin = viewModel::enablePaintedFuzzySkin,
             clear = viewModel::clearPainting,
             close = viewModel::closePainting,
-            setSection = viewModel::setPaintingSection,
             setHorizontalOnly = viewModel::setHorizontalOnly,
             setEdgeDetection = viewModel::setEdgeDetection,
             setCursorHeight = viewModel::setCursorHeight,
             setRemap = viewModel::setRemap,
             resetRemap = viewModel::resetRemap,
             remap = viewModel::remapFilaments,
-            resetSectionDirection = viewModel::resetPaintingSectionDirection,
             sectionPlane = viewModel::setPaintingSectionPlane,
         ),
         onPlaceObject = viewModel::placeObject,
@@ -604,6 +603,12 @@ internal fun PrepareRoute(
         onJumpTo = viewModel::jumpTo,
         canvas = canvas,
         onSetCanvas = viewModel::setCanvasOption,
+        sectionActions = SectionViewActions(
+            setRatio = viewModel::setSectionRatio,
+            toggle = viewModel::toggleSection,
+            alignToCamera = viewModel::alignSectionToCamera,
+        ),
+        onSectionAim = viewModel::sectionAimed,
         cutActions = CutActions(
             toggle = viewModel::toggleCut,
             setPlane = viewModel::setCutPlane,
@@ -725,8 +730,6 @@ internal fun PrepareRoute(
             setVisible = viewModel::setAssemblyVisible,
             fillColor = viewModel::fillColor,
             place = viewModel::placeObjectInAssembly,
-            setSectionPosition = viewModel::setSectionPosition,
-            resetSectionDirection = viewModel::resetSectionDirection,
             sectionPlane = viewModel::setSectionPlane,
             setPartSelection = viewModel::setAssemblyPartSelection,
             selectVolume = viewModel::selectAssemblyVolume,
@@ -769,7 +772,6 @@ internal fun PrepareRoute(
             removeSelected = viewModel::removeSelectedBrimEars,
             removeAll = viewModel::removeAllBrimEars,
             setPainted = viewModel::setPaintedBrim,
-            setSection = viewModel::setBrimEarsSection,
         ),
         layerActions = LayerEditingActions(
             toggle = viewModel::toggleLayerEditing,
@@ -819,9 +821,7 @@ internal class PaintingActions(
     /** "Erase all". */
     val clear: () -> Unit,
     val close: () -> Unit,
-    /** "Section view", "Reset direction", and the plane the 3D view placed for it. */
-    val setSection: (Double) -> Unit = {},
-    val resetSectionDirection: () -> Unit = {},
+    /** The plane the 3D view placed the tool's clipper at, following the canvas section view. */
     val sectionPlane: (normal: Vector3, offset: Double) -> Unit = { _, _ -> },
     /** The colour tool's "Horizontal", "Edge detection" and the height range's height. */
     val setHorizontalOnly: (Boolean) -> Unit = {},
@@ -894,6 +894,9 @@ internal fun PrepareScreen(
     canvas: CanvasPreferences = CanvasPreferences(),
     /** An item of the canvas's View menu, which OrcaSlicer.conf keeps. */
     onSetCanvas: (key: String, value: String) -> Unit = { _, _ -> },
+    /** The canvas section view's button and window, and the direction the 3D view aimed it along. */
+    sectionActions: SectionViewActions = SectionViewActions.NONE,
+    onSectionAim: (Vector3) -> Unit = {},
     /** The move window's coordinates, and its "Translate(Relative)" in object coordinates. */
     onSetMoveObjectCoordinates: (Boolean) -> Unit = {},
     onTranslateInObject: (axis: Int, value: Double) -> Unit = { _, _ -> },
@@ -1027,6 +1030,7 @@ internal fun PrepareScreen(
             assembly = assemblyActions,
             assemblyView = assemblyViewActions,
             brimEars = brimEarsActions,
+            section = sectionActions,
             meshBoolean = meshBooleanActions,
             simplify = simplifyActions,
             setCanvas = onSetCanvas,
@@ -1202,12 +1206,14 @@ internal fun PrepareScreen(
                     )
                 },
                 onMeshBooleanPick = meshBooleanActions.pick,
-                assembly = state.assemblyView?.let { AssemblyView(it.explosionRatio, it.hidden, it.sectionPosition, it.sectionResets, it.section, it.partSelection) },
+                assembly = state.assemblyView?.let { AssemblyView(it.explosionRatio, it.hidden, it.section, it.partSelection) },
                 onSelectVolume = assemblyViewActions.selectVolume,
                 onDoubleTapVolume = textActions.openByDoubleTap,
                 onAssemblySelection = { assemblySelection = it },
                 onPlaceInAssembly = assemblyViewActions.place,
                 onAssemblySection = assemblyViewActions.sectionPlane,
+                canvasSection = state.canvasSection,
+                onSectionAim = onSectionAim,
                 selectedVolume = state.selectedVolume?.mesh?.value,
                 highlightedVolumes = state.highlightedVolumes,
                 selectedVolumeSphere = state.volumeSphere,
@@ -1423,6 +1429,8 @@ internal fun PrepareScreen(
                     },
                     onZoom = viewCamera::zoomToFit,
                     assembly = state.assemblyView != null,
+                    section = state.section,
+                    sectionActions = sectionActions,
                 )
             }
             val navigatorModifier = Modifier
@@ -2767,7 +2775,6 @@ private fun PaintingPanel(state: PrepareUiState, painting: PaintingMode, actions
             }
             PaintTool.FILL -> Unit
         }
-        PaintingSection(painting, actions)
         OrcaButton(
             text = orcaString("Erase all"),
             size = OrcaButtonSize.Compact,
@@ -2866,29 +2873,6 @@ private fun FilamentRemap(state: PrepareUiState, painting: PaintingMode, actions
 }
 
 /**
- * The painting tools' "Section view": its slider from 0 to 1, with "Reset
- * direction" in place of the caption while it clips.
- */
-@Composable
-private fun PaintingSection(painting: PaintingMode, actions: PaintingActions) {
-    if (painting.sectionPosition > 0.0) {
-        OrcaButton(
-            text = orcaString("Reset direction"),
-            size = OrcaButtonSize.Compact,
-            onClick = actions.resetSectionDirection,
-            modifier = Modifier.padding(top = 4.dp),
-        )
-    }
-    PaintingSlider(
-        label = orcaString("Section view"),
-        value = painting.sectionPosition.toFloat(),
-        range = 0f..1f,
-        text = String.format(textLocale(), "%.2f", painting.sectionPosition),
-        onChange = { actions.setSection(it.toDouble()) },
-    )
-}
-
-/**
  * GLGizmoFdmSupports' window while it is open: whether the finger enforces or
  * blocks supports or takes them off (the left and right mouse buttons and
  * Shift of the desktop, as buttons a thumb reaches), the tool — circle,
@@ -2964,7 +2948,6 @@ private fun SupportPaintingPanel(painting: PaintingMode, actions: PaintingAction
             text = String.format(textLocale(), "%.0f", painting.highlightAngle),
             onChange = { actions.setHighlightAngle(it.toDouble()) },
         )
-        PaintingSection(painting, actions)
         OrcaButton(
             text = orcaString("Erase all"),
             size = OrcaButtonSize.Compact,
@@ -3013,7 +2996,6 @@ private fun SeamPaintingPanel(painting: PaintingMode, actions: PaintingActions) 
             onChange = { actions.setRadius(it.toDouble()) },
         )
         PaintingCheck(orcaString("Vertical"), painting.verticalOnly, actions.setVerticalOnly)
-        PaintingSection(painting, actions)
         OrcaButton(
             text = orcaString("Erase all"),
             size = OrcaButtonSize.Compact,
@@ -3075,7 +3057,6 @@ private fun FuzzySkinPaintingPanel(painting: PaintingMode, actions: PaintingActi
                 onChange = { actions.setRadius(it.toDouble()) },
             )
         }
-        PaintingSection(painting, actions)
         OrcaButton(
             text = orcaString("Erase all"),
             size = OrcaButtonSize.Compact,

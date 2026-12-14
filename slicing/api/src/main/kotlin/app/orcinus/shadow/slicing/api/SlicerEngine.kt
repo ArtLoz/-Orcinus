@@ -763,6 +763,18 @@ interface PlateInspector {
         meshPath: ScenePath,
     ): ScenePath? = null
 
+    /**
+     * GLCanvas3D::_render_section_view_caps() of the canvas's section view:
+     * every model part of every copy of [plate] cut by [plane], kept above
+     * the plate, written to [meshPath]; null while the plane meets nothing.
+     */
+    suspend fun sectionViewCut(
+        plate: List<PlacedModel>,
+        profiles: SlicingProfileSelection,
+        plane: ClippingPlane,
+        meshPath: ScenePath,
+    ): ScenePath? = null
+
     /** The painting tool's own Undo and Redo: the painting before the last stroke, or after the one undone. */
     suspend fun undoPainting(meshPrefix: ScenePath): PaintingOutcome
 

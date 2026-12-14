@@ -45,18 +45,16 @@ internal class BrimEarsActions(
     val removeAll: () -> Unit,
     /** The warning's "Set the brim type of this object to "painted"". */
     val setPainted: () -> Unit,
-    /** "Section view". */
-    val setSection: (Double) -> Unit,
 ) {
     companion object {
-        val NONE = BrimEarsActions({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})
+        val NONE = BrimEarsActions({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})
     }
 }
 
 /**
  * GLGizmoBrimEars::on_render_input_window(): "Brim ear radius", "Max angle"
  * and "Detection radius", "Create" with "Auto-generate", "Remove" with
- * "Selected" and "All", "Section view", "Done", and the warnings that the object's brim is
+ * "Selected" and "All", "Done", and the warnings that the object's brim is
  * not painted (with the link that makes it so) and of the ears that touch
  * nothing. A finger places an ear where it lets go on the copy, selects an
  * ear with a tap, drags it, and removes it with a long press (the right
@@ -117,16 +115,6 @@ internal fun BrimEarsPanel(mode: BrimEarsMode, ears: Int, actions: BrimEarsActio
                 modifier = Modifier.padding(start = 8.dp),
             )
         }
-        // set_position_by_ratio() as the slider moves, or of the value typed in the box.
-        SliderBox(
-            label = orcaString("Section view"),
-            value = mode.sectionPosition.toFloat(),
-            range = 0f..1f,
-            format = "%.2f",
-            live = true,
-            onSlide = { actions.setSection(it.toDouble()) },
-            onType = actions.setSection,
-        )
         if (setup != null && !setup.painted) {
             Text(
                 text = orcaString("Warning: The brim type is not set to \"painted\", the brim ears will not take effect!"),

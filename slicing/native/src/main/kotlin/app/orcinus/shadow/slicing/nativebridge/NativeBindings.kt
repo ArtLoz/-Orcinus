@@ -1682,6 +1682,17 @@ internal object NativeBindings {
         meshPath: String,
     ): String
 
+    /** section_view_cut(): [plane] is the normal and the offset; the mesh written, empty for none. */
+    external fun sectionViewCut(
+        plate: NativePlate,
+        printerProfile: String,
+        filamentProfile: String,
+        filamentProfiles: Array<String>,
+        processProfile: String,
+        plane: DoubleArray,
+        meshPath: String,
+    ): String
+
     /** The painting tool's own Undo and Redo of a stroke. */
     external fun undoPainting(meshPrefix: String): NativePainting
 

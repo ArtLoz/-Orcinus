@@ -68,6 +68,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.orcinus.shadow.core.designsystem.theme.OrcaTheme
+import app.orcinus.shadow.core.model.ClippingPlane
 import app.orcinus.shadow.core.model.BoundingSphere
 import app.orcinus.shadow.core.model.CameraView
 import app.orcinus.shadow.core.model.ColorRgba
@@ -352,8 +353,12 @@ fun PlateView(
     onAssemblySelection: (Vector3?) -> Unit = {},
     /** A gizmo of the assembly view placed the copy at [index]: its new assemble transformation. */
     onPlaceInAssembly: (index: Int, assemble: Transform3, manipulation: Manipulation) -> Unit = { _, _, _ -> },
-    /** The plane of the assembly view's "Section View", its normal and offset, as it changes; null while it clips nothing. */
+    /** The plane of the assembly view's section view, its normal and offset, as it changes while it clips. */
     onAssemblySection: (normal: Vector3, offset: Double) -> Unit = { _, _ -> },
+    /** The canvas section view (GLCanvas3D::SectionView) of the 3D view or of the assembly view; null for none. */
+    canvasSection: CanvasSectionView? = null,
+    /** align_section_view_to_camera(): the direction the view aims the section along, -get_dir_forward(). */
+    onSectionAim: (normal: Vector3) -> Unit = {},
     /**
      * Selection::Volume: the mesh of the selected copy's volume the object
      * list selected alone, which is drawn selected and which the move gizmo
@@ -588,6 +593,14 @@ fun PlateView(
             }
             controller.setAssemblySection(loaded)
         }
+        // _render_section_view_caps(): the cut faces the engine made of the plate's objects.
+        val canvasCutPath = canvasSection?.cut
+        LaunchedEffect(canvasCutPath) {
+            val loaded = withContext(Dispatchers.IO) {
+                canvasCutPath?.let { runCatching { MeshFiles.read(java.io.File(it.value)).cornerPositions() }.getOrNull() }
+            }
+            controller.setCanvasSectionCut(loaded)
+        }
         // ObjectClipper::render_cut() of the painting tool's section, or of the brim ears tool's.
         val paintCutPath = (painting?.section ?: brimEars?.section)?.cut
         LaunchedEffect(paintCutPath) {
@@ -744,7 +757,9 @@ fun PlateView(
             controller.onPlaceInAssembly = onPlaceInAssembly
             controller.onPlaceVolume = onPlaceVolume
             controller.onAssemblySection = onAssemblySection
+            controller.onSectionAim = onSectionAim
             controller.setAssembly(assembly)
+            controller.setCanvasSection(canvasSection)
             controller.setSelection(selectedObject)
             controller.setSelected(selectedObjects)
             controller.setGizmo(gizmo)
@@ -1576,17 +1591,17 @@ internal class PlateViewController(private val surface: GLSurfaceView, private v
     private var volumeLeft = false
 
     /**
-     * ModelObjectsClipper of the assembly view: the normal of its plane, kept
-     * until "Reset direction" or until the view goes; the radius of the
-     * volumes' box when they last changed; the plane, normal and offset; and
-     * the cut the engine made of it.
+     * The section view of the assembly view's canvas: its plane over the
+     * spread volumes, normal and offset, and the cut the engine made of it.
      */
-    private var sectionNormal: Vec3? = null
-    private var sectionRadius = 0.0
-    private var sectionKeys: Set<String> = emptySet()
     private var sectionPlane: Pair<Vec3, Double>? = null
     private var sectionCut: FloatArray? = null
     var onAssemblySection: (Vector3, Double) -> Unit = { _, _ -> }
+
+    /** The canvas section view as the page has it, and the cut faces of the plate's objects. */
+    private var canvasSection: CanvasSectionView? = null
+    private var canvasSectionCut: FloatArray? = null
+    var onSectionAim: (Vector3) -> Unit = {}
     private var assemblySelection: Vector3? = null
 
     var onSelectObject: (Int?) -> Unit = {}
@@ -1949,14 +1964,7 @@ internal class PlateViewController(private val surface: GLSurfaceView, private v
         objectsInAssembly = inAssembly
         plateObjects = if (inAssembly) objects.map { it.exploded((assembly?.explosionRatio ?: 1.0) - 1.0) } else objects
         showObjects(plateObjects + wipeTower)
-        // ModelObjectsClipper::on_update(): new meshes take the radius of the volumes' box.
-        if (inAssembly) {
-            val keys = objects.mapTo(HashSet()) { it.key }
-            if (keys != sectionKeys) {
-                sectionKeys = keys
-                sectionRadius = objectsBox()?.let { 0.5 * it.size().norm() } ?: 0.0
-            }
-        }
+        if (inAssembly) placeAssemblySection()
     }
 
     /** The cut of the assembly view's section the engine made, GL_TRIANGLES corners; null for none. */
@@ -1966,19 +1974,51 @@ internal class PlateViewController(private val surface: GLSurfaceView, private v
     }
 
     /**
-     * ModelObjectsClipper::set_position(): the plane at [position] of the
-     * volumes' box along its normal, which [keepNormal] keeps and the camera
-     * gives otherwise, through the box's centre now and as far as its radius
-     * spread by the explosion ratio; told to the page while it clips.
+     * The canvas section view as the page has it. The view aims it
+     * (align_section_view_to_camera()): the first cut faces the camera, and
+     * "Set viewing angle" ([CanvasSectionView.aims]) takes its direction anew.
      */
-    private fun setSectionPosition(position: Double, keepNormal: Boolean) {
-        val normal = sectionNormal?.takeIf { keepNormal } ?: -camera.dirForward()
-        val center = objectsBox()?.center() ?: Vec3.ZERO
-        val ratio = assembly?.explosionRatio ?: 1.0
-        sectionNormal = normal
-        val plane = normal to (normal.dot(center) + sectionRadius * ratio - position * 2.0 * sectionRadius * ratio)
+    fun setCanvasSection(section: CanvasSectionView?) {
+        val previous = canvasSection
+        if (previous == section) return
+        canvasSection = section
+        val again = previous != null && section != null && previous.assembly == section.assembly && previous.aims != section.aims
+        if (section != null && ((section.ratio > 0.0 && section.normal == null) || again)) {
+            val forward = -camera.dirForward()
+            onSectionAim(Vector3(forward.x, forward.y, forward.z))
+        }
+        if (assembly != null) placeAssemblySection()
+        invalidate()
+    }
+
+    /** The plane the canvas section view clips at now, normal and offset; null while it clips nothing. */
+    private fun sectionViewPlane(): Pair<Vec3, Double>? =
+        if (assembly != null) sectionPlane else canvasSection?.plane?.let { Vec3(it.normal.x, it.normal.y, it.normal.z) to it.offset }
+
+    fun setCanvasSectionCut(cut: FloatArray?) {
+        canvasSectionCut = cut
+        invalidate()
+    }
+
+    /**
+     * _get_section_view_plane() of the assembly view's canvas: the plane
+     * sweeping the sphere of its spread volumes' box from the camera's side,
+     * told to the page while it clips.
+     */
+    private fun placeAssemblySection() {
+        val section = canvasSection?.takeIf { assembly != null && it.assembly && it.ratio > 0.0 }
+        val normal = section?.normal
+        val box = objectsBox()
+        if (section == null || normal == null || box == null) {
+            sectionPlane = null
+            return
+        }
+        val n = Vec3(normal.x, normal.y, normal.z)
+        val radius = 0.5 * box.size().norm()
+        val plane = n to (n.dot(box.center()) + radius - 2.0 * radius * section.ratio)
+        if (plane == sectionPlane) return
         sectionPlane = plane
-        if (position > 0.0) onAssemblySection(Vector3(normal.x, normal.y, normal.z), plane.second)
+        onAssemblySection(normal, plane.second)
     }
 
     /**
@@ -2007,22 +2047,14 @@ internal class PlateViewController(private val surface: GLSurfaceView, private v
                 plateCameraView?.let(camera::loadView)
                 zoomToVolumes = false
             }
-            // The clipper goes with the view (AssembleViewDataPool::update(0) releases it).
-            if (view == null) {
-                sectionNormal = null
-                sectionPlane = null
-                sectionKeys = emptySet()
-            }
+            if (view == null) sectionPlane = null
             showObjects(plateObjects + wipeTower)
         } else if (objectsInAssembly && previous != null && view != null && previous.explosionRatio != view.explosionRatio) {
             plateObjects = plateObjects.map { it.exploded(view.explosionRatio - previous.explosionRatio) }
             showObjects(plateObjects + wipeTower)
         }
-        if (view != null && (previous?.sectionPosition != view.sectionPosition || previous.sectionResets != view.sectionResets)) {
-            // "Section View" keeps the plane's normal, which the camera gives the
-            // first time; "Reset direction" takes the camera's anew.
-            val reset = previous != null && previous.sectionResets != view.sectionResets
-            if (view.sectionPosition > 0.0 || sectionPlane != null || reset) setSectionPosition(view.sectionPosition, keepNormal = !reset)
+        if (view != null) {
+            placeAssemblySection()
             invalidate()
         }
     }
@@ -2147,7 +2179,8 @@ internal class PlateViewController(private val surface: GLSurfaceView, private v
      * but in the assembly view, what sinks under the plate; null off them.
      */
     private fun paintedHit(ray: Line3): Vec3? {
-        val plane = paintSectionPlane?.takeIf { (paintSection?.position ?: 0.0) > 0.0 }
+        // get_raycaster_clipping_plane(): the tool's clipper, else (texture displacement) the section view's.
+        val plane = paintSectionPlane?.takeIf { (paintSection?.position ?: 0.0) > 0.0 } ?: sectionViewPlane()?.takeIf { paintSection == null }
         val clipped = { point: Vec3 -> plane != null && plane.first.dot(point) > plane.second }
         return objects.filter { it.index == selectedIndex && !it.modifier && !it.overlay }
             .mapNotNull { it.unproject(ray, assembly == null, clipped) }
@@ -2215,31 +2248,27 @@ internal class PlateViewController(private val surface: GLSurfaceView, private v
      * normal its plane keeps, the plane itself (m_clp), and the cut.
      */
     private var paintSection: PaintSectionView? = null
-    private var paintSectionNormal: Vec3? = null
     private var paintSectionPlane: Pair<Vec3, Double>? = null
     private var paintSectionCut: FloatArray? = null
     var onPaintSection: (Vector3, Double) -> Unit = { _, _ -> }
 
     /**
-     * ObjectClipper::set_position_by_ratio(): the slider keeps the plane's
-     * normal, which the camera gives the first time, and "Reset direction"
-     * takes the camera's anew; the brim ears tool's plane is level
-     * (vertical_normal); the tool closing lets the plane go (on_release()).
+     * GLGizmosManager::update_section_view(): the tool's ObjectClipper at the
+     * canvas section's ratio and normal (set_position_by_ratio()), over the
+     * copy's box; the brim ears tool's plane is always level; the tool
+     * closing lets the plane go (on_release()).
      */
     fun setPaintSection(section: PaintSectionView?) {
         val previous = paintSection
         if (previous == section) return
         paintSection = section
-        if (section == null) {
-            paintSectionNormal = null
+        val normal = section?.let { if (it.level) Vec3(0.0, 0.0, 1.0) else it.normal?.let { n -> Vec3(n.x, n.y, n.z) } }
+        if (section == null || normal == null || section.position <= 0.0) {
             paintSectionPlane = null
-        } else if (previous?.position != section.position || previous.resets != section.resets) {
-            val reset = previous != null && previous.resets != section.resets
-            if (section.position > 0.0 || paintSectionPlane != null || reset) {
-                val normal = if (section.level) Vec3(0.0, 0.0, 1.0) else paintSectionNormal?.takeIf { !reset } ?: -camera.dirForward()
-                paintSectionNormal = normal
-                val center = Vec3(section.center.x, section.center.y, section.center.z)
-                val plane = normal to (normal.dot(center) + section.radius - section.position * 2.0 * section.radius)
+        } else {
+            val center = Vec3(section.center.x, section.center.y, section.center.z)
+            val plane = normal to (normal.dot(center) + section.radius - section.position * 2.0 * section.radius)
+            if (plane != paintSectionPlane) {
                 paintSectionPlane = plane
                 onPaintSection(Vector3(normal.x, normal.y, normal.z), plane.second)
             }
@@ -2493,8 +2522,13 @@ internal class PlateViewController(private val surface: GLSurfaceView, private v
             return true
         }
         val ray = camera.mouseRay(x.toDouble(), y.toDouble()) ?: return false
+        // get_raycaster_clipping_plane(): what the section view cuts away is not picked.
+        val section = sectionViewPlane()?.takeIf { !toolOwnsClipper() }
         val (volume, hit) = objects
-            .mapNotNull { sceneObject -> sceneObject.raycast(ray)?.let { sceneObject to it } }
+            .mapNotNull { sceneObject ->
+                val point = if (section == null) sceneObject.raycast(ray) else sceneObject.unproject(ray, false) { section.first.dot(it) > section.second }
+                point?.let { sceneObject to it }
+            }
             .minByOrNull { (_, hit) -> (hit - ray.a).norm() }
             ?: return false
         if (assembly?.partSelection == true && volume.index != WIPE_TOWER_INDEX) {
@@ -3740,10 +3774,34 @@ internal class PlateViewController(private val surface: GLSurfaceView, private v
      * section is at 0.
      */
     private fun assemblyClippingPlane(): FloatArray? {
-        val position = assembly?.sectionPosition ?: return null
-        val (normal, offset) = sectionPlane?.takeIf { position > 0.0 } ?: return null
+        if (assembly == null) return null
+        val (normal, offset) = sectionPlane ?: return null
         return floatArrayOf(-normal.x.toFloat(), -normal.y.toFloat(), -normal.z.toFloat(), offset.toFloat())
     }
+
+    /**
+     * _get_volumes_clipping_plane() without a tool's clipper: the canvas
+     * section's plane turned, which hides the camera's side; the assembly
+     * view's own while it shows.
+     */
+    private fun canvasClippingPlane(): FloatArray? {
+        if (assembly != null) return assemblyClippingPlane()
+        val plane = canvasSection?.plane ?: return null
+        return floatArrayOf(-plane.normal.x.toFloat(), -plane.normal.y.toFloat(), -plane.normal.z.toFloat(), plane.offset.toFloat())
+    }
+
+    /**
+     * GLGizmosManager::get_clipping_plane() has a value: the open tool keeps an
+     * ObjectClipper (the painting tools but texture displacement, brim ears,
+     * cut and mesh boolean), whose plane alone clips while it is open.
+     */
+    private fun toolOwnsClipper(): Boolean = paintSection != null || brimEars != null || cut != null || meshBoolean != null
+
+    /** The cut faces drawn with the clipping: the tool's own, else the section view's. */
+    private fun clippedCut(): FloatArray? =
+        if (toolOwnsClipper()) paintSectionCut?.takeIf { paintingClippingPlane() != null }
+        else if (assembly != null) sectionCut?.takeIf { assemblyClippingPlane() != null }
+        else canvasSectionCut?.takeIf { canvasClippingPlane() != null }
 
     /**
      * Selection::get_bounding_box(): every volume of the selected copies, or
@@ -4318,8 +4376,8 @@ internal class PlateViewController(private val surface: GLSurfaceView, private v
                     // set_behavior(true, ...): the object is clipped on the camera's side.
                     val normal = gizmo.clippingNormal(lookingForward(gizmo))
                     floatArrayOf(-normal.x.toFloat(), -normal.y.toFloat(), -normal.z.toFloat(), normal.dot(gizmo.center).toFloat())
-                } ?: assemblyClippingPlane() ?: paintingClippingPlane(),
-                clippedIndex = selectedIndex.takeIf { cut?.editingConnectors != true && assemblyClippingPlane() == null && paintingClippingPlane() != null },
+                } ?: if (toolOwnsClipper()) paintingClippingPlane() else canvasClippingPlane(),
+                clippedIndex = selectedIndex.takeIf { cut?.editingConnectors != true && toolOwnsClipper() && paintingClippingPlane() != null },
                 layerEditing = layerEditing,
                 selectionHidden = measure != null || brimEars != null,
                 // GLGizmoMeshBoolean::on_render(): the source in white, the tool in Orca's green.
@@ -4335,7 +4393,7 @@ internal class PlateViewController(private val surface: GLSurfaceView, private v
                 assembly = assembly != null,
                 // GLCanvas3D::_render(): no bed and no plates under a painting tool.
                 platesHidden = painting,
-                section = sectionCut?.takeIf { assemblyClippingPlane() != null } ?: paintSectionCut?.takeIf { paintingClippingPlane() != null },
+                section = clippedCut(),
                 // set_show_sinking_contours(): not in the assembly view, nor while a tool hides the other copies (is_hiding_instances()).
                 sinkingContours = assembly == null && !painting && cut == null && brimEars == null && meshBoolean == null,
                 // GLCanvas3D::on_mouse(): the selection's contours over everything while a finger moves it (m_moving), or drags a
@@ -4575,11 +4633,29 @@ data class PaintingView(
  */
 data class PaintSectionView(
     val position: Double,
-    val resets: Int,
+    /** The canvas section's normal, null until the view aimed it. */
+    val normal: Vector3?,
     val center: Vector3,
     val radius: Double,
     val cut: ScenePath?,
     val level: Boolean = false,
+)
+
+/**
+ * The canvas section view (GLCanvas3D::SectionView) as the 3D view draws it:
+ * [ratio] 0 to 1, [normal] null until the view aims it, [aims] counting "Set
+ * viewing angle", whether it is the [assembly] view's own, [plane] where the
+ * page placed it over the plate's objects (the assembly view places its own
+ * over the spread volumes) and null while it clips nothing, and [cut] the
+ * engine's cut faces of the objects.
+ */
+data class CanvasSectionView(
+    val ratio: Double,
+    val normal: Vector3?,
+    val aims: Int,
+    val assembly: Boolean = false,
+    val plane: ClippingPlane? = null,
+    val cut: ScenePath? = null,
 )
 
 /** Geometry::convex_hull() of points of the screen: Andrew's monotone chain, counterclockwise. */

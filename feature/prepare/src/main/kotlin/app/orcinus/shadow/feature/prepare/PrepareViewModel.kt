@@ -162,6 +162,8 @@ import app.orcinus.shadow.domain.plate.ReplaceAllVolumesUseCase
 import app.orcinus.shadow.domain.plate.ReplaceObjectVolumeUseCase
 import app.orcinus.shadow.domain.plate.RequestEmbossUseCase
 import app.orcinus.shadow.domain.plate.CanvasRequestsUseCase
+import app.orcinus.shadow.domain.plate.SectionViewCutUseCase
+import app.orcinus.shadow.domain.plate.SectionViewStore
 import app.orcinus.shadow.domain.plate.SelectLayerRangeUseCase
 import app.orcinus.shadow.domain.plate.SelectObjectPartUseCase
 import app.orcinus.shadow.domain.plate.SelectPlateObjectUseCase
@@ -218,6 +220,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -329,8 +332,16 @@ class PrepareViewModel(
     private val selectionMenu: SelectionMenuUseCase? = null,
     private val exportPlateMeshes: ExportPlateMeshesUseCase? = null,
     private val textureDisplacement: TextureDisplacementUseCase? = null,
+    /** The canvas section view the Prepare and Preview pages share. */
+    sectionView: SectionViewStore? = null,
+    /** _render_section_view_caps(): the cut faces of the plate's objects. */
+    private val sectionViewCut: SectionViewCutUseCase? = null,
 ) : ViewModel() {
     private val plate = observePlate()
+
+    /** The canvas section view shared with Preview, and the assembly view canvas's own. */
+    private val sectionViews = sectionView ?: SectionViewStore()
+    private val assemblySectionViews = SectionViewStore()
 
     /** What the Preferences change on the canvas and the clone dialog. */
     val canvas: StateFlow<CanvasPreferences> = preferences.canvas
@@ -588,19 +599,39 @@ class PrepareViewModel(
                         explosionRatio = 1.0,
                         assemblyHidden = emptySet(),
                         assemblyView = it.assemblyView && plate.value.hasAssembleView(),
-                        sectionPosition = 0.0,
                         assemblySection = null,
                     )
                 }
             }
         }
+        // The section views as their stores have them, and the cut faces of the plate's
+        // objects at the plane the section view puts over them.
+        viewModelScope.launch { sectionViews.section.collect { section -> view.update { it.copy(canvasSection = section) } } }
+        viewModelScope.launch { assemblySectionViews.section.collect { section -> view.update { it.copy(assemblySectionView = section) } } }
+        viewModelScope.launch {
+            combine(state.map { it.canvasSection?.takeIf { section -> !section.assembly }?.plane }, plate.map { it.objects }) { plane, _ -> plane }
+                .distinctUntilChanged()
+                .collectLatest { plane ->
+                    val tool = sectionViewCut ?: return@collectLatest
+                    if (plane == null) {
+                        tool.clear()
+                        view.update { it.copy(canvasSectionCut = null) }
+                        return@collectLatest
+                    }
+                    // A slider sends many planes: the last one is cut once it rests a moment.
+                    delay(SECTION_CUT_DELAY_MS)
+                    val cut = tool.cut(plane)
+                    view.update { it.copy(canvasSectionCut = cut) }
+                }
+        }
         // ModelObjectsClipper::render_cut(): the engine cuts the volumes at the section's plane.
         viewModelScope.launch {
             for ((normal, offset) in sectionPlanes) {
                 val shown = view.value
-                if (!shown.assemblyView || shown.sectionPosition <= 0.0) continue
+                if (!shown.assemblyView || !shown.assemblySectionView.active) continue
+                // The volumes stand spread already, where the view placed the plane.
                 val cut = assemblySection.section(normal, offset, shown.explosionRatio)
-                view.update { if (it.assemblyView && it.sectionPosition > 0.0) it.copy(assemblySection = cut) else it }
+                view.update { if (it.assemblyView && it.assemblySectionView.active) it.copy(assemblySection = cut) else it }
             }
         }
         // Plater::priv::selection_changed(): the variable layer height closes once
@@ -1013,8 +1044,6 @@ class PrepareViewModel(
         val mesh = copy.plateObject.mesh
         // GLGizmoPainterBase paints the selected copy, in the assembly view where it stands there.
         val placement = PaintPlacement(copy.id.instance, view.value.assemblyView, view.value.explosionRatio)
-        // _render_assemble_control() of colour painting: the section goes back to 0.
-        if (view.value.assemblyView) view.update { it.copy(sectionPosition = 0.0, assemblySection = null) }
         openSimplify.close()
         // GLGizmoFdmSupports::on_render_input_window() of a tool just opened (m_support_threshold_angle
         // is -1): the highlight starts from the auto supports' threshold angle; the others' stays at 0.
@@ -1117,7 +1146,7 @@ class PrepareViewModel(
         // ObjectClipper::on_release(): the section goes with the tool; GLGizmoMmuSegmentation::on_set_state()
         // leaves the gap fill for the circle.
         val tool = if (open.kind == PaintKind.COLOR && open.tool == PaintTool.GAP_FILL) PaintTool.CIRCLE else open.tool
-        paintingTools[open.kind] = open.copy(tool = tool, sectionPosition = 0.0, sectionResets = 0, sectionPlane = null, section = null)
+        paintingTools[open.kind] = open.copy(tool = tool, sectionPlane = null, section = null)
         paintingSectionJob?.cancel()
         paintingSection.clear()
         view.update { it.copy(painting = null) }
@@ -1132,14 +1161,27 @@ class PrepareViewModel(
 
     private var paintingSectionJob: Job? = null
 
-    /** The painting tool's "Section view" (ObjectClipper::set_position_by_ratio(ratio, true)). */
-    fun setPaintingSection(position: Double) {
-        view.update { state -> state.painting?.let { state.copy(painting = it.copy(sectionPosition = position.coerceIn(0.0, 1.0))) } ?: state }
+    /** The ratio of the section view of the canvas that shows, which the tools' clippers follow. */
+    private fun sectionRatio(): Double = view.value.let { if (it.assemblyView) it.assemblySectionView else it.canvasSection }.ratio
+
+    /** set_section_view_ratio() of the canvas that shows. */
+    fun setSectionRatio(ratio: Double) {
+        if (view.value.assemblyView) assemblySectionViews.setRatio(ratio) else sectionViews.setRatio(ratio)
     }
 
-    /** "Reset direction": the plane faces the camera anew (set_position_by_ratio(-1, false)). */
-    fun resetPaintingSectionDirection() {
-        view.update { state -> state.painting?.let { state.copy(painting = it.copy(sectionResets = it.sectionResets + 1)) } ?: state }
+    /** toggle_section_view() of the canvas that shows. */
+    fun toggleSection() {
+        if (view.value.assemblyView) assemblySectionViews.toggle() else sectionViews.toggle()
+    }
+
+    /** "Set viewing angle" of the canvas that shows. */
+    fun alignSectionToCamera() {
+        if (view.value.assemblyView) assemblySectionViews.alignToCamera() else sectionViews.alignToCamera()
+    }
+
+    /** The 3D view aimed the section along its camera. */
+    fun sectionAimed(normal: Vector3) {
+        if (view.value.assemblyView) assemblySectionViews.aimed(normal) else sectionViews.aimed(normal)
     }
 
     /**
@@ -1152,8 +1194,8 @@ class PrepareViewModel(
         if (view.value.painting == null) return setBrimEarsSectionPlane(plane)
         view.update { state -> state.painting?.let { state.copy(painting = it.copy(sectionPlane = plane)) } ?: state }
         paintingSectionJob?.cancel()
-        val mode = view.value.painting ?: return
-        if (mode.sectionPosition <= 0.0) {
+        if (view.value.painting == null) return
+        if (sectionRatio() <= 0.0) {
             paintingSection.clear()
             view.update { state -> state.painting?.let { state.copy(painting = it.copy(section = null)) } ?: state }
             return
@@ -1819,7 +1861,7 @@ class PrepareViewModel(
                         cursorHeight = mode.cursorHeight,
                         overhangAngle = if (mode.overhangsOnly) mode.highlightAngle else 0.0,
                         startsStroke = first,
-                        clipping = mode.sectionPlane.takeIf { mode.sectionPosition > 0.0 },
+                        clipping = mode.sectionPlane.takeIf { sectionRatio() > 0.0 },
                         sinkingLimit = !view.value.assemblyView,
                     ),
                 ).also(::showStrokes)
@@ -3061,27 +3103,15 @@ class PrepareViewModel(
         if (!view.value.assemblyView) return
         closeCanvasTools()
         sectionPlane = null
-        view.update { it.copy(assemblyView = false, sectionPosition = 0.0, assemblySection = null) }
+        view.update { it.copy(assemblyView = false, assemblySection = null) }
     }
 
     /** "Explosion Ratio" (bbl_slider_float_style("##ratio_slider", ..., 1.0f, 3.0f)); the section's cut follows the volumes. */
     fun setExplosionRatio(ratio: Double) {
         view.update { it.copy(explosionRatio = ratio.coerceIn(MIN_EXPLOSION_RATIO, MAX_EXPLOSION_RATIO)) }
-        if (view.value.sectionPosition > 0.0) sectionPlane?.let(sectionPlanes::trySend)
     }
 
-    /** "Section View" (bbl_slider_float_style("##clp_dist", ..., 0.f, 1.f)): the volumes are clipped there. */
-    fun setSectionPosition(position: Double) {
-        val clamped = position.coerceIn(0.0, 1.0)
-        view.update { it.copy(sectionPosition = clamped, assemblySection = it.assemblySection.takeIf { clamped > 0.0 }) }
-    }
-
-    /** "Reset direction": the section's plane faces the camera again. */
-    fun resetSectionDirection() {
-        view.update { it.copy(sectionResets = it.sectionResets + 1) }
-    }
-
-    /** The plane the 3D view puts the section at, which the engine cuts the volumes at. */
+    /** The plane the 3D view puts the assembly view's section at, which the engine cuts the spread volumes at. */
     fun setSectionPlane(normal: Vector3, offset: Double) {
         sectionPlane = normal to offset
         sectionPlanes.trySend(normal to offset)
@@ -3339,17 +3369,12 @@ class PrepareViewModel(
         brimEarsTool.leave()
     }
 
-    /** "Section view" (set_position_by_ratio(clp_dist, false, true)). */
-    fun setBrimEarsSection(position: Double) {
-        updateBrimEars { it.copy(sectionPosition = position.coerceIn(0.0, 1.0)) }
-    }
-
     /** The 3D view placed the section's level plane: presses pass by what it clips, and the engine cuts the copy there. */
     private fun setBrimEarsSectionPlane(plane: ClippingPlane) {
         updateBrimEars { it.copy(sectionPlane = plane) }
         paintingSectionJob?.cancel()
         val mode = view.value.brimEars ?: return
-        if (mode.sectionPosition <= 0.0) {
+        if (sectionRatio() <= 0.0) {
             paintingSection.clear()
             updateBrimEars { it.copy(section = null) }
             return
@@ -3434,14 +3459,14 @@ class PrepareViewModel(
         val points = brimEarsOf(plate.value, mode) ?: return
         when (touch) {
             // Moving: the ear the mouse would place, on the copy under it.
-            is BrimEarsTouch.Explore -> brimEarsTool.hit(touch.origin, touch.direction, mode.clipping).let { hit -> updateBrimEars { it.copy(hover = hit?.position) } }
+            is BrimEarsTouch.Explore -> brimEarsTool.hit(touch.origin, touch.direction, mode.clipping(sectionRatio())).let { hit -> updateBrimEars { it.copy(hover = hit?.position) } }
             BrimEarsTouch.Leave -> updateBrimEars { it.copy(hover = null) }
             is BrimEarsTouch.Place -> {
                 updateBrimEars { it.copy(hover = null) }
                 // If there is some selection, don't add new point and deselect everything instead.
                 if (mode.selected.isNotEmpty()) return updateBrimEars { it.copy(selected = emptySet()) }
                 val radius = mode.headRadius ?: return
-                val hit = brimEarsTool.hit(touch.origin, touch.direction, mode.clipping) ?: return
+                val hit = brimEarsTool.hit(touch.origin, touch.direction, mode.clipping(sectionRatio())) ?: return
                 val ear = BrimPoint(hit.ear, radius)
                 // add_point_to_cache(): an ear there already is is not added again.
                 if (ear !in points) brimEarsTool.commit(mode.copy.mesh, points + ear)
@@ -3452,7 +3477,7 @@ class PrepareViewModel(
             is BrimEarsTouch.Drag -> {
                 val ear = points.getOrNull(touch.index) ?: return
                 // on_start_dragging() selects the ear alone; on_dragging() moves it in X and Y to the copy under the finger.
-                val hit = brimEarsTool.hit(touch.origin, touch.direction, mode.clipping)
+                val hit = brimEarsTool.hit(touch.origin, touch.direction, mode.clipping(sectionRatio()))
                 val moved = hit?.let { ear.copy(position = Vector3(it.position.x, it.position.y, ear.position.z)) } ?: ear
                 updateBrimEars {
                     it.copy(
@@ -4406,6 +4431,8 @@ class PrepareViewModel(
         const val DEFAULT_REDUCTION = 2
 
         /** The assembly view's "Explosion Ratio" goes from 1 to 3. */
+        /** How long the section view's plane rests before the engine cuts the objects there. */
+        const val SECTION_CUT_DELAY_MS = 120L
         const val MIN_EXPLOSION_RATIO = 1.0
         const val MAX_EXPLOSION_RATIO = 3.0
 

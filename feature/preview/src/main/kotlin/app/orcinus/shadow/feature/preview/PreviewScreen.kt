@@ -35,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -70,6 +71,7 @@ import app.orcinus.shadow.core.model.AppConfigKeys
 import app.orcinus.shadow.core.model.BoundingSphere
 import app.orcinus.shadow.core.model.BuildVolumeFit
 import app.orcinus.shadow.core.model.CanvasPreferences
+import app.orcinus.shadow.core.model.ClippingPlane
 import app.orcinus.shadow.core.model.DialogIcon
 import app.orcinus.shadow.core.model.ExternalDocumentReference
 import app.orcinus.shadow.core.model.HostStorageOutcome
@@ -83,6 +85,7 @@ import app.orcinus.shadow.core.model.PreviewOnlyKind
 import app.orcinus.shadow.core.model.Printer3dOsListsOutcome
 import app.orcinus.shadow.core.model.ProfileUpdate
 import app.orcinus.shadow.core.model.SearchOption
+import app.orcinus.shadow.core.model.SectionView
 import app.orcinus.shadow.core.model.SentFilament
 import app.orcinus.shadow.core.model.PlateInstance
 import app.orcinus.shadow.core.model.PlateObject
@@ -120,6 +123,7 @@ import app.orcinus.shadow.core.ui.plate.PlateStrip
 import app.orcinus.shadow.core.ui.plate.PostProcessSkippedNotification
 import app.orcinus.shadow.core.ui.plate.ProfileUpdateAvailableNotification
 import app.orcinus.shadow.core.ui.plate.ProfileUpdateFinishedNotification
+import app.orcinus.shadow.core.ui.plate.SectionViewActions
 import app.orcinus.shadow.core.ui.plate.SimplifySuggestionNotification
 import app.orcinus.shadow.core.ui.plate.SliceButton
 import app.orcinus.shadow.core.ui.plate.SliceCancelledNotification
@@ -144,6 +148,7 @@ import app.orcinus.shadow.render.gcode.ToolpathsLayer
 import app.orcinus.shadow.render.gcode.ToolpathsMemory
 import app.orcinus.shadow.render.gcode.ToolpathsMoveType
 import app.orcinus.shadow.render.gcode.ToolpathsTimeMode
+import app.orcinus.shadow.render.scene.LayerBounds
 import app.orcinus.shadow.render.scene.PlateGraphics
 import app.orcinus.shadow.render.scene.PlateNavigator
 import app.orcinus.shadow.render.scene.PlateShells
@@ -151,9 +156,12 @@ import app.orcinus.shadow.render.scene.PlateView
 import app.orcinus.shadow.render.scene.PlateViewOptions
 import app.orcinus.shadow.render.scene.rememberPlateViewCamera
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -234,6 +242,12 @@ internal fun PreviewRoute(
             setCustom = viewModel::setCustomGcode,
             delete = viewModel::deleteLayerGcode,
         ),
+        sectionActions = SectionViewActions(
+            setRatio = viewModel::setSectionRatio,
+            toggle = viewModel::toggleSection,
+            alignToCamera = viewModel::alignSectionToCamera,
+        ),
+        onSectionAimed = viewModel::sectionAimed,
     )
 }
 
@@ -306,6 +320,15 @@ internal class SlicedExport(
  */
 private val PreviewToolpathsMemory = ToolpathsMemory()
 
+/** _get_section_view_plane() of the toolpaths' box, about its centre with the radius of its sphere. */
+private fun SectionView.plane(box: LayerBounds): ClippingPlane? {
+    val center = Vector3((box.min.x + box.max.x) / 2, (box.min.y + box.max.y) / 2, (box.min.z + box.max.z) / 2)
+    val dx = box.max.x - box.min.x
+    val dy = box.max.y - box.min.y
+    val dz = box.max.z - box.min.z
+    return plane(center, 0.5 * sqrt(dx * dx + dy * dy + dz * dz))
+}
+
 /** GCodeViewer::load_shells()' alpha, and GLCanvas3D::set_shell_transparence()'s once the G-code is loaded. */
 private const val SHELL_ALPHA = 0.5f
 private const val SHELL_ALPHA_GCODE = 0.2f
@@ -355,6 +378,9 @@ internal fun PreviewScreen(
     slicedExport: SlicedExport = SlicedExport.NONE,
     /** The window has the height for the legend beside the canvas; a phone in landscape keeps the sheet. */
     tall: Boolean = true,
+    /** The canvas section view's button and window, and the direction the view aimed its plane along. */
+    sectionActions: SectionViewActions = SectionViewActions.NONE,
+    onSectionAimed: (Vector3) -> Unit = {},
 ) {
     val result = state.result
     val viewCamera = rememberPlateViewCamera()
@@ -445,6 +471,22 @@ internal fun PreviewScreen(
     DisposableEffect(exportable) {
         toolpathsExport.value = exportable?.let { layer -> { path: String -> withContext(Dispatchers.IO) { layer.exportToObj(path) } } }
         onDispose { toolpathsExport.value = null }
+    }
+    // GLCanvas3D::_render() of the preview: m_gcode_viewer.set_clipping_plane(_get_section_view_plane()),
+    // the plane of the Prepare page's objects, or of the toolpaths' box for a G-code without objects.
+    val section = state.section
+    val sectionPlane = state.sectionPlane ?: section?.let { cut -> shown?.bounds?.let { cut.plane(it) } }
+    LaunchedEffect(shown, sectionPlane) { shown?.setClippingPlane(sectionPlane) }
+    // set_section_view_ratio() and align_section_view_to_camera(): the plane faces this view's
+    // camera (-get_dir_forward()) on the first cut, and again on "Set viewing angle".
+    var aimsSeen by remember { mutableIntStateOf(section?.aims ?: 0) }
+    val aimDue = section != null && (section.aims != aimsSeen || section.active && section.normal == null)
+    LaunchedEffect(aimDue, section?.aims) {
+        val aims = section?.aims?.takeIf { aimDue } ?: return@LaunchedEffect
+        // The camera is the plate view's, once it shows.
+        val forward = snapshotFlow { viewCamera.eye() }.filterNotNull().first().forward
+        aimsSeen = aims
+        onSectionAimed(Vector3(-forward.x, -forward.y, -forward.z))
     }
     val navigationBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     // GLCanvas3D::_render_imgui_select_plate_toolbar(): the statistics of all
@@ -632,6 +674,8 @@ internal fun PreviewScreen(
                         },
                         onZoom = viewCamera::zoomToFit,
                         preview = true,
+                        section = section,
+                        sectionActions = sectionActions,
                     )
                 }
                 if (legendBeside) {

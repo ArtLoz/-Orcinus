@@ -1065,6 +1065,16 @@ abstract class SlicerService<E> : Service()
                 ?.value
         }
 
+        override fun sectionViewCut(
+            plate: Array<PlacedModelParcel>,
+            profiles: ProfilesParcel,
+            plane: DoubleArray,
+            meshPath: String,
+        ): String? = runBlocking {
+            val clipping = clippingPlaneOf(plane) ?: return@runBlocking null
+            engine.sectionViewCut(plate.toPlacedModels(), profiles.toProfiles(), clipping, ScenePath(meshPath))?.value
+        }
+
         override fun undoPainting(meshPrefix: String): PaintingParcel = runBlocking { engine.undoPainting(ScenePath(meshPrefix)) }.toParcel()
 
         override fun redoPainting(meshPrefix: String): PaintingParcel = runBlocking { engine.redoPainting(ScenePath(meshPrefix)) }.toParcel()

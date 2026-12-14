@@ -161,6 +161,8 @@ import app.orcinus.shadow.domain.plate.CanvasRequestsUseCase
 import app.orcinus.shadow.domain.plate.ObjectListColumnsUseCase
 import app.orcinus.shadow.domain.plate.PickListItemUseCase
 import app.orcinus.shadow.domain.plate.SaveProjectUseCase
+import app.orcinus.shadow.domain.plate.SectionViewCutUseCase
+import app.orcinus.shadow.domain.plate.SectionViewStore
 import app.orcinus.shadow.domain.plate.SelectLayerRangeUseCase
 import app.orcinus.shadow.domain.plate.SelectObjectPartUseCase
 import app.orcinus.shadow.domain.plate.SelectPlateObjectUseCase
@@ -797,6 +799,8 @@ class AppContainer(context: Context) : AboutViewModelFactory {
                 plateRepository,
             ),
             textureDisplacement = TextureDisplacementUseCase(engine, sceneFiles, plateRepository, ImportModelUseCase(modelFiles)),
+            sectionView = sectionViewStore,
+            sectionViewCut = SectionViewCutUseCase(engine, sceneFiles, plateRepository),
             replaceObjectVolume = replaceObjectVolume,
             openSimplify = openSimplify,
             previewSimplify = PreviewSimplifyUseCase(engine, sceneFiles, plateRepository),
@@ -860,7 +864,11 @@ class AppContainer(context: Context) : AboutViewModelFactory {
         openSimplify = openSimplify,
         findValidationSetting = FindValidationSettingUseCase(settingsTabs),
         saveProject = saveProject,
+        sectionView = sectionViewStore,
     )
+
+    /** The canvas section view the Prepare and Preview pages share while the app runs. */
+    private val sectionViewStore by lazy { SectionViewStore() }
 
     fun deviceViewModel() = DeviceViewModel(observePlate, devicePage, appPreferences)
 

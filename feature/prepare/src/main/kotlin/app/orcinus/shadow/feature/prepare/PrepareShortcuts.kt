@@ -12,6 +12,7 @@ import app.orcinus.shadow.core.model.PaintKind
 import app.orcinus.shadow.core.model.PaintTool
 import app.orcinus.shadow.core.model.ShortcutAction
 import app.orcinus.shadow.core.ui.orca.orcaString
+import app.orcinus.shadow.core.ui.plate.SectionViewActions
 import app.orcinus.shadow.core.ui.shortcuts.CanvasShortcutState
 import app.orcinus.shadow.core.ui.shortcuts.ReportCanvasShortcutState
 import app.orcinus.shadow.core.ui.shortcuts.ShortcutHandler
@@ -58,6 +59,8 @@ internal class PrepareShortcutActions(
     val setCanvas: (key: String, value: String) -> Unit,
     /** Plater::clone_selection(): the Clone dialog over the copy at an index. */
     val askClone: (index: Int) -> Unit,
+    /** The canvas section view, which Alt and the wheel move. */
+    val section: SectionViewActions = SectionViewActions.NONE,
 )
 
 /**
@@ -267,11 +270,11 @@ private fun filamentDigit(digit: Int, digits: FilamentDigits, state: PrepareUiSt
 }
 
 /**
- * GLGizmosManager::on_mouse_wheel() of the painting and brim ears tools, and
- * the assembly view's: Ctrl turns the painting tool's brush, its height range,
- * its fill's angle or its gap area by a step; Alt moves the section by a
- * hundredth, and in the assembly view Ctrl spreads it by a hundredth. True
- * when the tool took the turn, which then does not zoom.
+ * GLGizmosManager::on_mouse_wheel() of the painting tools, and
+ * GLCanvas3D::on_mouse_wheel(): Ctrl turns the painting tool's brush, its
+ * height range, its fill's angle or its gap area by a step, and in the
+ * assembly view spreads it by a hundredth; Alt moves the canvas section view
+ * by a hundredth. True when the wheel was taken, which then does not zoom.
  */
 internal fun toolWheel(wheel: ToolWheel, state: PrepareUiState, actions: PrepareShortcutActions): Boolean {
     val sign = if (wheel.up) 1.0 else -1.0
@@ -286,24 +289,17 @@ internal fun toolWheel(wheel: ToolWheel, state: PrepareUiState, actions: Prepare
             }
             return true
         }
-        if (wheel.alt) {
-            actions.painting.setSection((mode.sectionPosition + sign * SECTION_STEP).coerceIn(0.0, 1.0))
+    }
+    // GLCanvas3D::on_mouse_wheel() of the assembly view: Ctrl the explosion ratio.
+    state.assemblyView?.let { mode ->
+        if (wheel.ctrl) {
+            actions.assemblyView.setExplosionRatio(mode.explosionRatio + sign * SECTION_STEP)
             return true
         }
-        return false
     }
-    state.brimEars?.let { mode ->
-        if (!wheel.alt) return false
-        actions.brimEars.setSection((mode.sectionPosition + sign * SECTION_STEP).coerceIn(0.0, 1.0))
-        return true
-    }
-    state.assemblyView?.let { mode ->
-        // GLCanvas3D::on_mouse_wheel() of the assembly view: Alt the clipping plane, Ctrl the explosion ratio.
-        when {
-            wheel.alt -> actions.assemblyView.setSectionPosition((mode.sectionPosition + sign * SECTION_STEP).coerceIn(0.0, 1.0))
-            wheel.ctrl -> actions.assemblyView.setExplosionRatio(mode.explosionRatio + sign * SECTION_STEP)
-            else -> return false
-        }
+    // Alt the section view of the canvas that shows.
+    if (wheel.alt) {
+        actions.section.setRatio(state.section.ratio + sign * SECTION_STEP)
         return true
     }
     return false

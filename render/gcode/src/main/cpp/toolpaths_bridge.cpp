@@ -305,6 +305,13 @@ Java_app_orcinus_shadow_render_gcode_NativeToolpaths_setSegmentBudget(JNIEnv*, j
     shown.set_segments_stride(static_cast<uint32_t>(stride));
 }
 
+// GCodeViewer::set_clipping_plane(): the section view's plane, as the shaders take it.
+JNIEXPORT void JNICALL
+Java_app_orcinus_shadow_render_gcode_NativeToolpaths_setClippingPlane(JNIEnv*, jobject, jlong viewer, jfloat a, jfloat b, jfloat c, jfloat d)
+{
+    viewer_of(viewer).set_clipping_plane({ a, b, c, d });
+}
+
 JNIEXPORT void JNICALL
 Java_app_orcinus_shadow_render_gcode_NativeToolpaths_toggleExtrusionRoleVisibility(JNIEnv*, jobject, jlong viewer, jint role)
 {

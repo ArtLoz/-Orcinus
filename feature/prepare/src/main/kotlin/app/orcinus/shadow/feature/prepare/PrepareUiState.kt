@@ -54,6 +54,7 @@ import app.orcinus.shadow.core.model.PresetKind
 import app.orcinus.shadow.core.model.ProfileUpdate
 import app.orcinus.shadow.core.model.ProfileUpdatesNotice
 import app.orcinus.shadow.core.model.ScenePath
+import app.orcinus.shadow.core.model.SectionView
 import app.orcinus.shadow.core.model.SettingsClipboard
 import app.orcinus.shadow.core.model.SettingsDialog
 import app.orcinus.shadow.core.model.SettingsMode
@@ -83,6 +84,7 @@ import app.orcinus.shadow.core.model.plateOf
 import app.orcinus.shadow.core.model.plateOrigins
 import app.orcinus.shadow.core.model.plateSettingsChoice
 import app.orcinus.shadow.core.model.scalingFactor
+import app.orcinus.shadow.core.model.sectionViewSphere
 import app.orcinus.shadow.core.model.times
 import app.orcinus.shadow.core.model.transformVector
 import app.orcinus.shadow.core.model.translation
@@ -106,6 +108,7 @@ import app.orcinus.shadow.domain.plate.presetValue
 import app.orcinus.shadow.domain.plate.sameStyleAs
 import app.orcinus.shadow.domain.plate.spiralVaseMode
 import app.orcinus.shadow.render.scene.AssemblyTransforms
+import app.orcinus.shadow.render.scene.CanvasSectionView
 import app.orcinus.shadow.render.scene.CutPlanes
 import app.orcinus.shadow.render.scene.ExtruderClearance
 import app.orcinus.shadow.render.scene.LayerRangeHint
@@ -412,6 +415,10 @@ data class PrepareUiState(
      */
     val volumeSphere: BoundingSphere? = null,
     val paintSection: PaintSectionView? = null,
+    /** The section view of the canvas that shows: the assembly view's own, else the one shared with Preview. */
+    val section: SectionView = SectionView(),
+    /** That section view as the 3D view draws it, with the plane over the plate's objects and their cut faces. */
+    val canvasSection: CanvasSectionView? = null,
     /**
      * GLGizmoMmuSegmentation::update_used_filaments(): the filaments, 0-based,
      * the painted object uses, as its model parts' own and as paint.
@@ -561,12 +568,9 @@ data class PaintingMode(
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     /**
-     * "Section view" (ObjectClipper): how far its plane has gone through the
-     * copy, 0 to 1, 0 clipping nothing; how many times "Reset direction" was
-     * pressed; the plane the 3D view placed; and the cut the engine made.
+     * The tool's ObjectClipper, which follows the canvas section view: the
+     * plane the 3D view placed, and the cut the engine made.
      */
-    val sectionPosition: Double = 0.0,
-    val sectionResets: Int = 0,
     val sectionPlane: ClippingPlane? = null,
     val section: ScenePath? = null,
     /** The texture displacement tool's own state, while it is the tool (PaintKind.TEXTURE_DISPLACEMENT). */
@@ -644,15 +648,12 @@ data class TextureToolMode(
 /**
  * The assembly view while it shows (AssembleView): its explosion ratio
  * (GLCanvas3D::m_explosion_ratio, 1 to 3), the copies its menu's "Hide" made
- * faint (GLCanvas3D::set_selected_visible()), and "Section View"
- * (ModelObjectsClipper): its position from 0 to 1, how many times "Reset
- * direction" was pressed, and the cut the engine made.
+ * faint (GLCanvas3D::set_selected_visible()), and the cut the engine made of
+ * its canvas's own section view.
  */
 data class AssemblyViewMode(
     val explosionRatio: Double = 1.0,
     val hidden: Set<PlateInstanceId> = emptySet(),
-    val sectionPosition: Double = 0.0,
-    val sectionResets: Int = 0,
     val section: ScenePath? = null,
     /** "Selection Mode": "Part" (true) or "Object". */
     val partSelection: Boolean = false,
@@ -736,10 +737,12 @@ internal data class PrepareViewState(
     val explosionRatio: Double = 1.0,
     /** The copies the assembly view's "Hide" made faint, which it keeps while it shows them. */
     val assemblyHidden: Set<PlateInstanceId> = emptySet(),
-    /** The assembly view's "Section View" (m_clp_ratio), the times "Reset direction" was pressed, and the cut the engine made. */
-    val sectionPosition: Double = 0.0,
-    val sectionResets: Int = 0,
+    /** The section view of the assembly view's canvas, and the cut the engine made of it. */
+    val assemblySectionView: SectionView = SectionView(),
     val assemblySection: ScenePath? = null,
+    /** The canvas section view the Prepare and Preview pages share, and the cut faces the engine made of the plate's objects. */
+    val canvasSection: SectionView = SectionView(),
+    val canvasSectionCut: ScenePath? = null,
     /**
      * The assembly view's "Selection Mode": "Part" locks its selection to
      * volumes (Selection::lock_volume_selection_mode()), so a tap picks the
@@ -824,12 +827,11 @@ data class BrimEarsMode(
     val detectionRadius: Double = DETECTION_RADIUS,
     val invalid: Set<Int> = emptySet(),
     val hover: Vector3? = null,
-    val sectionPosition: Double = 0.0,
     val sectionPlane: ClippingPlane? = null,
     val section: ScenePath? = null,
 ) {
-    /** clp_dist != 0. ? clp : nullptr: the plane a press passes by while the section clips. */
-    val clipping: ClippingPlane? get() = sectionPlane.takeIf { sectionPosition > 0.0 }
+    /** clp_dist != 0. ? clp : nullptr: the plane a press passes by while the section, at [ratio], clips. */
+    fun clipping(ratio: Double): ClippingPlane? = sectionPlane.takeIf { ratio > 0.0 }
 
     companion object {
         /** GLGizmoBrimEars::m_max_angle and m_detection_radius as the gizmo starts. */
@@ -1238,6 +1240,8 @@ private fun PlateState.wipeTowerCenter(): Vector3? {
 private const val WIPE_TOWER_MIN_HEIGHT = 0.1
 
 internal fun PlateState.toPrepareUiState(view: PrepareViewState): PrepareUiState {
+    // The canvas that shows keeps its section view: the assembly view's own, else the one Preview shares.
+    val section = if (view.assemblyView) view.assemblySectionView else view.canvasSection
     val gizmo = view.gizmo
     val rotationStart = view.rotationStart
     val uniformScale = view.uniformScale
@@ -1330,8 +1334,6 @@ internal fun PlateState.toPrepareUiState(view: PrepareViewState): PrepareUiState
         assemblyView = AssemblyViewMode(
             view.explosionRatio,
             view.assemblyHidden,
-            view.sectionPosition,
-            view.sectionResets,
             view.assemblySection,
             view.assemblyPartSelection,
         )
@@ -1508,6 +1510,16 @@ internal fun PlateState.toPrepareUiState(view: PrepareViewState): PrepareUiState
             val ratio = view.explosionRatio - 1.0
             BoundingSphere(Vector3(moved.x + explosion.x * ratio, moved.y + explosion.y * ratio, moved.z + explosion.z * ratio), sphere.radius)
         },
+        section = section,
+        canvasSection = CanvasSectionView(
+            ratio = section.ratio,
+            normal = section.normal,
+            aims = section.aims,
+            assembly = view.assemblyView,
+            // _get_section_view_plane() over the plate's objects; the assembly view places its own.
+            plane = if (view.assemblyView) null else sectionViewSphere()?.let { (center, radius) -> section.plane(center, radius) },
+            cut = view.canvasSectionCut.takeIf { !view.assemblyView && section.active },
+        ),
         paintSection = view.painting?.let { mode ->
             val copy = selectedObject?.let(copies::get) ?: return@let null
             // ObjectClipper::set_position_by_ratio(): about the copy's offset, or in the
@@ -1521,12 +1533,14 @@ internal fun PlateState.toPrepareUiState(view: PrepareViewState): PrepareUiState
             } else {
                 copy.instance.inspection.placement.translation
             }
-            PaintSectionView(mode.sectionPosition, mode.sectionResets, center, clipperRadius(copy), mode.section.takeIf { mode.sectionPosition > 0.0 })
+            // GLGizmoTextureDisplacement keeps no ObjectClipper: the section view clips it as any volume.
+            if (mode.kind == PaintKind.TEXTURE_DISPLACEMENT) return@let null
+            PaintSectionView(section.ratio, section.normal, center, clipperRadius(copy), mode.section.takeIf { section.active })
         } ?: view.brimEars?.let { mode ->
             // set_position_by_ratio(ratio, false, true): a level plane about the copy's offset.
             val copy = copies.firstOrNull { it.id == mode.copy } ?: return@let null
             val center = copy.instance.inspection.placement.translation
-            PaintSectionView(mode.sectionPosition, 0, center, clipperRadius(copy), mode.section.takeIf { mode.sectionPosition > 0.0 }, level = true)
+            PaintSectionView(section.ratio, section.normal, center, clipperRadius(copy), mode.section.takeIf { section.active }, level = true)
         },
         volumeScale = if (volume != null && selected != null && volumeBox != null) {
             val reference = when (scaleCoordinates) {

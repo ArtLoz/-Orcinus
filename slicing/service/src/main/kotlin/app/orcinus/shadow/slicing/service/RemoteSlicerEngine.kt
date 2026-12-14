@@ -1236,6 +1236,15 @@ class RemoteSlicerEngine(
             ?.let(::ScenePath)
     }
 
+    override suspend fun sectionViewCut(
+        plate: List<PlacedModel>,
+        profiles: SlicingProfileSelection,
+        plane: ClippingPlane,
+        meshPath: ScenePath,
+    ): ScenePath? = remote({ null }) {
+        sectionViewCut(plate.toParcels(), profiles.toParcel(), plane.values(), meshPath.value)?.let(::ScenePath)
+    }
+
     override suspend fun paint(stroke: PaintStroke, meshPrefix: ScenePath): PaintingOutcome = withContext(Dispatchers.IO) {
         try {
             service().paintStroke(

@@ -42,6 +42,9 @@ internal object NativeToolpaths {
     /** At most [budget] of the segments shown are drawn, every n-th of them; 0 draws every one. */
     external fun setSegmentBudget(viewer: Long, budget: Int)
 
+    /** Viewer::set_clipping_plane(): cuts away where a·x + b·y + c·z + d < 0; (0, 0, 0, 1) keeps all. */
+    external fun setClippingPlane(viewer: Long, a: Float, b: Float, c: Float, d: Float)
+
     /** libvgcode::EGCodeExtrusionRole. */
     external fun toggleExtrusionRoleVisibility(viewer: Long, role: Int)
 
