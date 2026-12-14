@@ -3011,7 +3011,14 @@ PlateDescription describe_plate(const ProfileSelection& profiles, const std::str
         remove_file(model_mesh);
         if (boost::algorithm::iends_with(model, ".stl") && file_exists(model)) {
             // GLModel::init_from_file()
-            const Slic3r::TriangleMesh mesh = Slic3r::Model::read_from_file(model).mesh();
+            Slic3r::TriangleMesh mesh = Slic3r::Model::read_from_file(model).mesh();
+            // Bed3D::update_model_offset() centres the model on the bed, and a Bambu Lab
+            // model ("hack for current stl for BBL printer"), whose origin is not its
+            // centre, half the bed's third corner back from there. The 3D view centres
+            // every model, so the mesh carries that shift.
+            if (model.find("bbl-3dp-") != std::string::npos && shape.size() > 2) {
+                mesh.translate(-float(shape[2].x() / 2.0), -float(shape[2].y() / 2.0), 0.f);
+            }
             if (!write_mesh(mesh.its, model_mesh)) {
                 result.status = SceneStatus::write_failed;
                 result.message = "Unable to write " + model_mesh;

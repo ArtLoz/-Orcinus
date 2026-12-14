@@ -239,7 +239,10 @@ struct TabState {
 struct SettingToggles {
     std::map<std::string, bool> fields;
     std::map<std::string, bool> lines;
-    std::map<std::string, UiText> reasons;
+    // OptionStateRegistry::disabled_reason() and hidden_reason(): a line shown
+    // again keeps the reason its field is disabled.
+    std::map<std::string, UiText> disabled_reasons;
+    std::map<std::string, UiText> hidden_reasons;
 };
 
 // The entries the tab gives a combo box in place of the definition's.

@@ -833,9 +833,9 @@ void Tab::toggle_option(const std::string& opt_key, const bool toggle, const int
         // Field::toggle(), and the reason the tooltip tells (m_option_state_registry)
         m_toggles.fields[field] = toggle;
         if (toggle)
-            m_toggles.reasons.erase(field);
+            m_toggles.disabled_reasons.erase(field);
         else
-            m_toggles.reasons[field] = reason;
+            m_toggles.disabled_reasons[field] = reason;
     }
 }
 
@@ -851,9 +851,9 @@ void Tab::toggle_line(const std::string& opt_key, const bool toggle, const int o
             for (const Option& option : line->get_options()) {
                 m_toggles.lines[option.opt_id] = toggle;
                 if (toggle)
-                    m_toggles.reasons.erase(option.opt_id);
-                else if (m_toggles.fields.count(option.opt_id) == 0 || m_toggles.fields[option.opt_id])
-                    m_toggles.reasons[option.opt_id] = reason;
+                    m_toggles.hidden_reasons.erase(option.opt_id);
+                else
+                    m_toggles.hidden_reasons[option.opt_id] = reason;
             }
         }
     }
@@ -1982,9 +1982,14 @@ PresetSettings Tab::describe()
                     state.enabled = (field == m_toggles.fields.end() || field->second) && !option.opt.readonly;
                     const auto toggled_line = m_toggles.lines.find(option.opt_id);
                     state.visible = toggled_line == m_toggles.lines.end() || toggled_line->second;
-                    const auto reason = m_toggles.reasons.find(option.opt_id);
-                    if (reason != m_toggles.reasons.end())
-                        state.disabled_reason = reason->second;
+                    // The tooltip tells why a field it shows is disabled; a hidden
+                    // line's reason is what the app has for it otherwise.
+                    const auto disabled = m_toggles.disabled_reasons.find(option.opt_id);
+                    const auto hidden = m_toggles.hidden_reasons.find(option.opt_id);
+                    if (!state.enabled && disabled != m_toggles.disabled_reasons.end())
+                        state.disabled_reason = disabled->second;
+                    else if (!state.visible && hidden != m_toggles.hidden_reasons.end())
+                        state.disabled_reason = hidden->second;
                     const auto choices = m_choices.find(option.opt_id);
                     if (choices != m_choices.end()) {
                         state.has_choices = true;
