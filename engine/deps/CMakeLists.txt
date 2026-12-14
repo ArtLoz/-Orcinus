@@ -25,6 +25,24 @@ endif()
 
 find_package(Git REQUIRED)
 
+# Same as upstream deps/CMakeLists.txt: a recipe patches its sources with git apply,
+# which inside a git work tree reads the patch's paths from the top of the tree and
+# skips, without failing, what lies outside the folder it runs in. The build folder
+# is in this repository's work tree, so the recipes pass --directory with its path
+# from the top (BINARY_DIR_REL), as they do in OrcaSlicer's own.
+execute_process(
+    COMMAND "${GIT_EXECUTABLE}" rev-parse --show-toplevel
+    WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
+    RESULT_VARIABLE GIT_TOPLEVEL_RESULT
+    OUTPUT_VARIABLE GIT_TOPLEVEL
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    ERROR_QUIET
+)
+if(GIT_TOPLEVEL_RESULT EQUAL 0)
+    set(IN_GIT_REPO TRUE)
+    file(RELATIVE_PATH BINARY_DIR_REL "${GIT_TOPLEVEL}" "${CMAKE_BINARY_DIR}")
+endif()
+
 set(DESTDIR "${CMAKE_BINARY_DIR}/prefix" CACHE PATH "Install prefix of the Android dependency bundle")
 set(DEP_DOWNLOAD_DIR "${CMAKE_CURRENT_LIST_DIR}/../build/downloads" CACHE PATH "Downloaded dependency archives")
 # Same options as upstream deps-linux.cmake.
