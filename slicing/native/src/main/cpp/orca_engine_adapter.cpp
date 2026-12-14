@@ -31,8 +31,8 @@
 #include "android_log_sink.hpp"
 #include "engine_context.hpp"
 #include "project_3mf.hpp"
-#include "obj_colors.hpp"
 #include "step_mesh.hpp"
+#include "texture_import.hpp"
 #include "settings_dialogs.hpp"
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/BuildVolume.hpp"
@@ -5102,8 +5102,8 @@ bool is_any_amf(const std::string& path)
 // objects are then scaled whatever their size. step_progress and stl_progress
 // are the progress functions load_files() gives the STEP and STL readers.
 Slic3r::Model read_model_file(const std::string& path, detail::SettingsDialogs& dialogs, bool& imperial, const StepMeshChoice& step_mesh,
-                              const bool replacing, const detail::ObjImportColorFn& obj_color_fun = nullptr,
-                              const Slic3r::ImportStepProgressFn& step_progress = nullptr, const ImportstlProgressFn& stl_progress = nullptr)
+                              const bool replacing, const Slic3r::ImportStepProgressFn& step_progress = nullptr,
+                              const ImportstlProgressFn& stl_progress = nullptr)
 {
     imperial = false;
     if (boost::algorithm::iends_with(path, ".stp") || boost::algorithm::iends_with(path, ".step")) {
@@ -5135,9 +5135,6 @@ Slic3r::Model read_model_file(const std::string& path, detail::SettingsDialogs& 
     bool is_xxx = false;
     Slic3r::Model model = Slic3r::Model::read_from_file(path, nullptr, nullptr, Slic3r::LoadStrategy::LoadModel, nullptr, nullptr, &is_xxx,
                                                         nullptr, nullptr, stl_progress, nullptr, 0);
-    if (boost::algorithm::iends_with(path, ".obj")) {
-        detail::read_obj_colors(path, model, obj_color_fun);
-    }
     // is_xxx means "in inches" for an AMF file.
     imperial = is_any_amf(path) && is_xxx;
     return model;
@@ -5365,46 +5362,10 @@ ImportedModels import_model(
     const ModelLoad load,
     const bool chosen,
     const StepMeshChoice& step_mesh,
-    const ObjColorChoice& obj_color
+    const TextureImportChoice& texture
 )
 {
-    return import_models({source_path}, profiles, plate, output_prefix, answers, load, chosen, {step_mesh}, false, {obj_color});
-}
-
-ImportedModels obj_color_preview(const std::string& path, const ObjColorChoice& choice, const std::string& output_prefix)
-{
-    ImportedModels result;
-    const std::lock_guard<std::mutex> engine_lock(engine().mutex);
-    if (engine().bundle == nullptr) {
-        result.status = SceneStatus::engine_not_ready;
-        result.message = "OrcaSlicer profiles are not loaded";
-        return result;
-    }
-    try {
-        const auto* colours = engine().bundle->project_config.option<Slic3r::ConfigOptionStrings>("filament_colour");
-        const std::string first = colours != nullptr && !colours->values.empty() ? colours->values.front() : std::string();
-        Slic3r::Model model = Slic3r::Model::read_from_file(path, nullptr, nullptr, Slic3r::LoadStrategy::LoadModel);
-        detail::read_obj_colors(path, model, detail::obj_color_function(path, first, choice));
-        // generate_thumbnail() draws a model of one object.
-        if (model.objects.size() != 1) {
-            result.message = "The OBJ file is not one object";
-            return result;
-        }
-        Slic3r::ModelObject* object = model.objects.front();
-        // ObjColorPanel::ObjColorPanel(): the thumbnail's copy of the object.
-        object->add_instance();
-        if (!write_objects({object}, output_prefix, result)) {
-            return result;
-        }
-        result.status = SceneStatus::success;
-        return result;
-    } catch (const detail::ObjColorPending&) {
-        result.message = "The colours of the OBJ file are no longer kept";
-        return result;
-    } catch (const std::exception& error) {
-        result.message = error.what();
-        return result;
-    }
+    return import_models({source_path}, profiles, plate, output_prefix, answers, load, chosen, {step_mesh}, false, {texture});
 }
 
 ImportedModels import_models(
@@ -5417,7 +5378,7 @@ ImportedModels import_models(
     const bool chosen,
     const std::vector<StepMeshChoice>& step_meshes,
     const bool ask_multi,
-    const std::vector<ObjColorChoice>& obj_colors,
+    const std::vector<TextureImportChoice>& textures,
     const LoadProgressFn& progress
 )
 {
@@ -5473,7 +5434,7 @@ ImportedModels import_models(
     // load_files() returns empty_result: what it read is dropped, and the
     // message boxes it showed before stay shown.
     auto cancelled = [&result, &dialogs]() {
-        release_obj_colors();
+        release_textures();
         result.cancelled = true;
         result.notices = dialogs.take_notices();
         result.status = SceneStatus::success;
@@ -5539,17 +5500,8 @@ ImportedModels import_models(
                     }
                 } else {
                     const StepMeshChoice step_mesh = reading < step_meshes.size() ? step_meshes[reading] : StepMeshChoice{};
-                    // load_files()'s obj_color_fun: ObjColorDialog for an OBJ file with colours,
-                    // which takes the colours of the plate's filaments.
-                    detail::ObjImportColorFn obj_color_fun;
-                    if (boost::algorithm::iends_with(source_path, ".obj")) {
-                        const auto* colours = engine().bundle->project_config.option<Slic3r::ConfigOptionStrings>("filament_colour");
-                        const std::string first = colours != nullptr && !colours->values.empty() ? colours->values.front() : std::string();
-                        obj_color_fun = detail::obj_color_function(source_path, first,
-                                                                   reading < obj_colors.size() ? obj_colors[reading] : ObjColorChoice{});
-                    }
                     model = read_model_file(
-                        source_path, dialogs, imperial, step_mesh, false, obj_color_fun,
+                        source_path, dialogs, imperial, step_mesh, false,
                         [&](int load_stage, int current, int total, bool& cancel) {
                             read_progress((float)step_percent[load_stage] + (float)current * (float)(step_percent[load_stage + 1] - step_percent[load_stage]) / (float)total, cancel);
                         },
@@ -5642,6 +5594,10 @@ ImportedModels import_models(
                 if (type_3mf && !project) {
                     model.center_instances_around_point(build_volume_of(config).bed_center());
                 }
+                // Texture-to-color: TextureImportDialog for a file with a texture or
+                // colours, before the objects are handed to the plate.
+                detail::import_texture(model, source_path, reading < textures.size() ? textures[reading] : TextureImportChoice{}, output_prefix,
+                                       dialogs);
                 imported = std::move(model);
                 is_project_file = project;
             } else {
@@ -5749,8 +5705,8 @@ ImportedModels import_models(
             result.project_info = output_prefix + "-project";
             detail::keep_project_info(imported, result.project_info);
         }
-        // The colours kept for ObjColorDialog are not needed any more.
-        release_obj_colors();
+        // The textures kept for TextureImportDialog are not needed any more.
+        release_textures();
         result.notices = dialogs.take_notices();
         result.status = SceneStatus::success;
         return result;
@@ -5769,15 +5725,15 @@ ImportedModels import_models(
         result.notices = dialogs.take_notices();
         result.status = SceneStatus::success;
         return result;
-    } catch (const detail::ObjColorPending& pending) {
-        result.obj_colors = true;
-        result.obj_color = pending.question;
-        result.obj_color_file = int(reading);
+    } catch (const detail::TexturePending& pending) {
+        result.texture = true;
+        result.texture_question = pending.question;
+        result.texture_file = int(reading);
         result.notices = dialogs.take_notices();
         result.status = SceneStatus::success;
         return result;
     } catch (const std::exception& error) {
-        release_obj_colors();
+        release_textures();
         result.message = error.what();
         result.notices = dialogs.take_notices();
         return result;
@@ -7630,8 +7586,7 @@ ImportedModels reload_volumes(
     const std::vector<int>& volume_indices,
     const std::string& source_path,
     const ProfileSelection& profiles,
-    const std::string& output_prefix,
-    const ObjColorChoice& obj_color
+    const std::string& output_prefix
 )
 {
     using namespace Slic3r;
@@ -7670,18 +7625,8 @@ ImportedModels reload_volumes(
                 new_model = Model::read_from_step(path, LoadStrategy::AddDefaultInstances | LoadStrategy::LoadModel, nullptr, nullptr, nullptr, linear,
                                                   angle, is_split);
             } else {
-                // reload_from_disk()'s obj_color_fun: ObjColorDialog for an OBJ file with colours.
-                detail::ObjImportColorFn obj_color_fun;
-                if (boost::iends_with(path, ".obj")) {
-                    const auto* colours = engine().bundle->project_config.option<ConfigOptionStrings>("filament_colour");
-                    const std::string first = colours != nullptr && !colours->values.empty() ? colours->values.front() : std::string();
-                    obj_color_fun = detail::obj_color_function(path, first, obj_color);
-                }
                 new_model = Model::read_from_file(path, nullptr, nullptr, LoadStrategy::AddDefaultInstances | LoadStrategy::LoadModel, &plate_data,
                                                   &project_presets, nullptr, nullptr, nullptr, nullptr, nullptr, 0);
-                if (boost::iends_with(path, ".obj")) {
-                    detail::read_obj_colors(path, new_model, obj_color_fun);
-                }
             }
 
             for (ModelObject* model_object : new_model.objects) {
@@ -7813,11 +7758,6 @@ ImportedModels reload_volumes(
                 return result;
             }
         }
-        result.status = SceneStatus::success;
-        return result;
-    } catch (const detail::ObjColorPending& pending) {
-        result.obj_colors = true;
-        result.obj_color = pending.question;
         result.status = SceneStatus::success;
         return result;
     } catch (const std::exception& error) {

@@ -50,7 +50,6 @@ import app.orcinus.shadow.core.model.ModelSettings
 import app.orcinus.shadow.core.model.ModelSettingsOutcome
 import app.orcinus.shadow.core.model.ModelSettingsRequest
 import app.orcinus.shadow.core.model.ModelSource
-import app.orcinus.shadow.core.model.ObjColorChoice
 import app.orcinus.shadow.core.model.ObjectCut
 import app.orcinus.shadow.core.model.ObjectEdit
 import app.orcinus.shadow.core.model.OrcaText
@@ -97,6 +96,9 @@ import app.orcinus.shadow.core.model.SliceRequest
 import app.orcinus.shadow.core.model.SlicedPlates
 import app.orcinus.shadow.core.model.SlicingProfileSelection
 import app.orcinus.shadow.core.model.StepMeshOptions
+import app.orcinus.shadow.core.model.TextureImportChoice
+import app.orcinus.shadow.core.model.TexturePaintingOutcome
+import app.orcinus.shadow.core.model.TexturePaintingRequest
 import app.orcinus.shadow.core.model.ThumbnailImage
 import app.orcinus.shadow.core.model.ThumbnailSizesOutcome
 import app.orcinus.shadow.core.model.Transform3
@@ -213,8 +215,8 @@ interface PlateInspector {
         /** StepMeshDialog's answers for the STEP files that asked, by their place among [sources]. */
         stepMeshes: Map<Int, StepMeshOptions> = emptyMap(),
         askMulti: Boolean = false,
-        /** ObjColorDialog's answers for the OBJ files that asked, by their place among [sources]. */
-        objColors: Map<Int, ObjColorChoice> = emptyMap(),
+        /** TextureImportDialog's answers for the files that asked, by their place among [sources]. */
+        textures: Map<Int, TextureImportChoice> = emptyMap(),
         /** The load's percent and the name of the file it reads ("Loading file: %s"). */
         progress: (percent: Int, file: String) -> Unit = { _, _ -> },
     ): ModelLoadOutcome
@@ -399,8 +401,7 @@ interface PlateInspector {
      * the [volumes] (ModelObject::volumes) of the object at [index] that came
      * from a file of its name or are named after it; the engine writes the
      * object anew, named after [prefix], when one changed, and names the
-     * volumes the file had nothing for (ModelLoadOutcome.Success.failed). An
-     * OBJ file with colours waits for ObjColorDialog until [objColor] answers it.
+     * volumes the file had nothing for (ModelLoadOutcome.Success.failed).
      */
     suspend fun reloadVolumes(
         plate: List<PlacedModel>,
@@ -409,7 +410,6 @@ interface PlateInspector {
         source: ModelPath,
         profiles: SlicingProfileSelection,
         prefix: ScenePath,
-        objColor: ObjColorChoice? = null,
     ): ModelLoadOutcome = ModelLoadOutcome.Failure("Reloading volumes from a file is not supported")
 
     /**
@@ -444,21 +444,23 @@ interface PlateInspector {
     suspend fun releaseStepFile()
 
     /**
-     * ObjColorPanel::deal_algo(): the colours of the OBJ file [source] that
-     * waits for ObjColorDialog, clustered into [count] ("#RRGGBB").
+     * TextureImportDialog::start_computation(): the textured mesh of the file
+     * [source] that waits for the dialog, painted as [request] asks, its
+     * meshes written into files whose names start with [prefix]; [progress] is
+     * told the percentage done, on any thread.
      */
-    suspend fun objColorClusters(source: ModelPath, count: Int): List<String> = emptyList()
+    suspend fun texturePainting(
+        source: ModelPath,
+        request: TexturePaintingRequest,
+        prefix: ScenePath,
+        progress: (percent: Int) -> Unit = {},
+    ): TexturePaintingOutcome = TexturePaintingOutcome.Failed
 
-    /** The colours kept for ObjColorDialog are let go. */
-    suspend fun releaseObjColors() {}
+    /** The computation that runs stops at its next check; it returns at once, from any thread. */
+    fun cancelTexturePainting() = Unit
 
-    /**
-     * ObjColorPanel::deal_thumbnail(): the OBJ file [source] that waits for
-     * ObjColorDialog, painted as [choice] says, as one object with one copy
-     * whose meshes are written into files whose names start with [prefix].
-     */
-    suspend fun objColorPreview(source: ModelPath, choice: ObjColorChoice, prefix: ScenePath): ModelLoadOutcome =
-        ModelLoadOutcome.Failure("The OBJ colour thumbnail is not supported")
+    /** The textured meshes kept for TextureImportDialog are let go. */
+    suspend fun releaseTextures() {}
 
     /**
      * ObjectList::load_shape_object(): a [shape] of create_mesh() joins [plate]
@@ -982,8 +984,12 @@ interface PresetManager {
     suspend fun addFilamentPreset(filamentId: String, printer: String, preset: String, answers: Map<String, Boolean> = emptyMap()): PresetCreationOutcome =
         PresetCreationOutcome.Failure("not supported")
 
-    /** Sidebar::add_custom_filament(): another filament joins the plate, with [color] ("#RRGGBB") or the palette's next one. */
-    suspend fun addFilament(color: String? = null): PresetsOutcome
+    /**
+     * Sidebar::add_custom_filament(): another filament joins the plate, with
+     * [color] ("#RRGGBB") or the palette's next one, and the preset [preset]
+     * when it names one (TextureImportDialog's new filaments).
+     */
+    suspend fun addFilament(color: String? = null, preset: String? = null): PresetsOutcome
 
     /** Sidebar::delete_filament(): the filament at [index] leaves it; the first one stays. */
     suspend fun removeFilament(index: Int): PresetsOutcome

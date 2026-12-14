@@ -52,6 +52,7 @@ import app.orcinus.shadow.core.designsystem.layout.OrcaSidebarLayout
 import app.orcinus.shadow.core.designsystem.layout.OrcaWindowLayout
 import app.orcinus.shadow.core.designsystem.layout.currentOrcaSidebarDocked
 import app.orcinus.shadow.core.designsystem.layout.currentOrcaWindowLayout
+import app.orcinus.shadow.core.designsystem.theme.OrcaTheme
 import app.orcinus.shadow.core.model.ArchiveEntry
 import app.orcinus.shadow.core.model.ArchivePreview
 import app.orcinus.shadow.core.model.DialogIcon
@@ -70,12 +71,12 @@ import app.orcinus.shadow.core.model.SettingsItem
 import app.orcinus.shadow.core.model.ShortcutPage
 import app.orcinus.shadow.core.model.SliceMode
 import app.orcinus.shadow.core.model.StepMeshChoice
+import app.orcinus.shadow.core.model.TexturePreviewMode
 import app.orcinus.shadow.core.model.notificationLevel
+import app.orcinus.shadow.core.model.previewPalette
 import app.orcinus.shadow.core.ui.orca.orcaString
 import app.orcinus.shadow.core.ui.plate.ArchivePreviewSheet
 import app.orcinus.shadow.core.ui.plate.LoadProgressDialog
-import app.orcinus.shadow.core.ui.plate.ObjColorActions
-import app.orcinus.shadow.core.ui.plate.ObjColorDialog
 import app.orcinus.shadow.core.ui.plate.ProfileUpdateDialog
 import app.orcinus.shadow.core.ui.plate.ProjectDropSheet
 import app.orcinus.shadow.core.ui.plate.ProjectPresetChangesDialog
@@ -83,6 +84,8 @@ import app.orcinus.shadow.core.ui.plate.ProjectRestoreDialog
 import app.orcinus.shadow.core.ui.plate.ProjectSaveChangesDialog
 import app.orcinus.shadow.core.ui.plate.SliceButton
 import app.orcinus.shadow.core.ui.plate.StepMeshDialog
+import app.orcinus.shadow.core.ui.plate.TextureImportActions
+import app.orcinus.shadow.core.ui.plate.TextureImportDialog
 import app.orcinus.shadow.core.ui.settings.SettingsNoticeDialog
 import app.orcinus.shadow.core.ui.settings.SettingsQuestionDialog
 import app.orcinus.shadow.core.ui.shortcuts.LocalKeyboardShortcuts
@@ -91,7 +94,6 @@ import app.orcinus.shadow.domain.plate.AddModelToPlateUseCase
 import app.orcinus.shadow.domain.plate.AnswerPlateQuestionUseCase
 import app.orcinus.shadow.domain.plate.AutoSliceUseCase
 import app.orcinus.shadow.domain.plate.DismissPlateNoticeUseCase
-import app.orcinus.shadow.domain.plate.ObjColorPrompt
 import app.orcinus.shadow.domain.plate.ObservePlateUseCase
 import app.orcinus.shadow.domain.plate.OpenFilesUseCase
 import app.orcinus.shadow.domain.plate.ProfileUpdatesUseCase
@@ -102,6 +104,7 @@ import app.orcinus.shadow.domain.plate.SetSliceModeUseCase
 import app.orcinus.shadow.domain.plate.SliceActionUseCase
 import app.orcinus.shadow.domain.plate.StartEngineUseCase
 import app.orcinus.shadow.domain.plate.StepMeshPrompt
+import app.orcinus.shadow.domain.plate.TextureImportPrompt
 import app.orcinus.shadow.feature.about.navigation.AboutNavKey
 import app.orcinus.shadow.feature.about.navigation.NetworkTestNavKey
 import app.orcinus.shadow.feature.about.navigation.TroubleshootNavKey
@@ -131,6 +134,8 @@ import app.orcinus.shadow.feature.sidebar.PlateSidebar
 import app.orcinus.shadow.feature.sidebar.PresetWizardPage
 import app.orcinus.shadow.feature.sidebar.ProjectShortcuts
 import app.orcinus.shadow.feature.sidebar.R as SidebarR
+import app.orcinus.shadow.render.scene.ColoredMesh
+import app.orcinus.shadow.render.scene.TexturePreview
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -156,8 +161,8 @@ class AppShellViewModel(
     val defaultPage: Flow<String?>,
     private val openFiles: OpenFilesUseCase,
     private val reloadFromDisk: ReloadFromDiskUseCase,
-    /** ObjColorDialog's panel and answer. */
-    val objColorPrompt: ObjColorPrompt,
+    /** TextureImportDialog's controls and answer. */
+    val texturePrompt: TextureImportPrompt,
     private val profileUpdates: ProfileUpdatesUseCase,
 ) : ViewModel() {
     val plate: StateFlow<PlateState> = observePlate()
@@ -264,7 +269,7 @@ fun OrcinusApp(
             container.defaultPage,
             container.openFiles,
             container.reloadFromDisk,
-            container.objColorPrompt,
+            container.texturePrompt,
             container.profileUpdates,
         )
     }
@@ -416,7 +421,7 @@ private fun Workspace(
     val projectPrompt = plate.projectPrompt
     val reloadPrompt = plate.reloadPrompt
     val stepMesh = plate.stepMesh
-    val objColor = plate.objColor
+    val textureImport = plate.textureImport
     val profileUpdates = plate.profileUpdates?.takeIf { it.confirming }
     val archivePreview = shell.archivePreview.collectAsStateWithLifecycle().value
     // "Reload from disk"'s file dialog for a file the app can no longer read.
@@ -430,18 +435,36 @@ private fun Workspace(
         notice != null -> SettingsNoticeDialog(notice, onDismissChecked = shell::dismissNotice)
         question != null -> SettingsQuestionDialog(question, onAnswerChecked = shell::answer, onCancel = shell::cancelQuestion)
         stepMesh != null -> StepMeshDialog(stepMesh, countTriangles = shell::stepTriangleCount, onAnswer = shell::answerStepMesh)
-        objColor != null -> ObjColorDialog(
-            objColor,
-            ObjColorActions(
-                setClusterNumber = shell.objColorPrompt::setClusterNumber,
-                setView = shell.objColorPrompt::setView,
-                select = shell.objColorPrompt::select,
-                append = shell.objColorPrompt::append,
-                colorMatch = shell.objColorPrompt::colorMatch,
-                reset = shell.objColorPrompt::reset,
-                answer = shell.objColorPrompt::answer,
+        textureImport != null -> TextureImportDialog(
+            textureImport,
+            TextureImportActions(
+                setColorCount = shell.texturePrompt::setColorCount,
+                setSmooth = shell.texturePrompt::setSmooth,
+                apply = shell.texturePrompt::apply,
+                auto = shell.texturePrompt::auto,
+                cancelComputation = shell.texturePrompt::cancelComputation,
+                setAutoMerge = shell.texturePrompt::setAutoMerge,
+                setView = shell.texturePrompt::setView,
+                select = shell.texturePrompt::select,
+                addMaterial = shell.texturePrompt::addMaterial,
+                answerRepair = shell.texturePrompt::answerRepair,
+                dismissFailure = shell.texturePrompt::dismissFailure,
+                skip = shell.texturePrompt::skip,
+                confirm = shell.texturePrompt::confirm,
+                cancel = shell.texturePrompt::cancel,
             ),
-        )
+        ) { dialog, resets, modifier ->
+            // TexturePreviewCanvas: the original mesh, or the painting in its or the filaments' colours.
+            TexturePreview(
+                original = dialog.question.originalMesh?.let { mesh -> dialog.question.originalColors?.let { ColoredMesh(mesh, it) } },
+                painted = dialog.paintedMesh?.let { mesh -> dialog.paintedColors?.let { ColoredMesh(mesh, it) } },
+                showPainted = dialog.view != TexturePreviewMode.ORIGINAL,
+                palette = dialog.previewPalette(),
+                resets = resets,
+                background = OrcaTheme.colors.buttonBackground,
+                modifier = modifier,
+            )
+        }
         projectPrompt is ProjectPrompt.SaveChanges -> ProjectSaveChangesDialog(onAnswer = shell::answerSaveChanges)
         projectPrompt is ProjectPrompt.RestoreBackup -> ProjectRestoreDialog(onAnswer = shell::answerRestore)
         projectPrompt is ProjectPrompt.PresetChanges ->

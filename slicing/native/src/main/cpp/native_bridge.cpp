@@ -1,7 +1,10 @@
 #include <jni.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <future>
 #include <limits>
 #include <optional>
 #include <string>
@@ -2759,9 +2762,9 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_updateSavedPresets(J
 }
 
 extern "C" JNIEXPORT jobject JNICALL
-Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_addFilament(JNIEnv* env, jobject /* this */, jstring color)
+Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_addFilament(JNIEnv* env, jobject /* this */, jstring color, jstring preset)
 {
-    return to_java(env, orcinus::orca::add_filament(to_utf8(env, color)));
+    return to_java(env, orcinus::orca::add_filament(to_utf8(env, color), to_utf8(env, preset)));
 }
 
 extern "C" JNIEXPORT jobject JNICALL
@@ -4119,6 +4122,49 @@ static jobject to_java(JNIEnv* env, const orcinus::orca::CalibrationParams& para
     );
 }
 
+// NativeTextureImportQuestion and its NativeTextureFilament entries.
+static jobject to_java(JNIEnv* env, const orcinus::orca::TextureImportQuestion& question)
+{
+    const jobjectArray filaments = to_java_objects(
+        env,
+        "app/orcinus/shadow/slicing/nativebridge/NativeTextureFilament",
+        question.filaments,
+        [](JNIEnv* entry_env, const orcinus::orca::TextureFilamentEntry& entry) {
+            const jclass entry_class = entry_env->FindClass("app/orcinus/shadow/slicing/nativebridge/NativeTextureFilament");
+            const jmethodID entry_constructor = entry_env->GetMethodID(
+                entry_class, "<init>", "(JILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[I[I)V");
+            const jobject result = entry_env->NewObject(
+                entry_class,
+                entry_constructor,
+                static_cast<jlong>(entry.kind),
+                static_cast<jint>(entry.project_index),
+                to_java(entry_env, entry.color),
+                to_java(entry_env, entry.name),
+                to_java(entry_env, entry.type),
+                to_java(entry_env, entry.preset_name),
+                to_java_ints(entry_env, entry.mixed_components),
+                to_java_ints(entry_env, entry.mixed_ratios)
+            );
+            entry_env->DeleteLocalRef(entry_class);
+            return result;
+        }
+    );
+    const jclass question_class = env->FindClass("app/orcinus/shadow/slicing/nativebridge/NativeTextureImportQuestion");
+    const jmethodID constructor = env->GetMethodID(
+        question_class,
+        "<init>",
+        "([Lapp/orcinus/shadow/slicing/nativebridge/NativeTextureFilament;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"
+    );
+    return env->NewObject(
+        question_class,
+        constructor,
+        filaments,
+        to_java(env, question.default_preset),
+        to_java(env, question.original_mesh),
+        to_java(env, question.original_colors)
+    );
+}
+
 // NativeImportedModels
 static jobject to_java(JNIEnv* env, const orcinus::orca::ImportedModels& imported)
 {
@@ -4144,7 +4190,7 @@ static jobject to_java(JNIEnv* env, const orcinus::orca::ImportedModels& importe
         "Z[Lapp/orcinus/shadow/slicing/nativebridge/NativeProjectPlate;ZLjava/lang/String;"
         "Lapp/orcinus/shadow/slicing/nativebridge/NativeCalibration;I"
         "ZDDZIZ[Ljava/lang/String;"
-        "ZLjava/lang/String;Z[Ljava/lang/String;IIZ)V"
+        "ZLapp/orcinus/shadow/slicing/nativebridge/NativeTextureImportQuestion;IZ)V"
     );
     const jobjectArray plates = to_java_objects(
         env,
@@ -4176,37 +4222,75 @@ static jobject to_java(JNIEnv* env, const orcinus::orca::ImportedModels& importe
         static_cast<jint>(imported.step_file),
         imported.split_to_objects ? JNI_TRUE : JNI_FALSE,
         to_java(env, imported.failed),
-        imported.obj_colors ? JNI_TRUE : JNI_FALSE,
-        to_java(env, imported.obj_color.lost_material_name),
-        imported.obj_color.some_face_no_color ? JNI_TRUE : JNI_FALSE,
-        to_java(env, imported.obj_color.cluster_colors),
-        static_cast<jint>(imported.obj_color.recommended),
-        static_cast<jint>(imported.obj_color_file),
+        imported.texture ? JNI_TRUE : JNI_FALSE,
+        to_java(env, imported.texture_question),
+        static_cast<jint>(imported.texture_file),
         imported.cancelled ? JNI_TRUE : JNI_FALSE
     );
 }
 
-extern "C" JNIEXPORT jobjectArray JNICALL
-Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_objColorClusters(JNIEnv* env, jobject /* this */, jstring path, jint cluster_number)
-{
-    return to_java(env, orcinus::orca::obj_color_clusters(to_utf8(env, path), cluster_number));
-}
-
+// TextureImportDialog::start_computation(): the computation runs on a thread
+// of its own, as the dialog's m_worker, while the calling thread tells the
+// listener its progress; the listener's false cancels it.
 extern "C" JNIEXPORT jobject JNICALL
-Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_objColorPreview(JNIEnv* env, jobject /* this */, jstring path, jintArray filaments, jstring output_prefix)
+Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_texturePainting(
+    JNIEnv* env,
+    jobject /* this */,
+    jstring path,
+    jint color_count,
+    jint smooth,
+    jlong repair,
+    jstring output_prefix,
+    jobject progress_listener
+)
 {
-    orcinus::orca::ObjColorChoice choice;
-    choice.chosen = true;
-    for (const std::int32_t filament : to_ints(env, filaments)) {
-        choice.cluster_filaments.push_back(filament);
+    orcinus::orca::TexturePaintingRequest request;
+    request.color_count = color_count;
+    request.smooth = smooth;
+    request.repair = static_cast<orcinus::orca::TextureMeshRepair>(repair);
+    const std::string source = to_utf8(env, path);
+    const std::string prefix = to_utf8(env, output_prefix);
+    std::atomic<int> percent{0};
+    auto computation = std::async(std::launch::async, [&]() {
+        return orcinus::orca::texture_painting(source, request, prefix, [&percent](const int done) { percent = done; });
+    });
+    const orcinus::orca::LoadProgressFn progress = to_load_progress(env, progress_listener);
+    int told = -1;
+    while (computation.wait_for(std::chrono::milliseconds(100)) != std::future_status::ready) {
+        const int done = percent.load();
+        if (progress && done != told) {
+            told = done;
+            if (!progress(done, source)) {
+                orcinus::orca::cancel_texture_painting();
+            }
+        }
     }
-    return to_java(env, orcinus::orca::obj_color_preview(to_utf8(env, path), choice, to_utf8(env, output_prefix)));
+    const orcinus::orca::TexturePainting painting = computation.get();
+    const jclass painting_class = env->FindClass("app/orcinus/shadow/slicing/nativebridge/NativeTexturePainting");
+    const jmethodID constructor =
+        env->GetMethodID(painting_class, "<init>", "(ZZZ[Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V");
+    return env->NewObject(
+        painting_class,
+        constructor,
+        painting.ok ? JNI_TRUE : JNI_FALSE,
+        painting.repair_required ? JNI_TRUE : JNI_FALSE,
+        painting.cancelled ? JNI_TRUE : JNI_FALSE,
+        to_java(env, painting.cluster_colors),
+        to_java(env, painting.painted_mesh),
+        to_java(env, painting.painted_colors)
+    );
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_releaseObjColors(JNIEnv* /* env */, jobject /* this */)
+Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_cancelTexturePainting(JNIEnv* /* env */, jobject /* this */)
 {
-    orcinus::orca::release_obj_colors();
+    orcinus::orca::cancel_texture_painting();
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_releaseTextures(JNIEnv* /* env */, jobject /* this */)
+{
+    orcinus::orca::release_textures();
 }
 
 // StepMeshDialog's answer as the bridge passes it.
@@ -4620,18 +4704,11 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_reloadVolumes(
     jstring filament_profile,
     jobjectArray filament_profiles,
     jstring process_profile,
-    jstring output_prefix,
-    jboolean obj_color_chosen,
-    jintArray obj_color_filaments
+    jstring output_prefix
 )
 {
     std::vector<int> indices(static_cast<std::size_t>(env->GetArrayLength(volumes)));
     env->GetIntArrayRegion(volumes, 0, static_cast<jsize>(indices.size()), reinterpret_cast<jint*>(indices.data()));
-    orcinus::orca::ObjColorChoice obj_color;
-    obj_color.chosen = obj_color_chosen == JNI_TRUE;
-    for (const std::int32_t filament : to_ints(env, obj_color_filaments)) {
-        obj_color.cluster_filaments.push_back(filament);
-    }
     return to_java(
         env,
         orcinus::orca::reload_volumes(
@@ -4640,8 +4717,7 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_reloadVolumes(
             indices,
             to_utf8(env, source_path),
             to_profiles(env, printer_profile, filament_profile, process_profile, filament_profiles),
-            to_utf8(env, output_prefix),
-            obj_color
+            to_utf8(env, output_prefix)
         )
     );
 }
@@ -4805,22 +4881,22 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_importModel(
     jdoubleArray step_angle,
     jbooleanArray step_split,
     jboolean ask_multi,
-    jbooleanArray obj_color_chosen,
-    jobjectArray obj_color_filaments,
+    jlongArray texture_answers,
+    jobjectArray texture_filaments,
     jobject progress_listener
 )
 {
-    // ObjColorDialog's answer for every file.
-    std::vector<orcinus::orca::ObjColorChoice> obj_colors;
-    for (const bool chosen_colors : to_bools(env, obj_color_chosen)) {
-        orcinus::orca::ObjColorChoice choice;
-        choice.chosen = chosen_colors;
-        const auto filaments = static_cast<jintArray>(env->GetObjectArrayElement(obj_color_filaments, jsize(obj_colors.size())));
+    // TextureImportDialog's answer for every file.
+    std::vector<orcinus::orca::TextureImportChoice> textures;
+    for (const std::int64_t answer : to_longs(env, texture_answers)) {
+        orcinus::orca::TextureImportChoice choice;
+        choice.answer = static_cast<orcinus::orca::TextureImportAnswer>(answer);
+        const auto filaments = static_cast<jintArray>(env->GetObjectArrayElement(texture_filaments, jsize(textures.size())));
         for (const std::int32_t filament : to_ints(env, filaments)) {
             choice.cluster_filaments.push_back(filament);
         }
         env->DeleteLocalRef(filaments);
-        obj_colors.push_back(std::move(choice));
+        textures.push_back(std::move(choice));
     }
     // StepMeshDialog's answer for every file.
     const std::vector<bool> chosen_meshes = to_bools(env, step_chosen);
@@ -4843,7 +4919,7 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_importModel(
             chosen == JNI_TRUE,
             step_meshes,
             ask_multi == JNI_TRUE,
-            obj_colors,
+            textures,
             to_load_progress(env, progress_listener)
         )
     );

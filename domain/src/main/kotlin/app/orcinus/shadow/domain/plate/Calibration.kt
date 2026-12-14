@@ -101,7 +101,7 @@ class CalibrateUseCase(
                         plateNotices = state.plateNotices + outcome.notices,
                     )
                     // A calibration loads OrcaSlicer's own models, which ask nothing and show no progress dialog.
-                    is ModelLoadOutcome.Question, is ModelLoadOutcome.StepMesh, is ModelLoadOutcome.ObjColors, is ModelLoadOutcome.Cancelled ->
+                    is ModelLoadOutcome.Question, is ModelLoadOutcome.StepMesh, is ModelLoadOutcome.Texture, is ModelLoadOutcome.Cancelled ->
                         state.copy(importing = false)
                 }
             }

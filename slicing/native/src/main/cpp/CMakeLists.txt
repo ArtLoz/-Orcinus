@@ -20,7 +20,7 @@ add_library(orca_engine_adapter STATIC
     flush_volumes.cpp
     gcode_files.cpp
     nanosvg.cpp
-    obj_colors.cpp
+    texture_import.cpp
     orca_engine_adapter.cpp
     painting.cpp
     preset_bundles.cpp

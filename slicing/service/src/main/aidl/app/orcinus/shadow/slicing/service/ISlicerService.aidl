@@ -28,6 +28,7 @@ import app.orcinus.shadow.slicing.service.GcodeLoadParcel;
 import app.orcinus.shadow.slicing.service.GcodePlaceholderInfoParcel;
 import app.orcinus.shadow.slicing.service.GcodePlaceholdersParcel;
 import app.orcinus.shadow.slicing.service.IModelLoadProgress;
+import app.orcinus.shadow.slicing.service.TexturePaintingParcel;
 import app.orcinus.shadow.slicing.service.IPlacementProgress;
 import app.orcinus.shadow.slicing.service.ISliceCallback;
 import app.orcinus.shadow.slicing.service.InspectionParcel;
@@ -83,9 +84,10 @@ interface ISlicerService {
      * load is the ModelLoad's name, and chosen whether ProjectDropDialog chose
      * it. stepMeshes holds StepMeshDialog's answer for every file, four values
      * each: chosen (1 or 0), the linear and angle deflections, split (1 or 0).
-     * askMulti asks whether several files make one object. objColorCounts
-     * holds ObjColorDialog's answer for every file: -1 for none, otherwise
-     * how many of objColorFilaments, in turn, are its filaments. progress
+     * askMulti asks whether several files make one object. textureAnswers
+     * holds TextureImportDialog's answer for every file: "" for none,
+     * otherwise the TextureImportAnswer's name, with textureCounts of
+     * textureFilaments, in turn, its filaments. progress
      * is told what load_files()'s ProgressDialog shows while the load runs.
      */
     ModelLoadParcel load(
@@ -99,8 +101,9 @@ interface ISlicerService {
         boolean chosen,
         in double[] stepMeshes,
         boolean askMulti,
-        in int[] objColorCounts,
-        in int[] objColorFilaments,
+        in String[] textureAnswers,
+        in int[] textureCounts,
+        in int[] textureFilaments,
         @nullable IModelLoadProgress progress
     );
     /** The Cancel of the load's ProgressDialog; runs beside the load. */
@@ -286,15 +289,14 @@ interface ISlicerService {
         in ProfilesParcel profiles,
         String prefix
     );
-    /** reload_volumes(): objColorFilaments null while ObjColorDialog has not answered. */
+    /** reload_volumes() */
     ModelLoadParcel reloadVolumes(
         in PlacedModelParcel[] plate,
         int index,
         in int[] volumes,
         String source,
         in ProfilesParcel profiles,
-        String prefix,
-        in @nullable int[] objColorFilaments
+        String prefix
     );
     /** load_volume(): type is VolumeType's name. */
     ModelLoadParcel loadVolume(
@@ -311,10 +313,14 @@ interface ISlicerService {
     long stepTriangleCount(String source, double linear, double angle);
     oneway void stopStepTriangleCount();
     void releaseStepFile();
-    /** ObjColorDialog: its colours clustered into count, and the colours let go. */
-    String[] objColorClusters(String source, int count);
-    void releaseObjColors();
-    ModelLoadParcel objColorPreview(String source, in int[] filaments, String prefix);
+    /**
+     * TextureImportDialog's computation (repair is the TextureMeshRepair's
+     * name), whose progress is told as the load's is; cancelling runs beside
+     * it; the textures kept for the dialog let go.
+     */
+    TexturePaintingParcel texturePainting(String source, int colorCount, int smooth, String repair, String prefix, @nullable IModelLoadProgress progress);
+    oneway void cancelTexturePainting();
+    void releaseTextures();
     /** add_primitive(): a shape of create_mesh() as an object of its own. */
     ModelLoadParcel addPrimitive(
         in PlacedModelParcel[] plate,
@@ -493,7 +499,7 @@ interface ISlicerService {
     PresetsParcel resetProjectPresets();
     /** update_saved_presets() */
     void updateSavedPresets();
-    PresetsParcel addFilament(@nullable String color);
+    PresetsParcel addFilament(@nullable String color, @nullable String preset);
     PresetsParcel removeFilament(int index);
     PresetsParcel selectFilament(int index, String name, String action);
     PresetsParcel setFilamentColor(int index, String color);

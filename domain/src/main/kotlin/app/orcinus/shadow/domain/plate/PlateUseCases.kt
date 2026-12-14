@@ -56,7 +56,6 @@ import app.orcinus.shadow.core.model.ModelPath
 import app.orcinus.shadow.core.model.ModelSettings
 import app.orcinus.shadow.core.model.ModelSettingsOutcome
 import app.orcinus.shadow.core.model.ModelSource
-import app.orcinus.shadow.core.model.ObjColorChoice
 import app.orcinus.shadow.core.model.ObjectEdit
 import app.orcinus.shadow.core.model.ObjectPart
 import app.orcinus.shadow.core.model.ObjectPartId
@@ -118,6 +117,8 @@ import app.orcinus.shadow.core.model.SliceOutcome
 import app.orcinus.shadow.core.model.SliceOutputNaming
 import app.orcinus.shadow.core.model.SliceRequest
 import app.orcinus.shadow.core.model.SlicingProfileSelection
+import app.orcinus.shadow.core.model.TextureImportAnswer
+import app.orcinus.shadow.core.model.TextureImportChoice
 import app.orcinus.shadow.core.model.Transform3
 import app.orcinus.shadow.core.model.Vector3
 import app.orcinus.shadow.core.model.VolumeType
@@ -442,7 +443,9 @@ class PlateFilamentsUseCase(
      * one. With mixed filaments it goes in before them, and their objects and
      * painting move up one; then on_filament_count_change().
      */
-    fun add() = change(
+    fun add() = launchChanges(listOf(addition()))
+
+    private fun addition(color: String? = null, preset: String? = null) = Change(
         FlushVolumesChange.FILAMENT_ADDED,
         index = null,
         plate = { before, count ->
@@ -451,7 +454,7 @@ class PlateFilamentsUseCase(
             renumbering?.countChanged(count, before)
         },
     ) {
-        presetManager.addFilament()
+        presetManager.addFilament(color, preset)
     }
 
     /**
@@ -459,8 +462,23 @@ class PlateFilamentsUseCase(
      * mix joins as the last filament, and on_filament_count_change() follows.
      * The desktop app leaves the flushing volumes as they are.
      */
-    fun addMixed(mix: MixedFilament) = change(flush = null, index = null, plate = { before, count -> renumbering?.countChanged(count, before) }) {
-        presetManager.addMixedFilament(mix)
+    fun addMixed(mix: MixedFilament) = launchChanges(listOf(mixedAddition(mix)))
+
+    private fun mixedAddition(mix: MixedFilament) =
+        Change(flush = null, index = null, plate = { before, count -> renumbering?.countChanged(count, before) }) {
+            presetManager.addMixedFilament(mix)
+        }
+
+    /**
+     * apply_textured_mesh_import_result(): TextureImportDialog's new filaments
+     * join while the load waits for them, each physical one ([color] to its
+     * preset) with Sidebar::add_custom_filament() before the mixed ones, then
+     * each mixed one. Answers whether they all joined.
+     */
+    suspend fun addForImport(physical: List<Pair<String, String>>, mixed: List<MixedFilament>): Boolean {
+        if (physical.isEmpty() && mixed.isEmpty()) return true
+        repository.update { it.copy(changingPresets = true, problem = null) }
+        return runChanges(physical.map { (color, preset) -> addition(color, preset) } + mixed.map(::mixedAddition))
     }
 
     /** Sidebar::edit_mixed_filament() after the dialog's OK: the mixed filament at [slot] takes the mix. */
@@ -532,25 +550,28 @@ class PlateFilamentsUseCase(
             state.copy(changingPresets = true, problem = null)
         }
         if (!started) return
-        applicationScope.launch {
-            for ((position, change) in changes.withIndex()) {
-                val selection = repository.state.value.profiles ?: return@launch
-                if (position > 0) repository.update { it.copy(changingPresets = true) }
-                val outcome = change.action()
-                platePresets.apply(before = selection, outcome = outcome)
-                if (outcome !is PresetsOutcome.Success) return@launch
-                // on_select_preset() of a filament and the colour's update_project_dirty_from_presets().
-                repository.update { it.withOtherChanges() }
-                val count = repository.state.value.profiles?.allFilaments?.size ?: return@launch
-                change.plate(selection.allFilaments.size, count)
-                val flush = change.flush ?: continue
-                // Sidebar::add_custom_filament(): auto_calc_flushing_volumes(insert_pos), the
-                // added physical filament, which comes before any mixed ones.
-                val presets = repository.state.value.presets
-                val added = if (presets != null && presets.mixedFilaments.isNotEmpty()) presets.physicalFilaments - 1 else count - 1
-                flushVolumes.update(flush, change.index ?: added)
-            }
+        applicationScope.launch { runChanges(changes) }
+    }
+
+    private suspend fun runChanges(changes: List<Change>): Boolean {
+        for ((position, change) in changes.withIndex()) {
+            val selection = repository.state.value.profiles ?: return false
+            if (position > 0) repository.update { it.copy(changingPresets = true) }
+            val outcome = change.action()
+            platePresets.apply(before = selection, outcome = outcome)
+            if (outcome !is PresetsOutcome.Success) return false
+            // on_select_preset() of a filament and the colour's update_project_dirty_from_presets().
+            repository.update { it.withOtherChanges() }
+            val count = repository.state.value.profiles?.allFilaments?.size ?: return false
+            change.plate(selection.allFilaments.size, count)
+            val flush = change.flush ?: continue
+            // Sidebar::add_custom_filament(): auto_calc_flushing_volumes(insert_pos), the
+            // added physical filament, which comes before any mixed ones.
+            val presets = repository.state.value.presets
+            val added = if (presets != null && presets.mixedFilaments.isNotEmpty()) presets.physicalFilaments - 1 else count - 1
+            flushVolumes.update(flush, change.index ?: added)
         }
+        return true
     }
 }
 
@@ -928,7 +949,7 @@ class AddModelToPlateUseCase(
     private val stepMeshPrompt: StepMeshPrompt,
     private val editPlateObject: EditPlateObjectUseCase,
     private val recentProjects: RecentProjects? = null,
-    private val objColorPrompt: ObjColorPrompt? = null,
+    private val texturePrompt: TextureImportPrompt? = null,
     /** Plater::load_gcode() of a G-code file Open Project picked, and the G-code of an exported file's plates. */
     private val loadGcode: LoadGcodeUseCase? = null,
 ) {
@@ -1223,7 +1244,7 @@ class AddModelToPlateUseCase(
         // load_files()'s ProgressDialog names a restored backup after its origin (real_filename).
         val restoredName = batch.displayName?.takeIf { batch.restore }
         val outcome = try {
-            inspector.load(files.files, profiles, plate, prefix, answers, batch.load, batch.chosen, batch.stepMeshes, files.askMulti, batch.objColors) { percent, file ->
+            inspector.load(files.files, profiles, plate, prefix, answers, batch.load, batch.chosen, batch.stepMeshes, files.askMulti, batch.textures) { percent, file ->
                 repository.update { it.copy(loadProgress = LoadProgress(percent, restoredName ?: file)) }
             }
         } catch (cancellation: CancellationException) {
@@ -1232,9 +1253,10 @@ class AddModelToPlateUseCase(
         } catch (error: Exception) {
             ModelLoadOutcome.Failure(error.message.orEmpty())
         }
-        if (outcome !is ModelLoadOutcome.Success) sceneFiles.deleteImport(prefix)
+        // TextureImportDialog shows the meshes the load wrote for it until it ends.
+        if (outcome !is ModelLoadOutcome.Success && outcome !is ModelLoadOutcome.Texture) sceneFiles.deleteImport(prefix)
         // The progress dialog closes while a dialog of the load asks.
-        if (outcome is ModelLoadOutcome.StepMesh || outcome is ModelLoadOutcome.ObjColors) repository.update { it.copy(loadProgress = null) }
+        if (outcome is ModelLoadOutcome.StepMesh || outcome is ModelLoadOutcome.Texture) repository.update { it.copy(loadProgress = null) }
         if (outcome is ModelLoadOutcome.StepMesh) {
             // StepMeshDialog for the STEP file that asked. Its Cancel fails that file
             // alone, with no error (is_user_cancel): the other files of the load
@@ -1250,11 +1272,22 @@ class AddModelToPlateUseCase(
             }
             return load(files, batch.copy(stepMeshes = batch.stepMeshes + (outcome.file to options)), answers, shown)
         }
-        if (outcome is ModelLoadOutcome.ObjColors) {
-            // obj_color_fun: ObjColorDialog for the OBJ file that asked; its Cancel loads the file without colours.
+        if (outcome is ModelLoadOutcome.Texture) {
+            // TextureImportDialog for the file that asked. Closing it cancels the
+            // load as the progress dialog's Cancel does (load_files() returns
+            // empty_result); its other answers load the file again.
             val source = files.files.getOrElse(outcome.file) { files.first }
-            val choice = objColorPrompt?.ask(source, outcome.question) ?: ObjColorChoice()
-            return load(files, batch.copy(objColors = batch.objColors + (outcome.file to choice)), answers, shown)
+            val prompt = texturePrompt
+            val choice = try {
+                if (prompt == null) TextureImportChoice(TextureImportAnswer.SKIPPED) else prompt.ask(source, outcome.question)
+            } finally {
+                sceneFiles.deleteImport(prefix)
+            }
+            if (choice == null) {
+                inspector.releaseTextures()
+                return finish(ModelLoadOutcome.Cancelled(outcome.notices), files, batch, answers, shown)
+            }
+            return load(files, batch.copy(textures = batch.textures + (outcome.file to choice)), answers, shown)
         }
         // The presets the load selected (a project's, or more filaments for a
         // 3MF file's objects) reach the plate together with its objects, so no
@@ -1425,7 +1458,7 @@ class AddModelToPlateUseCase(
                     ),
                 )
                 // load() asked StepMeshDialog before.
-                is ModelLoadOutcome.StepMesh, is ModelLoadOutcome.ObjColors -> informed.copy(importing = false)
+                is ModelLoadOutcome.StepMesh, is ModelLoadOutcome.Texture -> informed.copy(importing = false)
                 // load_files() returned empty_result: nothing of the load joins the
                 // plate, the batch ends there, and no error tells of it.
                 is ModelLoadOutcome.Cancelled -> informed.copy(importing = false)

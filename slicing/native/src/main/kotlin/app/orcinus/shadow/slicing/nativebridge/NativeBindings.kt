@@ -1138,16 +1138,44 @@ internal class NativeImportedModels(
     @JvmField val splitToObjects: Boolean,
     /** reload_volumes(): the files or names of the volumes the file had nothing for. */
     @JvmField val failed: Array<String>,
-    /** An OBJ file with colours waits for ObjColorDialog, which opens on ObjColorQuestion. */
-    @JvmField val objColors: Boolean,
-    @JvmField val objColorLostMaterial: String,
-    @JvmField val objColorNoColor: Boolean,
-    @JvmField val objColorClusters: Array<String>,
-    @JvmField val objColorRecommended: Int,
-    /** The OBJ file that waits, by its place among the files of the load. */
-    @JvmField val objColorFile: Int,
+    /** A file with a texture or colours waits for TextureImportDialog, which opens on the question. */
+    @JvmField val texture: Boolean,
+    @JvmField val textureQuestion: NativeTextureImportQuestion,
+    /** The file that waits, by its place among the files of the load. */
+    @JvmField val textureFile: Int,
     /** The user cancelled the load in its progress dialog; nothing was added. */
     @JvmField val cancelled: Boolean,
+)
+
+/** Constructed by the native bridge; see TextureFilamentEntry in orca_engine_adapter.hpp. */
+internal class NativeTextureFilament(
+    /** TextureFilamentKind in orca_engine_adapter.hpp. */
+    @JvmField val kind: Long,
+    @JvmField val projectIndex: Int,
+    @JvmField val color: String,
+    @JvmField val name: String,
+    @JvmField val type: String,
+    @JvmField val presetName: String,
+    @JvmField val mixedComponents: IntArray,
+    @JvmField val mixedRatios: IntArray,
+)
+
+/** Constructed by the native bridge; see TextureImportQuestion in orca_engine_adapter.hpp. */
+internal class NativeTextureImportQuestion(
+    @JvmField val filaments: Array<NativeTextureFilament>,
+    @JvmField val defaultPreset: String,
+    @JvmField val originalMesh: String,
+    @JvmField val originalColors: String,
+)
+
+/** Constructed by the native bridge; see TexturePainting in orca_engine_adapter.hpp. */
+internal class NativeTexturePainting(
+    @JvmField val ok: Boolean,
+    @JvmField val repairRequired: Boolean,
+    @JvmField val cancelled: Boolean,
+    @JvmField val clusterColors: Array<String>,
+    @JvmField val paintedMesh: String,
+    @JvmField val paintedColors: String,
 )
 
 /**
@@ -1631,9 +1659,9 @@ internal object NativeBindings {
         stepSplit: BooleanArray,
         /** Plater::add_file() of several model files: asks whether they make one object. */
         askMulti: Boolean,
-        /** ObjColorChoice in orca_engine_adapter.hpp, for every file. */
-        objColorChosen: BooleanArray,
-        objColorFilaments: Array<IntArray>,
+        /** TextureImportChoice in orca_engine_adapter.hpp, for every file: its TextureImportAnswer and filaments. */
+        textureAnswers: LongArray,
+        textureFilaments: Array<IntArray>,
         progressListener: NativeLoadProgressListener,
     ): NativeImportedModels
 
@@ -1831,9 +1859,6 @@ internal object NativeBindings {
         filamentProfiles: Array<String>,
         processProfile: String,
         outputPrefix: String,
-        /** ObjColorChoice in orca_engine_adapter.hpp. */
-        objColorChosen: Boolean,
-        objColorFilaments: IntArray,
     ): NativeImportedModels
 
     /** load_volume(): [type] is VolumeType, the step values a StepMeshChoice. */
@@ -1861,13 +1886,23 @@ internal object NativeBindings {
 
     external fun releaseStepFile()
 
-    /** obj_color_clusters() and release_obj_colors(): ObjColorDialog's numbers of colours. */
-    external fun objColorClusters(path: String, clusterNumber: Int): Array<String>
+    /**
+     * texture_painting(): TextureImportDialog's computation for the file at
+     * [path]; [repair] is TextureMeshRepair in orca_engine_adapter.hpp. The
+     * listener is told the percentage done and its false cancels it.
+     */
+    external fun texturePainting(
+        path: String,
+        colorCount: Int,
+        smooth: Int,
+        repair: Long,
+        outputPrefix: String,
+        progressListener: NativeLoadProgressListener,
+    ): NativeTexturePainting
 
-    external fun releaseObjColors()
+    external fun cancelTexturePainting()
 
-    /** obj_color_preview(): the OBJ file painted with these filaments, for the dialog's thumbnail. */
-    external fun objColorPreview(path: String, filaments: IntArray, outputPrefix: String): NativeImportedModels
+    external fun releaseTextures()
 
     /** add_primitive(): a shape of create_mesh() joins [plate] as an object named [name]. */
     external fun addPrimitive(
@@ -2393,7 +2428,7 @@ internal object NativeBindings {
     external fun updateSavedPresets()
 
     /** Sidebar::add_custom_filament() with the colour ("#RRGGBB", or empty for the palette's), delete_filament() and the combo box of a slot. */
-    external fun addFilament(color: String): NativePresetState
+    external fun addFilament(color: String, preset: String): NativePresetState
 
     external fun removeFilament(index: Long): NativePresetState
 

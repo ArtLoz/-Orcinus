@@ -5904,7 +5904,7 @@ TEST_CASE("Assemble makes one object of the selected objects and their copies, a
     }
 }
 
-TEST_CASE("An OBJ file with colours asks ObjColorDialog, and its OK paints the filaments it chose", "[Adapter][Import]")
+TEST_CASE("A file with colours asks TextureImportDialog, and its OK paints the filaments it chose", "[Adapter][Import][Texture]")
 {
     require_engine();
     // A 20 mm cube with red vertices at the bottom and blue ones at the top.
@@ -5926,67 +5926,111 @@ TEST_CASE("An OBJ file with colours asks ObjColorDialog, and its OK paints the f
     const orca::ImportedModels asked = orca::import_model(path, k2_plus_profiles(), {}, import_prefix("colored-cube"), {});
     INFO(asked.message);
     REQUIRE(asked.status == orca::SceneStatus::success);
-    REQUIRE(asked.obj_colors);
-    CHECK(asked.obj_color.lost_material_name.empty());
-    CHECK_FALSE(asked.obj_color.some_face_no_color);
-    // deal_algo(-1) finds the two colours.
-    REQUIRE(asked.obj_color.cluster_colors.size() == 2);
-    CHECK(asked.obj_color.recommended == 2);
-    // The clustering goes through Lab, which leaves the last bits of a colour: red and blue, nearly.
-    std::vector<std::string> colors = asked.obj_color.cluster_colors;
+    REQUIRE(asked.texture);
+    CHECK(asked.texture_file == 0);
+    CHECK(asked.objects.empty());
+    // run_textured_mesh_import_dialog(): the project's filaments.
+    REQUIRE_FALSE(asked.texture_question.filaments.empty());
+    CHECK(asked.texture_question.filaments.front().kind == orca::TextureFilamentKind::existing_physical);
+    CHECK(asked.texture_question.filaments.front().project_index == 0);
+    // Preset::label(false): the preset's alias.
+    CHECK(asked.texture_question.filaments.front().name == "Generic PLA");
+    CHECK(fs::exists(asked.texture_question.original_mesh));
+    CHECK(fs::exists(asked.texture_question.original_colors));
+
+    // start_computation(): two colours, the bottom's red and the top's blue.
+    orca::TexturePaintingRequest request;
+    request.color_count = 2;
+    std::vector<int> told;
+    const orca::TexturePainting painting =
+        orca::texture_painting(path, request, output_path("colored-cube-painting"), [&told](const int percent) { told.push_back(percent); });
+    REQUIRE(painting.ok);
+    CHECK_FALSE(painting.repair_required);
+    REQUIRE(painting.cluster_colors.size() == 2);
+    CHECK(fs::exists(painting.painted_mesh));
+    CHECK(fs::exists(painting.painted_colors));
+    CHECK_FALSE(told.empty());
+    std::vector<std::string> colors = painting.cluster_colors;
     std::sort(colors.begin(), colors.end());
-    CHECK(colors[0].substr(5) == "FF");
-    CHECK(colors[1].substr(1, 2) == "FF");
-    // The dialog's number of colours clusters them again.
-    CHECK(orca::obj_color_clusters(path, 1).size() == 1);
-    const std::vector<std::string> two = orca::obj_color_clusters(path, 2);
-    REQUIRE(two.size() == 2);
-    // The dialog's thumbnail: the object painted with the boxes' filaments.
-    {
-        orca::ObjColorChoice shown;
-        shown.chosen = true;
-        shown.cluster_filaments = {1, 2};
-        const orca::ImportedModels preview = orca::obj_color_preview(path, shown, import_prefix("colored-cube-preview"));
-        INFO(preview.message);
-        REQUIRE(preview.status == orca::SceneStatus::success);
-        REQUIRE(preview.objects.size() == 1);
-        CHECK(preview.objects.front().instances.size() == 1);
-        CHECK_FALSE(preview.objects.front().painted.empty());
-    }
+    CHECK(colors[0].substr(5) > colors[0].substr(1, 2));
+    CHECK(colors[1].substr(1, 2) > colors[1].substr(5));
 
     SECTION("OK")
     {
-        orca::ObjColorChoice choice;
-        choice.chosen = true;
-        choice.cluster_filaments = {1, 2};
+        orca::TextureImportChoice choice;
+        choice.answer = orca::TextureImportAnswer::confirmed;
+        choice.cluster_filaments = {0, 1};
         const orca::ImportedModels loaded = orca::import_model(path, k2_plus_profiles(), {}, import_prefix("colored-cube-ok"), {},
                                                                orca::ModelLoad::geometry, false, {}, choice);
         INFO(loaded.message);
         REQUIRE(loaded.status == orca::SceneStatus::success);
-        CHECK_FALSE(loaded.obj_colors);
+        CHECK_FALSE(loaded.texture);
         REQUIRE(loaded.objects.size() == 1);
-        // The faces of both colours are painted, and the object prints with the first cluster's filament.
+        // The faces of both colours are painted, and the object prints with the
+        // lowest filament it uses.
         CHECK_FALSE(loaded.objects.front().painted.empty());
-        // The 3D view draws the triangles of both filaments over it.
-        const orca::PaintingState colors = orca::painted_colors(plate_object_of(loaded.objects.front()), k2_plus_profiles(), output_path("colored-cube-colors"));
-        INFO(colors.message);
-        REQUIRE(colors.status == orca::SceneStatus::success);
-        std::vector<int> states = colors.states;
+        const orca::ModelSettings& settings = loaded.objects.front().settings;
+        const auto extruder = std::find(settings.keys.begin(), settings.keys.end(), "extruder");
+        REQUIRE(extruder != settings.keys.end());
+        CHECK(settings.values[std::size_t(extruder - settings.keys.begin())] == "1");
+        const orca::PaintingState painted = orca::painted_colors(plate_object_of(loaded.objects.front()), k2_plus_profiles(), output_path("colored-cube-colors"));
+        INFO(painted.message);
+        REQUIRE(painted.status == orca::SceneStatus::success);
+        std::vector<int> states = painted.states;
         std::sort(states.begin(), states.end());
         CHECK(states == std::vector<int>{1, 2});
     }
-    SECTION("Cancel")
+    SECTION("Skip Matching")
     {
-        orca::ObjColorChoice choice;
-        choice.chosen = true;
-        const orca::ImportedModels loaded = orca::import_model(path, k2_plus_profiles(), {}, import_prefix("colored-cube-cancel"), {},
+        orca::TextureImportChoice choice;
+        choice.answer = orca::TextureImportAnswer::skipped;
+        const orca::ImportedModels loaded = orca::import_model(path, k2_plus_profiles(), {}, import_prefix("colored-cube-skip"), {},
                                                                orca::ModelLoad::geometry, false, {}, choice);
         INFO(loaded.message);
         REQUIRE(loaded.objects.size() == 1);
         CHECK(loaded.objects.front().painted.empty());
+        CHECK(loaded.notices.empty());
     }
-    // The load ended, and its colours are let go.
-    CHECK(orca::obj_color_clusters(path, 2).empty());
+    SECTION("A failed first computation imports the geometry with a warning")
+    {
+        orca::TextureImportChoice choice;
+        choice.answer = orca::TextureImportAnswer::failed;
+        const orca::ImportedModels loaded = orca::import_model(path, k2_plus_profiles(), {}, import_prefix("colored-cube-failed"), {},
+                                                               orca::ModelLoad::geometry, false, {}, choice);
+        INFO(loaded.message);
+        REQUIRE(loaded.objects.size() == 1);
+        CHECK(loaded.objects.front().painted.empty());
+        REQUIRE(loaded.notices.size() == 1);
+        CHECK(loaded.notices.front().id == "texture_import_failed");
+    }
+    // The load ended, and its texture is let go.
+    CHECK_FALSE(orca::texture_painting(path, request, output_path("colored-cube-released")).ok);
+}
+
+TEST_CASE("A GLB file with a texture asks TextureImportDialog, which finds its two colours", "[Adapter][Import][Texture]")
+{
+    require_engine();
+    const std::string path = device_dir + "/data/texture_import/two_color_png.glb";
+    const orca::ImportedModels asked = orca::import_model(path, k2_plus_profiles(), {}, import_prefix("two-color-glb"), {});
+    INFO(asked.message);
+    REQUIRE(asked.status == orca::SceneStatus::success);
+    REQUIRE(asked.texture);
+    // The dialog's first computation: "Auto" colours.
+    const orca::TexturePainting painting = orca::texture_painting(path, {}, output_path("two-color-glb-painting"));
+    REQUIRE(painting.ok);
+    REQUIRE(painting.cluster_colors.size() >= 2);
+
+    orca::TextureImportChoice choice;
+    choice.answer = orca::TextureImportAnswer::confirmed;
+    for (std::size_t cluster = 0; cluster < painting.cluster_colors.size(); ++cluster) {
+        choice.cluster_filaments.push_back(int(cluster % 2));
+    }
+    const orca::ImportedModels loaded = orca::import_model(path, k2_plus_profiles(), {}, import_prefix("two-color-glb-ok"), {},
+                                                           orca::ModelLoad::geometry, false, {}, choice);
+    INFO(loaded.message);
+    REQUIRE(loaded.status == orca::SceneStatus::success);
+    REQUIRE(loaded.objects.size() == 1);
+    CHECK_FALSE(loaded.objects.front().painted.empty());
 }
 
 TEST_CASE("A model that looks like metres offers to be scaled to millimetres", "[Adapter][Import]")
@@ -6529,7 +6573,7 @@ TEST_CASE("Reload from disk gives a volume the mesh its file has now", "[Adapter
         CHECK(object.volume_origin.mesh_offset[0] == Catch::Approx(10.0));
         CHECK(object.volume_input_file == changed);
     }
-    SECTION("a file of the volume's name with colours asks ObjColorDialog, and its answer paints the volume")
+    SECTION("a file of the volume's name with colours reloads its geometry without a question, as OrcaSlicer 2.5 does")
     {
         const fs::path folder = fs::path(device_dir) / "tmp" / "reload-colored";
         fs::remove_all(folder);
@@ -6547,19 +6591,12 @@ TEST_CASE("Reload from disk gives a volume the mesh its file has now", "[Adapter
         const std::string changed = (folder / "20mm_cube.obj").string();
         write_text(changed, obj);
 
-        const orca::ImportedModels asked = orca::reload_volumes(plate, 0, {0}, changed, k2_plus_profiles(), import_prefix("reload-asked"));
-        INFO(asked.message);
-        REQUIRE(asked.obj_colors);
-        CHECK(asked.obj_color.cluster_colors.size() == 2);
-        orca::ObjColorChoice choice;
-        choice.chosen = true;
-        choice.cluster_filaments = {1, 2};
-        const orca::ImportedModels reloaded =
-            orca::reload_volumes(plate, 0, {0}, changed, k2_plus_profiles(), import_prefix("reload-painted"), choice);
+        const orca::ImportedModels reloaded = orca::reload_volumes(plate, 0, {0}, changed, k2_plus_profiles(), import_prefix("reload-colored"));
         INFO(reloaded.message);
+        REQUIRE(reloaded.status == orca::SceneStatus::success);
+        CHECK_FALSE(reloaded.texture);
         REQUIRE(reloaded.objects.size() == 1);
-        CHECK_FALSE(reloaded.objects.front().painted.empty());
-        orca::release_obj_colors();
+        CHECK(reloaded.objects.front().painted.empty());
     }
     SECTION("a file of another name reloads nothing")
     {

@@ -1188,7 +1188,7 @@ const std::vector<std::string>& filament_palette()
     return colors;
 }
 
-PresetState add_filament(const std::string& custom_color)
+PresetState add_filament(const std::string& custom_color, const std::string& preset_name)
 {
     const std::lock_guard<std::mutex> engine_lock(engine().mutex);
     if (engine().bundle == nullptr) {
@@ -1233,6 +1233,10 @@ PresetState add_filament(const std::string& custom_color)
             if (ams_mc.size() > total) {
                 std::rotate(ams_mc.begin() + insert_pos, ams_mc.begin() + total, ams_mc.end());
             }
+        }
+        // The preset TextureImportDialog chose for a filament it adds.
+        if (!preset_name.empty() && bundle.filaments.find_preset(preset_name, false) != nullptr && insert_pos < bundle.filament_presets.size()) {
+            bundle.filament_presets[insert_pos] = preset_name;
         }
         detail::reload_tab_after_selection(PresetKind::print);
         export_selections(bundle);

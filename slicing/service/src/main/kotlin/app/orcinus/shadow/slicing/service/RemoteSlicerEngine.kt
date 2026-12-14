@@ -75,7 +75,6 @@ import app.orcinus.shadow.core.model.ModelSettings
 import app.orcinus.shadow.core.model.ModelSettingsOutcome
 import app.orcinus.shadow.core.model.ModelSettingsRequest
 import app.orcinus.shadow.core.model.ModelSource
-import app.orcinus.shadow.core.model.ObjColorChoice
 import app.orcinus.shadow.core.model.ObjectCut
 import app.orcinus.shadow.core.model.ObjectEdit
 import app.orcinus.shadow.core.model.OrcaText
@@ -134,6 +133,9 @@ import app.orcinus.shadow.core.model.SvgFileEdit
 import app.orcinus.shadow.core.model.SvgPreviewOutcome
 import app.orcinus.shadow.core.model.TextStyle
 import app.orcinus.shadow.core.model.TextStylesOutcome
+import app.orcinus.shadow.core.model.TextureImportChoice
+import app.orcinus.shadow.core.model.TexturePaintingOutcome
+import app.orcinus.shadow.core.model.TexturePaintingRequest
 import app.orcinus.shadow.core.model.ThumbnailImage
 import app.orcinus.shadow.core.model.ThumbnailSizesOutcome
 import app.orcinus.shadow.core.model.Transform3
@@ -269,7 +271,7 @@ class RemoteSlicerEngine(
         chosen: Boolean,
         stepMeshes: Map<Int, StepMeshOptions>,
         askMulti: Boolean,
-        objColors: Map<Int, ObjColorChoice>,
+        textures: Map<Int, TextureImportChoice>,
         progress: (percent: Int, file: String) -> Unit,
     ): ModelLoadOutcome {
         // One-way calls may arrive after the load answered; those are dropped.
@@ -293,8 +295,9 @@ class RemoteSlicerEngine(
                     chosen,
                     stepMeshes.toArray(sources.size),
                     askMulti,
-                    objColors.toCounts(sources.size),
-                    objColors.toFilaments(sources.size),
+                    textures.toAnswers(sources.size),
+                    textures.toCounts(sources.size),
+                    textures.toFilaments(sources.size),
                     listener,
                 ).toModelLoadOutcome()
             }
@@ -803,7 +806,6 @@ class RemoteSlicerEngine(
         source: ModelPath,
         profiles: SlicingProfileSelection,
         prefix: ScenePath,
-        objColor: ObjColorChoice?,
     ): ModelLoadOutcome = remote({ ModelLoadOutcome.Failure(it) }) {
         reloadVolumes(
             plate.toParcels(),
@@ -812,7 +814,6 @@ class RemoteSlicerEngine(
             source.value,
             profiles.toParcel(),
             prefix.value,
-            objColor?.clusterFilaments?.toIntArray(),
         ).toModelLoadOutcome()
     }
 
@@ -836,13 +837,40 @@ class RemoteSlicerEngine(
 
     override suspend fun releaseStepFile() = remote({}) { releaseStepFile() }
 
-    override suspend fun objColorClusters(source: ModelPath, count: Int): List<String> =
-        remote({ emptyList() }) { objColorClusters(source.value, count).toList() }
+    override suspend fun texturePainting(
+        source: ModelPath,
+        request: TexturePaintingRequest,
+        prefix: ScenePath,
+        progress: (percent: Int) -> Unit,
+    ): TexturePaintingOutcome {
+        // One-way calls may arrive after the computation answered; those are dropped.
+        val running = Any()
+        var open = true
+        val listener = object : IModelLoadProgress.Stub() {
+            override fun onProgress(percent: Int, file: String) = synchronized(running) {
+                if (open) progress(percent)
+            }
+        }
+        return try {
+            remote({ TexturePaintingOutcome.Failed }) {
+                texturePainting(source.value, request.colorCount, request.smooth, request.repair.name, prefix.value, listener).toOutcome()
+            }
+        } finally {
+            synchronized(running) { open = false }
+        }
+    }
 
-    override suspend fun releaseObjColors() = remote({}) { releaseObjColors() }
+    @OptIn(ExperimentalCoroutinesApi::class)
+    override fun cancelTexturePainting() {
+        val current = synchronized(lock) { connected?.takeIf { it.isCompleted } } ?: return
+        try {
+            current.getCompleted().cancelTexturePainting()
+        } catch (_: RemoteException) {
+            // The engine process is gone, and the computation with it.
+        }
+    }
 
-    override suspend fun objColorPreview(source: ModelPath, choice: ObjColorChoice, prefix: ScenePath): ModelLoadOutcome =
-        remote({ ModelLoadOutcome.Failure(it) }) { objColorPreview(source.value, choice.clusterFilaments.toIntArray(), prefix.value).toModelLoadOutcome() }
+    override suspend fun releaseTextures() = remote({}) { releaseTextures() }
 
     override suspend fun addPrimitive(
         plate: List<PlacedModel>,
@@ -1426,7 +1454,8 @@ class RemoteSlicerEngine(
             addFilamentPreset(filamentId, printer, preset, answers.keys.toTypedArray(), answers.values.toBooleanArray()).toPresetCreationOutcome()
         }
 
-    override suspend fun addFilament(color: String?): PresetsOutcome = remote(PresetsOutcome::Failure) { addFilament(color).toPresetsOutcome() }
+    override suspend fun addFilament(color: String?, preset: String?): PresetsOutcome =
+        remote(PresetsOutcome::Failure) { addFilament(color, preset).toPresetsOutcome() }
 
     override suspend fun removeFilament(index: Int): PresetsOutcome =
         remote(PresetsOutcome::Failure) { removeFilament(index).toPresetsOutcome() }

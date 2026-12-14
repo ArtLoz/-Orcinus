@@ -112,7 +112,6 @@ import app.orcinus.shadow.domain.plate.MeasureUseCase
 import app.orcinus.shadow.domain.plate.MeshBooleanUseCase
 import app.orcinus.shadow.domain.plate.MovePlateToFrontUseCase
 import app.orcinus.shadow.domain.plate.MoveWipeTowerUseCase
-import app.orcinus.shadow.domain.plate.ObjColorPrompt
 import app.orcinus.shadow.domain.plate.ObjectMeshRetention
 import app.orcinus.shadow.domain.plate.ObjectOrderUseCase
 import app.orcinus.shadow.domain.plate.ObjectTableUseCase
@@ -194,6 +193,7 @@ import app.orcinus.shadow.domain.plate.TakePlateSnapshotUseCase
 import app.orcinus.shadow.domain.plate.TestPhysicalPrinterUseCase
 import app.orcinus.shadow.domain.plate.TextFontsUseCase
 import app.orcinus.shadow.domain.plate.TextStylesUseCase
+import app.orcinus.shadow.domain.plate.TextureImportPrompt
 import app.orcinus.shadow.domain.plate.UndoRedoPlateUseCase
 import app.orcinus.shadow.domain.plate.UndoStackMemoryLimit
 import app.orcinus.shadow.domain.plate.UpdateFlushVolumesUseCase
@@ -443,15 +443,13 @@ class AppContainer(context: Context) : AboutViewModelFactory {
 
     // StepMeshDialog, which a load or a replacement of a STEP file waits for.
     val stepMeshPrompt = StepMeshPrompt(engine, appPreferences, plateRepository)
-    val objColorPrompt = ObjColorPrompt(
+    // TextureImportDialog, which a load of a file with a texture or colours waits for.
+    val texturePrompt = TextureImportPrompt(
         engine,
-        engine,
-        platePresets,
-        flushVolumes,
+        { physical, mixed -> plateFilaments.addForImport(physical, mixed) },
         plateRepository,
         applicationScope,
         sceneFiles,
-        { plateObject, colors, view, size, file -> thumbnailRenderer.renderObject(plateObject, colors, view, size, file, thumbnailSmoothNormals()) },
     )
 
     private val editPlateObject = EditPlateObjectUseCase(engine, sceneFiles, plateRepository, applicationScope)
@@ -481,7 +479,7 @@ class AppContainer(context: Context) : AboutViewModelFactory {
         applicationScope = applicationScope,
         preferences = appPreferences,
         stepMeshPrompt = stepMeshPrompt,
-        objColorPrompt = objColorPrompt,
+        texturePrompt = texturePrompt,
         editPlateObject = editPlateObject,
         recentProjects = recentProjects,
         loadGcode = loadGcode,
@@ -717,7 +715,6 @@ class AppContainer(context: Context) : AboutViewModelFactory {
         sceneFiles,
         plateRepository,
         applicationScope,
-        objColorPrompt,
     )
     val dismissPlateNotice = DismissPlateNoticeUseCase(plateRepository, appPreferences, applicationScope)
     private val dismissPlateProblem = DismissPlateProblemUseCase(plateRepository)

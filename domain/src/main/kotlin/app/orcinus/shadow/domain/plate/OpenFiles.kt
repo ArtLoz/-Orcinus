@@ -166,7 +166,7 @@ class OpenFilesUseCase(
 
     private companion object {
         /** pattern_drop and pattern_gcode_drop of Plater::load_files(). */
-        val MODEL_FILES = Regex(".*[.](stp|step|stl|oltp|obj|amf|3mf|svg|zip|drc)", RegexOption.IGNORE_CASE)
+        val MODEL_FILES = Regex(".*[.](stp|step|stl|oltp|obj|amf|3mf|svg|zip|drc|glb|gltf|fbx)", RegexOption.IGNORE_CASE)
         val GCODE_FILES = Regex(".*[.](gcode|g)", RegexOption.IGNORE_CASE)
 
         /** FileArchiveDialog's pattern_drop. */

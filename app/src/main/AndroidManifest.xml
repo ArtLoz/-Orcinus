@@ -69,6 +69,8 @@
                 <data android:mimeType="model/obj" />
                 <data android:mimeType="application/x-tgif" />
                 <data android:mimeType="application/x-amf" />
+                <data android:mimeType="model/gltf-binary" />
+                <data android:mimeType="model/gltf+json" />
                 <data android:mimeType="image/svg+xml" />
                 <data android:mimeType="application/zip" />
                 <data android:mimeType="text/x.gcode" />
@@ -122,6 +124,8 @@
                 <data android:mimeType="model/obj" />
                 <data android:mimeType="application/x-tgif" />
                 <data android:mimeType="application/x-amf" />
+                <data android:mimeType="model/gltf-binary" />
+                <data android:mimeType="model/gltf+json" />
                 <data android:mimeType="image/svg+xml" />
                 <data android:mimeType="application/zip" />
                 <data android:mimeType="text/x.gcode" />
@@ -143,6 +147,8 @@
                 <data android:mimeType="model/obj" />
                 <data android:mimeType="application/x-tgif" />
                 <data android:mimeType="application/x-amf" />
+                <data android:mimeType="model/gltf-binary" />
+                <data android:mimeType="model/gltf+json" />
                 <data android:mimeType="image/svg+xml" />
                 <data android:mimeType="application/zip" />
                 <data android:mimeType="text/x.gcode" />

@@ -82,8 +82,6 @@ import app.orcinus.shadow.core.model.ModelLoadOutcome
 import app.orcinus.shadow.core.model.ModelPath
 import app.orcinus.shadow.core.model.ModelSettings
 import app.orcinus.shadow.core.model.ModelSource
-import app.orcinus.shadow.core.model.ObjColorChoice
-import app.orcinus.shadow.core.model.ObjColorQuestion
 import app.orcinus.shadow.core.model.ObjectCut
 import app.orcinus.shadow.core.model.ObjectPart
 import app.orcinus.shadow.core.model.ObjectVolume
@@ -138,6 +136,12 @@ import app.orcinus.shadow.core.model.TextHorizontalAlign
 import app.orcinus.shadow.core.model.TextStyle
 import app.orcinus.shadow.core.model.TextStylesOutcome
 import app.orcinus.shadow.core.model.TextVerticalAlign
+import app.orcinus.shadow.core.model.TextureFilamentEntry
+import app.orcinus.shadow.core.model.TextureFilamentKind
+import app.orcinus.shadow.core.model.TextureImportAnswer
+import app.orcinus.shadow.core.model.TextureImportChoice
+import app.orcinus.shadow.core.model.TextureImportQuestion
+import app.orcinus.shadow.core.model.TexturePaintingOutcome
 import app.orcinus.shadow.core.model.ThumbnailImage
 import app.orcinus.shadow.core.model.ThumbnailSize
 import app.orcinus.shadow.core.model.ThumbnailSizesOutcome
@@ -476,16 +480,84 @@ internal fun DoubleArray.toStepMeshes(): Map<Int, StepMeshOptions> = (0 until si
     .filter { this[it * 4] != 0.0 }
     .associateWith { copyOfRange(it * 4 + 1, it * 4 + 4).toStepMeshOptions() }
 
-/** ObjColorDialog's answers for [count] files as the service passes them: a count each (-1 for none), then the filaments in turn. */
-internal fun Map<Int, ObjColorChoice>.toCounts(count: Int) = IntArray(count) { this[it]?.clusterFilaments?.size ?: -1 }
+/**
+ * TextureImportDialog's answers for [count] files as the service passes them:
+ * the answer's name each ("" for none), the number of its filaments, then the
+ * filaments in turn.
+ */
+internal fun Map<Int, TextureImportChoice>.toAnswers(count: Int) = Array(count) { this[it]?.answer?.name.orEmpty() }
 
-internal fun Map<Int, ObjColorChoice>.toFilaments(count: Int) = (0 until count).flatMap { this[it]?.clusterFilaments.orEmpty() }.toIntArray()
+internal fun Map<Int, TextureImportChoice>.toCounts(count: Int) = IntArray(count) { this[it]?.clusterFilaments?.size ?: 0 }
 
-internal fun objColorChoices(counts: IntArray, filaments: IntArray): Map<Int, ObjColorChoice> {
+internal fun Map<Int, TextureImportChoice>.toFilaments(count: Int) = (0 until count).flatMap { this[it]?.clusterFilaments.orEmpty() }.toIntArray()
+
+internal fun textureChoices(answers: Array<String>, counts: IntArray, filaments: IntArray): Map<Int, TextureImportChoice> {
     var next = 0
-    return counts.withIndex().filter { it.value >= 0 }.associate { (file, count) ->
-        file to ObjColorChoice(filaments.copyOfRange(next, next + count).toList()).also { next += count }
+    val choices = mutableMapOf<Int, TextureImportChoice>()
+    answers.forEachIndexed { file, answer ->
+        val count = counts.getOrElse(file) { 0 }
+        val chosen = filaments.copyOfRange(next, next + count).toList()
+        next += count
+        if (answer.isNotEmpty()) choices[file] = TextureImportChoice(TextureImportAnswer.valueOf(answer), chosen)
     }
+    return choices
+}
+
+internal fun TextureImportQuestion.toParcel() = TextureImportQuestionParcel().also {
+    it.filaments = filaments.map { entry ->
+        TextureFilamentParcel().also { parcel ->
+            parcel.kind = entry.kind.name
+            parcel.projectIndex = entry.projectIndex
+            parcel.color = entry.color
+            parcel.name = entry.name
+            parcel.type = entry.type
+            parcel.presetName = entry.presetName
+            parcel.mixedComponents = entry.mixedComponents.toIntArray()
+            parcel.mixedRatios = entry.mixedRatios.toIntArray()
+        }
+    }.toTypedArray()
+    it.defaultPreset = defaultPreset
+    it.originalMesh = originalMesh?.value
+    it.originalColors = originalColors?.value
+}
+
+internal fun TextureImportQuestionParcel.toQuestion() = TextureImportQuestion(
+    filaments = filaments.orEmpty().map { parcel ->
+        TextureFilamentEntry(
+            kind = TextureFilamentKind.valueOf(parcel.kind),
+            projectIndex = parcel.projectIndex,
+            color = parcel.color.orEmpty(),
+            name = parcel.name.orEmpty(),
+            type = parcel.type.orEmpty(),
+            presetName = parcel.presetName.orEmpty(),
+            mixedComponents = parcel.mixedComponents?.toList().orEmpty(),
+            mixedRatios = parcel.mixedRatios?.toList().orEmpty(),
+        )
+    },
+    defaultPreset = defaultPreset.orEmpty(),
+    originalMesh = originalMesh?.let(::ScenePath),
+    originalColors = originalColors?.let(::ScenePath),
+)
+
+internal fun TexturePaintingOutcome.toParcel() = TexturePaintingParcel().also {
+    when (this) {
+        is TexturePaintingOutcome.Painted -> {
+            it.outcome = "PAINTED"
+            it.clusterColors = clusterColors.toTypedArray()
+            it.mesh = mesh.value
+            it.colors = colors.value
+        }
+        TexturePaintingOutcome.RepairRequired -> it.outcome = "REPAIR_REQUIRED"
+        TexturePaintingOutcome.Cancelled -> it.outcome = "CANCELLED"
+        TexturePaintingOutcome.Failed -> it.outcome = "FAILED"
+    }
+}
+
+internal fun TexturePaintingParcel.toOutcome(): TexturePaintingOutcome = when (outcome) {
+    "PAINTED" -> TexturePaintingOutcome.Painted(clusterColors.orEmpty().toList(), ScenePath(mesh.orEmpty()), ScenePath(colors.orEmpty()))
+    "REPAIR_REQUIRED" -> TexturePaintingOutcome.RepairRequired
+    "CANCELLED" -> TexturePaintingOutcome.Cancelled
+    else -> TexturePaintingOutcome.Failed
 }
 
 internal fun ModelLoadOutcome.toParcel() = ModelLoadParcel().also {
@@ -509,13 +581,9 @@ internal fun ModelLoadOutcome.toParcel() = ModelLoadParcel().also {
             it.stepMesh = options.toArray()
             it.stepFile = file
         }
-        is ModelLoadOutcome.ObjColors -> {
-            it.objColors = true
-            it.objColorLostMaterial = question.lostMaterialName
-            it.objColorNoColor = question.someFaceNoColor
-            it.objColorClusters = question.clusterColors.toTypedArray()
-            it.objColorRecommended = question.recommended
-            it.objColorFile = file
+        is ModelLoadOutcome.Texture -> {
+            it.textureQuestion = question.toParcel()
+            it.textureFile = file
         }
         is ModelLoadOutcome.Success -> it.objects = objects.map { loaded ->
             LoadedObjectParcel().also { parcel ->
@@ -551,10 +619,7 @@ internal fun ModelLoadParcel.toModelLoadOutcome(): ModelLoadOutcome {
     if (cancelled) return ModelLoadOutcome.Cancelled(shown)
     question?.let { return ModelLoadOutcome.Question(it.toDialog(), shown) }
     stepMesh?.let { return ModelLoadOutcome.StepMesh(it.toStepMeshOptions(), shown, stepFile) }
-    if (objColors) {
-        val question = ObjColorQuestion(objColorLostMaterial.orEmpty(), objColorNoColor, objColorClusters.orEmpty().toList(), objColorRecommended)
-        return ModelLoadOutcome.ObjColors(question, shown, objColorFile)
-    }
+    textureQuestion?.let { return ModelLoadOutcome.Texture(it.toQuestion(), shown, textureFile) }
     return ModelLoadOutcome.Success(
         objects.orEmpty().map { parcel ->
             LoadedObject(

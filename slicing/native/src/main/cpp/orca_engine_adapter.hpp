@@ -1647,7 +1647,7 @@ void update_saved_presets();
 // MAXIMUM_EXTRUDER_NUMBER, with color ("#RRGGBB"), or without one the next
 // colour of OrcaSlicer's palette (Plater::get_next_color_for_filament()),
 // which goes round over the app's run.
-PresetState add_filament(const std::string& color = {});
+PresetState add_filament(const std::string& color = {}, const std::string& preset_name = {});
 
 // Sidebar::delete_filament(): the filament at index leaves the plate; the first
 // one cannot, as the desktop app keeps at least one. A mixed filament leaves the
@@ -2104,32 +2104,111 @@ using DialogAnswers = std::vector<std::pair<std::string, bool>>;
 // and whether its compounds and compsolids split into objects; chosen is false
 // until the dialog was answered. The dialog's OK writes them into the app
 // configuration itself (through set_app_config_value()).
-// ObjColorDialog's answer for an OBJ file with colours: its OK gives the
-// filament (1-based, as the dialog's combo boxes number them) of every colour
-// of the last clustering it showed (m_cluster_map_filaments); its Cancel none.
-struct ObjColorChoice {
-    bool chosen{false};
+// TextureFilamentKind of TextureImportDialog: a filament of the project, or
+// one the dialog adds when it is confirmed.
+enum class TextureFilamentKind : std::int64_t {
+    existing_physical = 0,
+    existing_mixed = 1,
+    new_physical = 2,
+    new_mixed = 3,
+};
+
+// TextureFilamentEntry: a filament TextureImportDialog can map a colour to.
+// project_index is its place among the project's filaments, -1 for a new
+// one; color is "#RRGGBB"; name is the preset's label (Preset::label(false))
+// or "Filament %d"; type its filament_type; preset_name the preset a new
+// physical filament takes. A mixed one names its components (1-based) and
+// their ratios in percent.
+struct TextureFilamentEntry {
+    TextureFilamentKind kind{TextureFilamentKind::existing_physical};
+    int project_index{-1};
+    std::string color;
+    std::string name;
+    std::string type;
+    std::string preset_name;
+    std::vector<int> mixed_components;
+    std::vector<int> mixed_ratios;
+};
+
+// What TextureImportDialog opens on (Plater::priv::run_textured_mesh_import_dialog()):
+// the project's filaments, the preset a new physical filament takes
+// (resolve_default_virtual_filament_preset_name()), and the textured mesh in
+// its own colours for the "Original" view: original_mesh is a mesh file and
+// original_colors its colours file (see write_face_colors()).
+struct TextureImportQuestion {
+    std::vector<TextureFilamentEntry> filaments;
+    std::string default_preset;
+    std::string original_mesh;
+    std::string original_colors;
+};
+
+// TextureImportDialog's parameters for a computation (start_computation()):
+// the number of colours, 0 for "Auto"; the smooth level, 0 to 10; and the
+// answer to the mesh repair question.
+enum class TextureMeshRepair : std::int64_t {
+    ask = 0,
+    import_without_repair = 1,
+    repair_and_import = 2,
+};
+
+struct TexturePaintingRequest {
+    int color_count{0};
+    int smooth{5};
+    TextureMeshRepair repair{TextureMeshRepair::ask};
+};
+
+// The computation's result: ok when it painted the mesh; repair_required when
+// it stopped to ask whether the mesh is repaired first
+// (EVT_TEXTURE_MESH_REPAIR_DECISION); cancelled when the user cancelled it.
+// cluster_colors are the colours of the painting (PaintedMesh::cluster_colors,
+// "#RRGGBB"); painted_mesh is the painted mesh's file and painted_colors its
+// colours file, whose palette is cluster_colors.
+struct TexturePainting {
+    bool ok{false};
+    bool repair_required{false};
+    bool cancelled{false};
+    std::vector<std::string> cluster_colors;
+    std::string painted_mesh;
+    std::string painted_colors;
+};
+
+// TextureImportDialog's answer for a file with a texture. confirmed: OK, which
+// paints the objects with the last computation, each colour of it
+// (cluster_colors) with the filament cluster_filaments gives (from 0, among
+// the project's filaments once the dialog's new ones were added; -1 for none).
+// skipped: "Skip Matching", which imports the geometry alone. failed: the
+// first computation failed, which imports the geometry alone with a warning.
+enum class TextureImportAnswer : std::int64_t {
+    none = 0,
+    confirmed = 1,
+    skipped = 2,
+    failed = 3,
+};
+
+struct TextureImportChoice {
+    TextureImportAnswer answer{TextureImportAnswer::none};
     std::vector<int> cluster_filaments;
 };
 
-// What ObjColorDialog opens on: the error it shows instead of its panel (the
-// material the MTL file lacks, or faces without a colour), or the colours the
-// file's clustered into (m_cluster_colours, "#RRGGBB") and their number, which
-// the dialog recommends (m_color_num_recommend).
-struct ObjColorQuestion {
-    std::string lost_material_name;
-    bool some_face_no_color{false};
-    std::vector<std::string> cluster_colors;
-    int recommended{0};
-};
+// TextureImportDialog::start_computation(): the textured mesh of the file at
+// path that waits for the dialog painted as request asks, the painting kept
+// for the dialog's answer. The meshes are written into files whose names
+// start with output_prefix. progress is told the percentage done; cancel is
+// asked whether to stop. A path that waits for no dialog fails.
+TexturePainting texture_painting(
+    const std::string& path,
+    const TexturePaintingRequest& request,
+    const std::string& output_prefix,
+    const std::function<void(int)>& progress = nullptr,
+    const std::function<bool()>& cancel = nullptr
+);
 
-// ObjColorPanel::deal_algo() for the number of colours the user set: the
-// colours of the OBJ file at path that waits for the dialog, clustered into
-// that many; none when path is not a file that waits.
-std::vector<std::string> obj_color_clusters(const std::string& path, int cluster_number);
+// The computation that runs stops at its next check. It returns at once.
+void cancel_texture_painting();
 
-// The colours kept for the dialog are let go, as the load that asked ended.
-void release_obj_colors();
+// The textured meshes and paintings kept for the dialog are let go, as the
+// load that asked ended.
+void release_textures();
 
 struct StepMeshChoice {
     bool chosen{false};
@@ -2294,12 +2373,13 @@ struct ImportedModels {
     bool step_split_compound{false};
     // The STEP file that waits, by its place among the files of the load.
     int step_file{0};
-    // An OBJ file with colours waits for ObjColorDialog, which opens on
-    // obj_color: the load is requested again with the user's ObjColorChoice.
-    bool obj_colors{false};
-    ObjColorQuestion obj_color;
-    // The OBJ file that waits, by its place among the files of the load.
-    int obj_color_file{0};
+    // A file with a texture or colours waits for TextureImportDialog, which
+    // opens on texture_question: the load is requested again with the user's
+    // TextureImportChoice.
+    bool texture{false};
+    TextureImportQuestion texture_question;
+    // The file that waits, by its place among the files of the load.
+    int texture_file{0};
     // load_files()'s is_user_cancel: the user cancelled the load in its
     // progress dialog. Nothing was added, and no error tells of it.
     bool cancelled{false};
@@ -3479,17 +3559,13 @@ ImportedModels move_volume(
 // sunk, its volumes sorted as order_volumes says. failed names the volumes
 // the file has nothing for. A file that cannot be read fails the call. The
 // object is written as import_model() writes objects when a volume changed.
-// An OBJ file with colours waits for ObjColorDialog (obj_colors) until
-// obj_color holds its answer; its colours stay kept for the reload's other
-// objects until release_obj_colors().
 ImportedModels reload_volumes(
     const std::vector<PlateObject>& plate,
     std::size_t object_index,
     const std::vector<int>& volume_indices,
     const std::string& source_path,
     const ProfileSelection& profiles,
-    const std::string& output_prefix,
-    const ObjColorChoice& obj_color = {}
+    const std::string& output_prefix
 );
 
 // ObjectList::load_shape_object() and load_mesh_object(): a shape of
@@ -3546,7 +3622,7 @@ ImportedModels import_model(
     // configuration remembers (import_project_action).
     bool chosen = false,
     const StepMeshChoice& step_mesh = {},
-    const ObjColorChoice& obj_color = {}
+    const TextureImportChoice& texture = {}
 );
 
 // Plater::priv::load_files() for several model files at once, none of them a
@@ -3556,9 +3632,10 @@ ImportedModels import_model(
 // together; with ask_multi (Plater::add_file() of several model files) the
 // user is asked whether they make one object of several parts and whether
 // they drop onto the plate. step_meshes holds StepMeshDialog's answer for
-// each file; a STEP file without one stops the load (step_file). obj_colors
-// holds ObjColorDialog's answer for each file; an OBJ file with colours
-// without one stops the load (obj_color_file). progress is told of the load
+// each file; a STEP file without one stops the load (step_file). textures
+// holds TextureImportDialog's answer for each file; a file with a texture or
+// colours without one stops the load (texture_file), and only when it loads
+// alone, as the desktop app asks only then. progress is told of the load
 // as load_files()'s ProgressDialog is; when it answers false, the load stops
 // and adds nothing (cancelled).
 ImportedModels import_models(
@@ -3571,15 +3648,9 @@ ImportedModels import_models(
     bool chosen,
     const std::vector<StepMeshChoice>& step_meshes,
     bool ask_multi,
-    const std::vector<ObjColorChoice>& obj_colors = {},
+    const std::vector<TextureImportChoice>& textures = {},
     const LoadProgressFn& progress = nullptr
 );
-
-// ObjColorPanel::deal_thumbnail(): the OBJ file at path that waits for the
-// dialog, painted with the filaments of choice (its combo boxes'
-// m_cluster_map_filaments), with one copy, written as import_model() writes
-// objects, for the dialog's thumbnail.
-ImportedModels obj_color_preview(const std::string& path, const ObjColorChoice& choice, const std::string& output_prefix);
 
 // What a request of the settings of an object or of the plate carries, since
 // the engine keeps no plate of its own: the overrides of the object or plate

@@ -33,7 +33,6 @@ import app.orcinus.shadow.core.model.ModelLoad
 import app.orcinus.shadow.core.model.ModelPath
 import app.orcinus.shadow.core.model.ModelSettings
 import app.orcinus.shadow.core.model.ModelSettingsOutcome
-import app.orcinus.shadow.core.model.ObjColorChoice
 import app.orcinus.shadow.core.model.ObjectEdit
 import app.orcinus.shadow.core.model.OutputPath
 import app.orcinus.shadow.core.model.PaintKind
@@ -58,6 +57,8 @@ import app.orcinus.shadow.core.model.SliceOutcome
 import app.orcinus.shadow.core.model.SliceRequest
 import app.orcinus.shadow.core.model.SlicedPlates
 import app.orcinus.shadow.core.model.SvgFileEdit
+import app.orcinus.shadow.core.model.TextureMeshRepair
+import app.orcinus.shadow.core.model.TexturePaintingRequest
 import app.orcinus.shadow.core.model.ThumbnailImage
 import app.orcinus.shadow.core.model.ThumbnailSize
 import app.orcinus.shadow.core.model.Transform3
@@ -158,8 +159,9 @@ abstract class SlicerService<E> : Service()
             chosen: Boolean,
             stepMeshes: DoubleArray,
             askMulti: Boolean,
-            objColorCounts: IntArray,
-            objColorFilaments: IntArray,
+            textureAnswers: Array<String>,
+            textureCounts: IntArray,
+            textureFilaments: IntArray,
             progress: IModelLoadProgress?,
         ): ModelLoadParcel = runBlocking {
             engine.load(
@@ -172,7 +174,7 @@ abstract class SlicerService<E> : Service()
                 chosen,
                 stepMeshes.toStepMeshes(),
                 askMulti,
-                objColorChoices(objColorCounts, objColorFilaments),
+                textureChoices(textureAnswers, textureCounts, textureFilaments),
             ) { percent, file ->
                 try {
                     progress?.onProgress(percent, file)
@@ -685,7 +687,6 @@ abstract class SlicerService<E> : Service()
             source: String,
             profiles: ProfilesParcel,
             prefix: String,
-            objColorFilaments: IntArray?,
         ): ModelLoadParcel = runBlocking {
             engine.reloadVolumes(
                 plate.toPlacedModels(),
@@ -694,7 +695,6 @@ abstract class SlicerService<E> : Service()
                 ModelPath(source),
                 profiles.toProfiles(),
                 ScenePath(prefix),
-                objColorFilaments?.let { ObjColorChoice(it.toList()) },
             )
         }.toParcel()
 
@@ -727,13 +727,30 @@ abstract class SlicerService<E> : Service()
 
         override fun releaseStepFile() = runBlocking { engine.releaseStepFile() }
 
-        override fun objColorClusters(source: String, count: Int): Array<String> =
-            runBlocking { engine.objColorClusters(ModelPath(source), count) }.toTypedArray()
+        override fun texturePainting(
+            source: String,
+            colorCount: Int,
+            smooth: Int,
+            repair: String,
+            prefix: String,
+            progress: IModelLoadProgress?,
+        ): TexturePaintingParcel = runBlocking {
+            engine.texturePainting(
+                ModelPath(source),
+                TexturePaintingRequest(colorCount, smooth, TextureMeshRepair.valueOf(repair)),
+                ScenePath(prefix),
+            ) { percent ->
+                try {
+                    progress?.onProgress(percent, source)
+                } catch (_: RemoteException) {
+                    // The app is gone, and its dialog with it.
+                }
+            }
+        }.toParcel()
 
-        override fun releaseObjColors() = runBlocking { engine.releaseObjColors() }
+        override fun cancelTexturePainting() = engine.cancelTexturePainting()
 
-        override fun objColorPreview(source: String, filaments: IntArray, prefix: String): ModelLoadParcel =
-            runBlocking { engine.objColorPreview(ModelPath(source), ObjColorChoice(filaments.toList()), ScenePath(prefix)) }.toParcel()
+        override fun releaseTextures() = runBlocking { engine.releaseTextures() }
 
         override fun addPrimitive(
             plate: Array<PlacedModelParcel>,
@@ -1178,7 +1195,7 @@ abstract class SlicerService<E> : Service()
             engine.setCompatiblePresets(PresetKind.valueOf(kind), page, key, presets.toList(), answersOf(answerIds, answers))
         }.toParcel()
 
-        override fun addFilament(color: String?): PresetsParcel = runBlocking { engine.addFilament(color) }.toParcel()
+        override fun addFilament(color: String?, preset: String?): PresetsParcel = runBlocking { engine.addFilament(color, preset) }.toParcel()
 
         override fun removeFilament(index: Int): PresetsParcel = runBlocking { engine.removeFilament(index) }.toParcel()
 

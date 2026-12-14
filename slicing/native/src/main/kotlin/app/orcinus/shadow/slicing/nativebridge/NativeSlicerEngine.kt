@@ -110,8 +110,6 @@ import app.orcinus.shadow.core.model.ModelSettings
 import app.orcinus.shadow.core.model.ModelSettingsOutcome
 import app.orcinus.shadow.core.model.ModelSettingsRequest
 import app.orcinus.shadow.core.model.ModelSource
-import app.orcinus.shadow.core.model.ObjColorChoice
-import app.orcinus.shadow.core.model.ObjColorQuestion
 import app.orcinus.shadow.core.model.ObjectCut
 import app.orcinus.shadow.core.model.ObjectEdit
 import app.orcinus.shadow.core.model.ObjectPart
@@ -198,6 +196,12 @@ import app.orcinus.shadow.core.model.TextHorizontalAlign
 import app.orcinus.shadow.core.model.TextStyle
 import app.orcinus.shadow.core.model.TextStylesOutcome
 import app.orcinus.shadow.core.model.TextVerticalAlign
+import app.orcinus.shadow.core.model.TextureFilamentEntry
+import app.orcinus.shadow.core.model.TextureFilamentKind
+import app.orcinus.shadow.core.model.TextureImportChoice
+import app.orcinus.shadow.core.model.TextureImportQuestion
+import app.orcinus.shadow.core.model.TexturePaintingOutcome
+import app.orcinus.shadow.core.model.TexturePaintingRequest
 import app.orcinus.shadow.core.model.ThumbnailImage
 import app.orcinus.shadow.core.model.ThumbnailSize
 import app.orcinus.shadow.core.model.ThumbnailSizesOutcome
@@ -409,7 +413,7 @@ class NativeSlicerEngine(context: Context) :
         chosen: Boolean,
         stepMeshes: Map<Int, StepMeshOptions>,
         askMulti: Boolean,
-        objColors: Map<Int, ObjColorChoice>,
+        textures: Map<Int, TextureImportChoice>,
         progress: (percent: Int, file: String) -> Unit,
     ): ModelLoadOutcome = withContext(Dispatchers.IO) {
         val engineStatus = status()
@@ -417,7 +421,7 @@ class NativeSlicerEngine(context: Context) :
             return@withContext ModelLoadOutcome.Failure(engineStatus.message ?: "OrcaSlicer engine is not ready")
         }
         val stepMesh = sources.indices.map { stepMeshes[it] }
-        val objColor = sources.indices.map { objColors[it] }
+        val texture = sources.indices.map { textures[it] }
         loadCancelled = false
         // The dialog changes only when what it shows does.
         var shown: Pair<Int, String>? = null
@@ -438,8 +442,9 @@ class NativeSlicerEngine(context: Context) :
             stepAngle = stepMesh.map { it?.angleDeflection ?: 0.0 }.toDoubleArray(),
             stepSplit = stepMesh.map { it?.splitCompound ?: false }.toBooleanArray(),
             askMulti = askMulti,
-            objColorChosen = objColor.map { it != null }.toBooleanArray(),
-            objColorFilaments = objColor.map { it?.clusterFilaments.orEmpty().toIntArray() }.toTypedArray(),
+            // TextureImportAnswer in orca_engine_adapter.hpp: none for a file not answered.
+            textureAnswers = texture.map { (it?.answer?.ordinal?.plus(1) ?: 0).toLong() }.toLongArray(),
+            textureFilaments = texture.map { it?.clusterFilaments.orEmpty().toIntArray() }.toTypedArray(),
             progressListener = { percent, file ->
                 if (shown != percent to file) {
                     shown = percent to file
@@ -1393,7 +1398,6 @@ class NativeSlicerEngine(context: Context) :
         source: ModelPath,
         profiles: SlicingProfileSelection,
         prefix: ScenePath,
-        objColor: ObjColorChoice?,
     ): ModelLoadOutcome = withContext(Dispatchers.IO) {
         val engineStatus = status()
         if (!engineStatus.ready) {
@@ -1409,8 +1413,6 @@ class NativeSlicerEngine(context: Context) :
             filamentProfiles = profiles.allFilaments.map(ProfileId::value).toTypedArray(),
             processProfile = profiles.process.value,
             outputPrefix = prefix.value,
-            objColorChosen = objColor != null,
-            objColorFilaments = objColor?.clusterFilaments.orEmpty().toIntArray(),
         ).toOutcome()
     }
 
@@ -1454,13 +1456,34 @@ class NativeSlicerEngine(context: Context) :
 
     override suspend fun releaseStepFile() = withContext(Dispatchers.IO) { NativeBindings.releaseStepFile() }
 
-    override suspend fun objColorClusters(source: ModelPath, count: Int): List<String> =
-        withContext(Dispatchers.IO) { NativeBindings.objColorClusters(source.value, count).toList() }
+    override suspend fun texturePainting(
+        source: ModelPath,
+        request: TexturePaintingRequest,
+        prefix: ScenePath,
+        progress: (percent: Int) -> Unit,
+    ): TexturePaintingOutcome = withContext(Dispatchers.IO) {
+        val painting = NativeBindings.texturePainting(
+            path = source.value,
+            colorCount = request.colorCount,
+            smooth = request.smooth,
+            repair = request.repair.ordinal.toLong(),
+            outputPrefix = prefix.value,
+            progressListener = { percent, _ ->
+                progress(percent)
+                true
+            },
+        )
+        when {
+            painting.cancelled -> TexturePaintingOutcome.Cancelled
+            painting.repairRequired -> TexturePaintingOutcome.RepairRequired
+            !painting.ok -> TexturePaintingOutcome.Failed
+            else -> TexturePaintingOutcome.Painted(painting.clusterColors.toList(), ScenePath(painting.paintedMesh), ScenePath(painting.paintedColors))
+        }
+    }
 
-    override suspend fun releaseObjColors() = withContext(Dispatchers.IO) { NativeBindings.releaseObjColors() }
+    override fun cancelTexturePainting() = NativeBindings.cancelTexturePainting()
 
-    override suspend fun objColorPreview(source: ModelPath, choice: ObjColorChoice, prefix: ScenePath): ModelLoadOutcome =
-        withContext(Dispatchers.IO) { NativeBindings.objColorPreview(source.value, choice.clusterFilaments.toIntArray(), prefix.value).toOutcome() }
+    override suspend fun releaseTextures() = withContext(Dispatchers.IO) { NativeBindings.releaseTextures() }
 
     override suspend fun addPrimitive(
         plate: List<PlacedModel>,
@@ -2537,8 +2560,8 @@ class NativeSlicerEngine(context: Context) :
             NativeBindings.addFilamentPreset(filamentId, printer, preset, answers.answerIds(), answers.answerFlags()).toOutcome()
         }
 
-    override suspend fun addFilament(color: String?): PresetsOutcome = whenReady(PresetsOutcome::Failure) {
-        NativeBindings.addFilament(color.orEmpty()).toOutcome()
+    override suspend fun addFilament(color: String?, preset: String?): PresetsOutcome = whenReady(PresetsOutcome::Failure) {
+        NativeBindings.addFilament(color.orEmpty(), preset.orEmpty()).toOutcome()
     }
 
     override suspend fun removeFilament(index: Int): PresetsOutcome = whenReady(PresetsOutcome::Failure) {
@@ -3053,6 +3076,25 @@ class NativeSlicerEngine(context: Context) :
         localDimensions = ModelDimensions(localSize[0], localSize[1], localSize[2]),
     )
 
+    /** TextureImportQuestion in orca_engine_adapter.hpp. */
+    private fun NativeTextureImportQuestion.toQuestion() = TextureImportQuestion(
+        filaments = filaments.map { entry ->
+            TextureFilamentEntry(
+                kind = TextureFilamentKind.entries.getOrElse(entry.kind.toInt()) { TextureFilamentKind.EXISTING_PHYSICAL },
+                projectIndex = entry.projectIndex,
+                color = entry.color,
+                name = entry.name,
+                type = entry.type,
+                presetName = entry.presetName,
+                mixedComponents = entry.mixedComponents.toList(),
+                mixedRatios = entry.mixedRatios.toList(),
+            )
+        },
+        defaultPreset = defaultPreset,
+        originalMesh = originalMesh.takeIf(String::isNotEmpty)?.let(::ScenePath),
+        originalColors = originalColors.takeIf(String::isNotEmpty)?.let(::ScenePath),
+    )
+
     /** ImportedModels in orca_engine_adapter.hpp. */
     private fun NativeImportedModels.toOutcome(): ModelLoadOutcome {
         val shown = notices.map { it.toDialog() }
@@ -3062,11 +3104,7 @@ class NativeSlicerEngine(context: Context) :
             cancelled -> ModelLoadOutcome.Cancelled(shown)
             hasQuestion -> ModelLoadOutcome.Question(question.toDialog(), shown)
             stepMesh -> ModelLoadOutcome.StepMesh(StepMeshOptions(stepLinearDeflection, stepAngleDeflection, stepSplitCompound), shown, stepFile)
-            objColors -> ModelLoadOutcome.ObjColors(
-                ObjColorQuestion(objColorLostMaterial, objColorNoColor, objColorClusters.toList(), objColorRecommended),
-                shown,
-                objColorFile,
-            )
+            texture -> ModelLoadOutcome.Texture(textureQuestion.toQuestion(), shown, textureFile)
             else -> ModelLoadOutcome.Success(
                 objects = objects.map { it.toLoadedObject() },
                 notices = shown,
