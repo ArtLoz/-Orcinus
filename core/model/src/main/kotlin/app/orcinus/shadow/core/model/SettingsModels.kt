@@ -479,6 +479,11 @@ data class SettingState(
     val overrideEnabled: Boolean = true,
     /** The presets of compatible_printers and compatible_prints; empty for every preset. */
     val listValues: List<String> = emptyList(),
+    /**
+     * Why the field is disabled or its line hidden, which OrcaSlicer's tooltip
+     * tells (OptionStateRegistry); null when the tab gave no reason.
+     */
+    val disabledReason: OrcaText? = null,
 )
 
 /** The edited preset of a kind as OrcaSlicer's settings tab shows it. */

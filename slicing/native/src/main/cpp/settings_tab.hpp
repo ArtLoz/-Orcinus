@@ -209,10 +209,24 @@ struct TabState {
     std::size_t initial_extruders_count{0};
     std::size_t sys_extruders_count{0};
     std::size_t cache_extruder_count{0};
-    bool use_silent_mode{false};
     std::string base_preset_name;
-    // TabFilament: the extruder variant the tab shows (m_variant_combo).
+    // The selection of the tab's switch: the extruder variant the filament tab
+    // shows (m_variant_combo), or the extruder, and for a hybrid one its nozzle
+    // type, the process and printer tabs edit (m_extruder_switch).
     int variant{0};
+    // Tab::m_actual_nozzle_volumes: the nozzle type each extruder's switch
+    // entry stands for (NozzleVolumeType), which a hybrid extruder's two
+    // entries set; and whether the extruders have nozzle variants to switch
+    // between (m_extruder_switch_variants).
+    std::vector<int> actual_nozzle_volumes;
+    bool extruder_switch_variants{false};
+    // Whether the extruder switch is enabled (m_extruder_switch->IsThisEnabled()).
+    bool extruder_switch_enabled{false};
+    // TabPrinter: the belt tilt the printer tab last synchronised to the
+    // build plate tilt, and whether the printer was a belt printer then.
+    bool was_belt_printer{false};
+    double belt_synced_tilt_x{0.};
+    double belt_synced_tilt_y{0.};
     // Tab::m_cache_config and m_cache_options: the values a preset change moves
     // to the preset that is selected next (Tab::cache_config_diff).
     Slic3r::DynamicPrintConfig cache_config;
@@ -220,10 +234,12 @@ struct TabState {
 };
 
 // What the tab's toggle_option() and toggle_line() were last told for a
-// setting: whether its field is enabled and its line shown.
+// setting: whether its field is enabled and its line shown, and why not
+// (OptionStateRegistry of the desktop app, which its tooltip tells).
 struct SettingToggles {
     std::map<std::string, bool> fields;
     std::map<std::string, bool> lines;
+    std::map<std::string, UiText> reasons;
 };
 
 // The entries the tab gives a combo box in place of the definition's.
@@ -324,8 +340,10 @@ public:
     bool is_page_modified(const Page& page);
     virtual void on_roll_back_value(bool to_sys = false);
     virtual void back_to_initial_value(const std::string& opt_id);
-    void toggle_option(const std::string& opt_key, bool toggle, int opt_index = -1);
-    void toggle_line(const std::string& opt_key, bool toggle, int opt_index = -1);
+    void toggle_option(const std::string& opt_key, bool toggle, int opt_index = -1, const UiText& reason = {});
+    void toggle_line(const std::string& opt_key, bool toggle, int opt_index = -1, const UiText& reason = {});
+    // A runtime rename of an option's line, on every page that owns it.
+    void set_option_label(const std::string& opt_key, const UiText& label, int opt_index = -1);
     // Tab::create_line_with_widget(): a line the app shows with a widget of its
     // own in place of the field.
     void create_line_with_widget(ConfigOptionsGroup* optgroup, const std::string& opt_key, const std::string& path, SettingWidget widget);
@@ -334,8 +352,23 @@ public:
     void compatible_widget_reload(const std::string& key_condition, const std::string& key_list);
     void filter_diff_option(std::vector<std::string>& options);
     void update_extruder_variants(int extruder_id = -1);
+    // update_all_extruder_variants() of Tab.cpp: the switch of every tab, this
+    // one and the others, rebuilt, e.g. after the extruder count changed.
+    void update_all_extruder_variants(int extruder_idx = -1);
     void switch_excluder(int extruder_id = -1);
     std::vector<std::string> generate_extruder_options();
+    // The extruder and nozzle type a selection of the extruder switch stands
+    // for, and the selection of an extruder's nozzle type.
+    void parse_extruder_selection(int selection, int& extruder_id, Slic3r::NozzleVolumeType& nozzle_type);
+    int calculate_selection_index_for_extruder(int extruder_id, Slic3r::NozzleVolumeType nozzle_type);
+    // The extruder the switch selects; 0 while it is disabled.
+    int get_current_active_extruder();
+    Slic3r::NozzleVolumeType get_actual_nozzle_volume_type(int extruder_id);
+    // Tab::m_extruder_switch exists for the process and printer tabs,
+    // m_variant_combo for the filament tab.
+    bool has_extruder_switch() const { return m_type == Slic3r::Preset::TYPE_PRINT || m_type == Slic3r::Preset::TYPE_PRINTER; }
+    bool has_variant_combo() const { return m_type == Slic3r::Preset::TYPE_FILAMENT; }
+    bool variant_switch_active() const;
     // Tab::validate_custom_gcode(): reserved keywords in a custom G-code.
     bool validate_custom_gcode(const std::string& title, const std::string& gcode);
 
@@ -401,6 +434,8 @@ protected:
     bool m_toggled{false};
     // The variant of the extruder the tab shows (Tab::switch_excluder).
     int m_variant_index{0};
+    // m_variant_combo->IsThisEnabled(): the filament has more than one variant.
+    bool m_variant_combo_enabled{false};
 
     friend class Page;
     friend class ConfigOptionsGroup;

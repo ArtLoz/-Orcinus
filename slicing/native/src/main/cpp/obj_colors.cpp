@@ -6,6 +6,7 @@
 #include <mutex>
 
 #include "libslic3r/Exception.hpp"
+#include "libslic3r/Format/OBJ.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/ObjColorUtils.hpp"
 #include "libslic3r/TriangleSelector.hpp"
@@ -81,9 +82,9 @@ void release_obj_colors()
 
 namespace detail {
 
-Slic3r::ObjImportColorFn obj_color_function(const std::string& path, const std::string& filament_color, const ObjColorChoice& choice)
+ObjImportColorFn obj_color_function(const std::string& path, const std::string& filament_color, const ObjColorChoice& choice)
 {
-    return [path, filament_color, choice](Slic3r::ObjDialogInOut& in_out) {
+    return [path, filament_color, choice](ObjDialogInOut& in_out) {
         // ObjColorDialog: a file with faces of no colour, or of a material its
         // MTL file lacks, shows an error and loads without colours.
         bool some_face_no_color = false;
@@ -171,6 +172,37 @@ Slic3r::ObjImportColorFn obj_color_function(const std::string& path, const std::
             Slic3r::Model::obj_import_face_color_deal(in_out.filament_ids, in_out.first_extruder_id, in_out.model);
         }
     };
+}
+
+void read_obj_colors(const std::string& path, Slic3r::Model& model, const ObjImportColorFn& obj_color_fun)
+{
+    // Model::read_from_file() keeps texture_mesh only for a file with colours or a texture.
+    const bool coloured = model.texture_mesh != nullptr;
+    model.texture_mesh.reset();
+    if (!coloured || !obj_color_fun) {
+        return;
+    }
+    // The colours as load_obj() reads them, which Model::read_from_file() does not return.
+    Slic3r::TriangleMesh mesh;
+    Slic3r::ObjInfo obj_info;
+    std::string message;
+    if (!Slic3r::load_obj(path.c_str(), &mesh, obj_info, message)) {
+        return;
+    }
+    ObjDialogInOut in_out;
+    in_out.model = &model;
+    in_out.lost_material_name = obj_info.lost_material_name;
+    if (obj_info.vertex_colors.size() > 0) {
+        in_out.input_colors = std::move(obj_info.vertex_colors);
+        in_out.is_single_color = false;
+        in_out.deal_vertex_color = true;
+        obj_color_fun(in_out);
+    } else if (obj_info.face_colors.size() > 0 && obj_info.has_uv_png == false) { // mtl file
+        in_out.input_colors = std::move(obj_info.face_colors);
+        in_out.is_single_color = obj_info.is_single_mtl;
+        in_out.deal_vertex_color = false;
+        obj_color_fun(in_out);
+    }
 }
 
 }  // namespace detail

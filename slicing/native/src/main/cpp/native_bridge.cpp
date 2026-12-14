@@ -1002,7 +1002,8 @@ jobject to_java(JNIEnv* env, const orcinus::orca::SettingState& state)
     const jmethodID constructor = env->GetMethodID(
         state_class,
         "<init>",
-        "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZZZZZ[Ljava/lang/String;[Ljava/lang/String;ZZZZ[Ljava/lang/String;)V"
+        "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZZZZZ[Ljava/lang/String;[Ljava/lang/String;ZZZZ[Ljava/lang/String;"
+        "[Lapp/orcinus/shadow/slicing/nativebridge/NativeUiText;)V"
     );
     return env->NewObject(
         state_class,
@@ -1021,7 +1022,8 @@ jobject to_java(JNIEnv* env, const orcinus::orca::SettingState& state)
         state.is_nil ? JNI_TRUE : JNI_FALSE,
         state.mixed ? JNI_TRUE : JNI_FALSE,
         state.override_enabled ? JNI_TRUE : JNI_FALSE,
-        to_java(env, state.list_values)
+        to_java(env, state.list_values),
+        to_java(env, state.disabled_reason.msgid.empty() ? std::vector<orcinus::orca::UiText>{} : std::vector<orcinus::orca::UiText>{state.disabled_reason})
     );
 }
 
@@ -1317,6 +1319,8 @@ static orcinus::orca::CalibrationParams to_calibration(JNIEnv* env, jobject nati
     params.shaper_type = to_utf8(env, static_cast<jstring>(env->GetObjectField(native, env->GetFieldID(calibration_class, "shaperType", "Ljava/lang/String;"))));
     params.accelerations = to_doubles(env, static_cast<jdoubleArray>(env->GetObjectField(native, env->GetFieldID(calibration_class, "accelerations", "[D"))));
     params.speeds = to_doubles(env, static_cast<jdoubleArray>(env->GetObjectField(native, env->GetFieldID(calibration_class, "speeds", "[D"))));
+    params.vfa_layer_height = double_field("vfaLayerHeight");
+    params.nozzle_based_resize = env->GetBooleanField(native, env->GetFieldID(calibration_class, "nozzleBasedResize", "Z")) == JNI_TRUE;
     env->DeleteLocalRef(calibration_class);
     return params;
 }
@@ -3284,11 +3288,21 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_validatePlate(
         }
         return array;
     };
+    std::vector<std::string> warning_texts;
+    std::vector<std::int32_t> warning_objects;
+    std::vector<std::int32_t> warning_instances;
+    std::vector<std::string> warning_options;
+    for (const orcinus::orca::ValidationMessage& warning : result.warnings) {
+        warning_texts.push_back(warning.text);
+        warning_objects.push_back(warning.object);
+        warning_instances.push_back(warning.instance);
+        warning_options.push_back(warning.option);
+    }
     const jclass result_class = env->FindClass("app/orcinus/shadow/slicing/nativebridge/NativePlateValidation");
     const jmethodID constructor = env->GetMethodID(
         result_class,
         "<init>",
-        "(ZLjava/lang/String;IILjava/lang/String;Ljava/lang/String;IILjava/lang/String;[I[D[D[D[I[I[D[I[Ljava/lang/String;[I[D[D)V"
+        "(ZLjava/lang/String;IILjava/lang/String;[Ljava/lang/String;[I[I[Ljava/lang/String;[I[D[D[D[I[I[D[I[Ljava/lang/String;[I[D[D)V"
     );
     return env->NewObject(
         result_class,
@@ -3298,10 +3312,10 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_validatePlate(
         static_cast<jint>(result.error.object),
         static_cast<jint>(result.error.instance),
         to_java(env, result.error.option),
-        to_java(env, result.warning.text),
-        static_cast<jint>(result.warning.object),
-        static_cast<jint>(result.warning.instance),
-        to_java(env, result.warning.option),
+        to_java(env, warning_texts),
+        ints(warning_objects),
+        ints(warning_instances),
+        to_java(env, warning_options),
         ints(result.clearance_counts),
         to_java(env, result.clearance.data(), result.clearance.size()),
         to_java(env, result.clearance_fill.data(), result.clearance_fill.size()),
@@ -3905,7 +3919,7 @@ static jobject to_java(JNIEnv* env, const orcinus::orca::CalibrationParams& para
         return nullptr;
     }
     const jclass calibration_class = env->FindClass("app/orcinus/shadow/slicing/nativebridge/NativeCalibration");
-    const jmethodID constructor = env->GetMethodID(calibration_class, "<init>", "(JIDDDZDDDDILjava/lang/String;[D[D)V");
+    const jmethodID constructor = env->GetMethodID(calibration_class, "<init>", "(JIDDDZDDDDILjava/lang/String;[D[DDZ)V");
     return env->NewObject(
         calibration_class,
         constructor,
@@ -3922,7 +3936,9 @@ static jobject to_java(JNIEnv* env, const orcinus::orca::CalibrationParams& para
         static_cast<jint>(params.test_model),
         to_java(env, params.shaper_type),
         to_java(env, params.accelerations.data(), params.accelerations.size()),
-        to_java(env, params.speeds.data(), params.speeds.size())
+        to_java(env, params.speeds.data(), params.speeds.size()),
+        params.vfa_layer_height,
+        params.nozzle_based_resize ? JNI_TRUE : JNI_FALSE
     );
 }
 

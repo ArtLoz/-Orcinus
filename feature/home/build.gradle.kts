@@ -7,7 +7,8 @@ plugins {
 /**
  * Copies files of OrcaSlicer's home page (resources/web) as they are, each to
  * its path under the output directory: the pictures of homepage/img as
- * drawables named after them. Its texts come with core:ui (OrcaWebTexts.kt).
+ * drawables named after them. Its texts are OrcaSlicer's translations, as
+ * the desktop app gives the page (home_page_strings()).
  */
 abstract class CopyOrcaFiles : DefaultTask() {
     @get:InputDirectory

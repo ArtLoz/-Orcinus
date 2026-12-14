@@ -45,7 +45,8 @@ function Invoke-Adb {
 Invoke-Adb @('shell', "rm -rf $deviceDir/data $deviceDir/tmp $deviceDir/orca && mkdir -p $deviceDir/tmp $deviceDir/orca/data $deviceDir/orca/resources")
 Invoke-Adb @('push', $testData, "$deviceDir/")
 
-if ($Suite -contains 'orca_engine_adapter_tests') {
+# OrcaSlicer's own G-code tests read vendor profiles from PROFILES_DIR too.
+if ($Suite -contains 'orca_engine_adapter_tests' -or $Suite -contains 'fff_print_tests') {
     # Same layout the app materializes: every vendor profile and the runtime
     # tables in resources; the engine installs vendor bundles into data/system.
     # The 12 000 profile files go over adb as one archive. calib holds the

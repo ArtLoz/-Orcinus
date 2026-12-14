@@ -463,6 +463,11 @@ struct CalibrationParams {
     std::string shaper_type;
     std::vector<double> accelerations;
     std::vector<double> speeds;
+    // The VFA tower's layer height, 0 for half the nozzle.
+    double vfa_layer_height{0.0};
+    // Whether the temperature and VFA towers scale to the nozzle; otherwise
+    // the 0.4 mm reference model prints as it is.
+    bool nozzle_based_resize{true};
 };
 
 SliceResult slice(
@@ -973,7 +978,7 @@ struct ValidationMessage {
 
 // Plater::priv::update_background_process(): after every change the desktop
 // app applies the plate to its print and validates it. The error blocks
-// slicing and shows with the warning as notifications; while it does, the
+// slicing and shows with the warnings as notifications; while it does, the
 // sequential printing's clearance outlines (and the height limits of the
 // copies printed before the last) show on the plate. Validation also numbers
 // the copies in their print order (ModelInstance::arrange_order), which the
@@ -983,7 +988,8 @@ struct PlateValidation {
     // False when the plate cannot be read.
     bool read{false};
     ValidationMessage error;
-    ValidationMessage warning;
+    // process_validation_warnings(): every warning, none empty.
+    std::vector<ValidationMessage> warnings;
     // The outlines, each its point count, then x and y of every point in mm.
     std::vector<std::int32_t> clearance_counts;
     std::vector<double> clearance;
@@ -1921,6 +1927,9 @@ struct SettingState {
     bool enabled{true};
     // toggle_line
     bool visible{true};
+    // Why the field is disabled or its line hidden, as the tooltip tells
+    // (OptionStateRegistry); empty msgid when the tab gave no reason.
+    UiText disabled_reason;
     // The tab sets the entries of the combo box (TabPrint::toggle_options, the
     // filament lists): their values and labels, which replace the definition's.
     bool has_choices{false};

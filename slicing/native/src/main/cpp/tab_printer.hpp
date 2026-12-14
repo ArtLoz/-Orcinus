@@ -9,7 +9,8 @@ namespace orcinus::orca::detail {
 std::vector<Slic3r::InputShaperType> input_shaper_types_for_flavor(Slic3r::GCodeFlavor flavor);
 
 // TabPrinter of Tab.hpp: the printer tab. Its pages depend on the printer:
-// one per extruder, and the motion ability of a Marlin-like firmware.
+// one Extruder page for the extruder the switch selects, and the motion
+// ability of a Marlin-like firmware.
 class TabPrinter : public Tab {
 public:
     TabPrinter(Slic3r::PresetBundle& bundle, Slic3r::AppConfig& app_config, TabState& state, SettingsDialogs& dialogs)
@@ -32,6 +33,11 @@ public:
     void init_options_list() override;
     bool supports_printer_technology(Slic3r::PrinterTechnology /* tech */) const override { return true; }
 
+    // The single "Extruder" page, which edits the extruder the switch selects.
+    Page* extruder_page() const;
+    // The printer's variant column of an extruder (its index when it has none).
+    int extruder_variant_index(int extruder);
+
     void cache_extruder_cnt(const Slic3r::DynamicPrintConfig* config = nullptr);
     bool apply_extruder_cnt_from_cache() override;
 
@@ -42,7 +48,6 @@ private:
     void append_option_line(const ConfigOptionsGroupShp& optgroup, const std::string& opt_key, const std::string& label_path = "");
     void update_input_shaper_menu(Slic3r::GCodeFlavor flavor);
 
-    bool m_rebuild_kinematics_page{false};
     std::vector<std::string> m_extruder_variant_list;
 };
 

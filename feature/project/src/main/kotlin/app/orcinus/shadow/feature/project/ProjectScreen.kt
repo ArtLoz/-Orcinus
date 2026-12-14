@@ -86,9 +86,7 @@ import app.orcinus.shadow.core.model.AuxiliaryFile
 import app.orcinus.shadow.core.model.AuxiliaryFolder
 import app.orcinus.shadow.core.model.ExternalDocumentReference
 import app.orcinus.shadow.core.model.ProjectInfo
-import app.orcinus.shadow.core.ui.orca.OrcaWebText
 import app.orcinus.shadow.core.ui.orca.orcaString
-import app.orcinus.shadow.core.ui.orca.rememberOrcaWebText
 import app.orcinus.shadow.core.ui.orca.orcaText
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -129,7 +127,6 @@ fun ProjectRoute(viewModel: ProjectViewModel) {
  */
 @Composable
 private fun ProjectPage(info: ProjectInfo, onEdit: () -> Unit, onOpen: (AuxiliaryFile) -> Unit) {
-    val text = rememberOrcaWebText()
     val colors = OrcaTheme.colors
     if (!info.hasContent) {
         // EmptyArea
@@ -142,8 +139,8 @@ private fun ProjectPage(info: ProjectInfo, onEdit: () -> Unit, onOpen: (Auxiliar
             verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
         ) {
             Image(painterResource(R.drawable.project_null), contentDescription = null)
-            Text(text("orca2", "No model information"), color = colors.text, style = OrcaTheme.typography.head16)
-            OrcaButton(text("orca1", "Edit Project Info"), onClick = onEdit)
+            Text(orcaString("No model information"), color = colors.text, style = OrcaTheme.typography.head16)
+            OrcaButton(orcaString("Edit Project Info"), onClick = onEdit)
         }
         return
     }
@@ -163,14 +160,14 @@ private fun ProjectPage(info: ProjectInfo, onEdit: () -> Unit, onOpen: (Auxiliar
                 .padding(start = OrcaSidebarToggleSpace),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val menu = listOf(text("t95", "Model Information"), text("t96", "Accessories"), text("t97", "Profile Information"))
+            val menu = listOf(orcaString("Model Information"), orcaString("Accessories"), orcaString("Profile Information"))
             OrcaUnderlineTabs(
                 titles = menu,
                 selectedIndex = selected,
                 onSelect = { index -> sections[index]?.let { top -> scope.launch { scroll.animateScrollTo(top) } } },
                 modifier = Modifier.weight(1f),
             )
-            OrcaIconButton(DesignR.drawable.orca_edit, contentDescription = text("orca1", "Edit Project Info"), onClick = onEdit)
+            OrcaIconButton(DesignR.drawable.orca_edit, contentDescription = orcaString("Edit Project Info"), onClick = onEdit)
             Spacer(Modifier.width(8.dp))
         }
         Column(
@@ -184,9 +181,9 @@ private fun ProjectPage(info: ProjectInfo, onEdit: () -> Unit, onOpen: (Auxiliar
                 .orcaContentWidth(OrcaPageWidth.Text),
             verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
-            Section({ sections[0] = it }) { ModelBasic(info, text) }
-            Section({ sections[1] = it }) { ModelAccessories(info, text, onOpen) }
-            Section({ sections[2] = it }) { ModelProfile(info, text) }
+            Section({ sections[0] = it }) { ModelBasic(info) }
+            Section({ sections[1] = it }) { ModelAccessories(info, onOpen) }
+            Section({ sections[2] = it }) { ModelProfile(info) }
         }
     }
 }
@@ -205,36 +202,36 @@ private fun Section(onTop: (Int) -> Unit, content: @Composable ColumnScope.() ->
 
 /** Model_Basic: name, author (by the upload type), licence badge, pictures and description. */
 @Composable
-private fun ColumnScope.ModelBasic(info: ProjectInfo, text: OrcaWebText) {
+private fun ColumnScope.ModelBasic(info: ProjectInfo) {
     val colors = OrcaTheme.colors
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(text("t98", "Model name") + ": " + info.modelName, color = colors.text, style = OrcaTheme.typography.head16)
+            Text(orcaString("Model name") + ": " + info.modelName, color = colors.text, style = OrcaTheme.typography.head16)
             // ShowModelInfo(): the author's title follows the upload type.
             val authorType = when (info.origin.lowercase()) {
-                "remix" -> text("t93", "Remixed by")
-                "shared" -> text("t94", "Shared by")
-                else -> text("t92", "Model Author")
+                "remix" -> orcaString("Remixed by")
+                "shared" -> orcaString("Shared by")
+                else -> orcaString("Created by")
             }
             Text(authorType + ": " + info.author, color = colors.textSide, style = OrcaTheme.typography.body14)
         }
         licenceBadge(info.license)?.let { Image(painterResource(it), contentDescription = info.license, modifier = Modifier.height(36.dp)) }
     }
     Pictures(info.filesIn(AuxiliaryFolder.MODEL_PICTURES))
-    Text(text("t100", "Model description"), color = colors.text, style = OrcaTheme.typography.head14)
+    Text(orcaString("Model description"), color = colors.text, style = OrcaTheme.typography.head14)
     Text(htmlText(info.description), color = colors.text, style = OrcaTheme.typography.body14)
 }
 
 /** Model_Accessories: the bill of materials, the assembly guide and the others, each hidden while empty. */
 @Composable
-private fun ColumnScope.ModelAccessories(info: ProjectInfo, text: OrcaWebText, onOpen: (AuxiliaryFile) -> Unit) {
+private fun ColumnScope.ModelAccessories(info: ProjectInfo, onOpen: (AuxiliaryFile) -> Unit) {
     val colors = OrcaTheme.colors
     val groups = listOf(
-        text("t101", "BOM") to info.filesIn(AuxiliaryFolder.BILL_OF_MATERIALS),
-        text("t102", "Assembly Guide") to info.filesIn(AuxiliaryFolder.ASSEMBLY_GUIDE),
-        text("t103", "Other") to info.filesIn(AuxiliaryFolder.OTHERS),
+        orcaString("BOM") to info.filesIn(AuxiliaryFolder.BILL_OF_MATERIALS),
+        orcaString("Assembly Guide") to info.filesIn(AuxiliaryFolder.ASSEMBLY_GUIDE),
+        orcaString("Other") to info.filesIn(AuxiliaryFolder.OTHERS),
     )
-    Text(text("t96", "Accessories") + " (" + groups.sumOf { it.second.size } + ")", color = colors.text, style = OrcaTheme.typography.head14)
+    Text(orcaString("Accessories") + " (" + groups.sumOf { it.second.size } + ")", color = colors.text, style = OrcaTheme.typography.head14)
     groups.filter { it.second.isNotEmpty() }.forEach { (title, files) ->
         Text(title + " (" + files.size + ")", color = colors.textSide, style = OrcaTheme.typography.body14, modifier = Modifier.padding(top = 8.dp))
         files.forEach { file -> AccessoryRow(file, onOpen) }
@@ -243,12 +240,12 @@ private fun ColumnScope.ModelAccessories(info: ProjectInfo, text: OrcaWebText, o
 
 /** Model_Profile: the profile's name, author, pictures and description. */
 @Composable
-private fun ColumnScope.ModelProfile(info: ProjectInfo, text: OrcaWebText) {
+private fun ColumnScope.ModelProfile(info: ProjectInfo) {
     val colors = OrcaTheme.colors
-    Text(text("t104", "Profile name") + ": " + info.profileName, color = colors.text, style = OrcaTheme.typography.head16)
-    Text(text("t105", "Profile Author") + ": " + info.profileAuthor, color = colors.textSide, style = OrcaTheme.typography.body14)
+    Text(orcaString("Profile name") + ": " + info.profileName, color = colors.text, style = OrcaTheme.typography.head16)
+    Text(orcaString("Profile Author") + ": " + info.profileAuthor, color = colors.textSide, style = OrcaTheme.typography.body14)
     Pictures(info.filesIn(AuxiliaryFolder.PROFILE_PICTURES))
-    Text(text("t106", "Profile description"), color = colors.text, style = OrcaTheme.typography.head14)
+    Text(orcaString("Profile description"), color = colors.text, style = OrcaTheme.typography.head14)
     Text(htmlText(info.profileDescription), color = colors.text, style = OrcaTheme.typography.body14)
 }
 

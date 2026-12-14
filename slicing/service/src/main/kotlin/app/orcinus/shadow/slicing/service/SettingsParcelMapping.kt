@@ -273,6 +273,7 @@ private fun SettingState.toParcel() = SettingStateParcel().also {
     it.mixed = mixed
     it.overrideEnabled = overrideEnabled
     it.listValues = listValues.toTypedArray()
+    it.disabledReason = listOfNotNull(disabledReason).toParcels()
 }
 
 private fun SettingStateParcel.toState() = SettingState(
@@ -289,6 +290,7 @@ private fun SettingStateParcel.toState() = SettingState(
     mixed = mixed,
     overrideEnabled = overrideEnabled,
     listValues = listValues.orEmpty().toList(),
+    disabledReason = disabledReason.toTexts().firstOrNull(),
 )
 
 internal fun SettingsDialog.toParcel() = SettingsDialogParcel().also {

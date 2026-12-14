@@ -1963,26 +1963,15 @@ class PlacePlateObjectsUseCase(
 /**
  * ObjectList::toggle_auto_drop() for the object with the [mesh] file: with auto
  * drop off, manipulations leave the object where the user puts it, above the
- * plate included; turning it on again rests the object on the plate.
+ * plate included; turning it on again rests the object on the plate. Auto-Drop
+ * belongs to the object (ModelObject::auto_drop), so a copy's switch turns it
+ * for every copy of it.
  */
 class SetPlateObjectAutoDropUseCase(
     private val repository: PlateRepository,
     private val placePlateObject: PlacePlateObjectUseCase,
 ) {
-    operator fun invoke(id: PlateInstanceId, autoDrop: Boolean) {
-        var changed: PlateInstance? = null
-        repository.update { state ->
-            changed = null
-            val target = state.objects.withMesh(id.mesh)
-            val copy = target?.instances?.getOrNull(id.instance)
-            if (target == null || copy == null || state.busy || copy.autoDrop == autoDrop) return@update state
-            val updated = copy.copy(autoDrop = autoDrop)
-            changed = updated
-            state.recorded().copy(objects = state.objects.replaced(target.withInstance(id.instance, updated)))
-        }
-        val updated = changed ?: return
-        if (autoDrop) placePlateObject(id, updated.inspection.placement, Manipulation.EnsureOnBed, record = false)
-    }
+    operator fun invoke(id: PlateInstanceId, autoDrop: Boolean) = wholeObject(id.mesh, autoDrop)
 
     /**
      * ObjectList::toggle_auto_drop() of the object's row: every copy takes it,

@@ -17,7 +17,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\golden.ps1 -Model 
 
 | Сторона | Что запускается |
 | --- | --- |
-| Эталон | `OrcaSlicer_Windows_V2.4.2_x64_portable.zip` с GitHub. SHA256 закреплён в `scripts/golden.ps1`, тег `v2.4.2` = commit `8500fcdc` из `upstream/orca.lock.json`. Распаковывается в `engine/build/tools`. |
+| Эталон | `OrcaSlicer_Windows_V2.5.3_x64_portable.zip` с GitHub. SHA256 закреплён в `scripts/golden.ps1`, тег `v2.5.3` = commit `40c05129` из `upstream/orca.lock.json`. Распаковывается в `engine/build/tools`. |
 | Телефон | `orca_engine_slice` — консольная обёртка над `orca_engine_adapter`, тем же фасадом, что в APK. Профили и таблицы Orca лежат на устройстве в той же раскладке, что создаёт приложение. |
 
 `scripts/golden/golden.py prepare` готовит входные данные:

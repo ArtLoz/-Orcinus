@@ -2164,7 +2164,7 @@ private fun Notifications(
     // update_background_process() pushes the validation's messages again after
     // every change of the plate, and reload_scene() the clash: a closed one
     // shows again once the objects change.
-    state.validationWarning?.let { notice ->
+    state.validationWarnings.forEach { notice ->
         ValidationNotification(OrcaNotificationLevel.Warning, orcaString("WARNING:"), notice.text, notice.targetObject?.displayName(), notice.option, state.sceneObjects) { onJumpTo(notice) }
     }
     state.validationError?.let { notice ->

@@ -46,6 +46,7 @@
 #include "libslic3r/CSGMesh/ModelToCSGMesh.hpp"
 #include "libslic3r/CSGMesh/PerformCSGMeshBooleans.hpp"
 #include "libslic3r/MeshBoolean.hpp"
+#include "libslic3r/MeshRepair.hpp"
 #include "libslic3r/TriangleMeshDeal.hpp"
 #include "libslic3r/QuadricEdgeCollapse.hpp"
 #include "libslic3r/MeshBoolean.hpp"
@@ -425,31 +426,60 @@ Slic3r::ModelVolumeType volume_type_of(const VolumeType type)
     }
 }
 
+// primitive_size_fields() of GUI_ObjectList.cpp: the default size of a shape
+// the desktop app adds, from side, a tenth of the bed's largest size. The
+// desktop app's PrimitiveSizeDialog starts from these values; the app does not
+// have that dialog yet, so its shapes take them as they are.
+std::vector<double> primitive_size(const std::string& type_name, const double side)
+{
+    if (type_name == "Cube")
+        return {side, side, side};
+    if (type_name == "Cylinder" || type_name == "Cone")
+        return {side, side};
+    if (type_name == "Sphere")
+        return {side};
+    if (type_name == "Disc")
+        return {side, 0.2};
+    if (type_name == "Torus")
+        return {0.75 * side, 0.25 * side};
+    return {};
+}
+
+// primitive_angle_step() of GUI_ObjectList.cpp: the angle step that keeps the
+// facets of a circle of this radius within 0.002 mm of it, in 16 to 720 segments.
+double primitive_angle_step(const double radius)
+{
+    const double step = 2. * std::acos(1. - std::min(1., 0.002 / radius));
+    return std::clamp(step, 2. * PI / 720., 2. * PI / 16.);
+}
+
 // create_mesh() of GUI_ObjectList.cpp: the shapes the desktop app adds to an
-// object, sized from the bed and from the object they join.
+// object, of primitive_size(type_name, side), or sized from the object they
+// join (a slab).
 Slic3r::TriangleMesh create_mesh(const std::string& type_name, const Slic3r::BoundingBoxf3& bb, const double side)
 {
+    const std::vector<double> size = primitive_size(type_name, side);
     Slic3r::TriangleMesh mesh;
     if (type_name == "Cube")
         // Sitting on the print bed, left front front corner at (0, 0).
-        mesh = Slic3r::TriangleMesh(Slic3r::its_make_cube(side, side, side));
-    else if (type_name == "Cylinder")
+        mesh = Slic3r::TriangleMesh(Slic3r::its_make_cube(size[0], size[1], size[2]));
+    else if (type_name == "Cylinder" || type_name == "Disc")
         // Centered around 0, sitting on the print bed.
-        // The cylinder has the same volume as the box above.
-        mesh = Slic3r::TriangleMesh(Slic3r::its_make_cylinder(0.5 * side, side));
+        mesh = Slic3r::TriangleMesh(Slic3r::its_make_cylinder(0.5 * size[0], size[1], primitive_angle_step(0.5 * size[0])));
     else if (type_name == "Sphere")
         // Centered around 0, half the sphere below the print bed, half above.
-        // The sphere has the same volume as the box above.
-        mesh = Slic3r::TriangleMesh(Slic3r::its_make_sphere(0.5 * side, PI / 90));
+        mesh = Slic3r::TriangleMesh(Slic3r::its_make_sphere(0.5 * size[0], primitive_angle_step(0.5 * size[0])));
     else if (type_name == "Slab")
         // Sitting on the print bed, left front front corner at (0, 0).
         mesh = Slic3r::TriangleMesh(Slic3r::its_make_cube(bb.size().x() * 1.5, bb.size().y() * 1.5, bb.size().z() * 0.5));
     else if (type_name == "Cone")
-        mesh = Slic3r::TriangleMesh(Slic3r::its_make_cone(0.5 * side, side));
-    else if (type_name == "Disc")
-        mesh = Slic3r::TriangleMesh(Slic3r::its_make_cylinder(0.5 * side, 0.2f));
-    else if (type_name == "Torus")
-        mesh = Slic3r::TriangleMesh(Slic3r::its_make_torus(0.5 * side, 0.125 * side, (PI / 60)));
+        mesh = Slic3r::TriangleMesh(Slic3r::its_make_cone(0.5 * size[0], size[1], primitive_angle_step(0.5 * size[0])));
+    else if (type_name == "Torus") {
+        const double tube_radius = 0.5 * size[1];
+        const double radius = 0.5 * size[0] + tube_radius;
+        mesh = Slic3r::TriangleMesh(
+            Slic3r::its_make_torus(radius, tube_radius, primitive_angle_step(radius + tube_radius), primitive_angle_step(tube_radius)));
+    }
     return mesh;
 }
 
@@ -728,7 +758,10 @@ void place_at(Slic3r::ModelObject& object, const std::vector<ObjectPlacement>& i
         std::copy(placement.matrix.begin(), placement.matrix.end(), transformation.data());
         Slic3r::ModelInstance* instance = object.add_instance();
         instance->set_transformation(Slic3r::Geometry::Transformation(transformation));
-        instance->auto_drop = placement.auto_drop;
+        // Auto-Drop belongs to the object, shared by all of its copies; one
+        // copy without it keeps the object's height, as ObjectList::merge()
+        // keeps it off for an object merged from one without it.
+        object.auto_drop = object.auto_drop && placement.auto_drop;
         // ObjectList::toggle_printable_state()
         instance->printable = placement.printable;
         // The copy's place in the assembly view.
@@ -750,7 +783,7 @@ void drop_instances(Slic3r::ModelObject& object)
 {
     for (std::size_t index = 0; index < object.instances.size(); ++index) {
         const double shift_z = object.get_instance_min_z(index);
-        if (object.instances[index]->auto_drop && shift_z > Slic3r::SINKING_Z_THRESHOLD && shift_z != 0.0) {
+        if (object.auto_drop && shift_z > Slic3r::SINKING_Z_THRESHOLD && shift_z != 0.0) {
             object.translate_instance(index, Slic3r::Vec3d(0.0, 0.0, -shift_z));
         }
     }
@@ -2500,8 +2533,8 @@ SliceResult slice(
         // BackgroundSlicingProcess::validate(): the checks of a Bambu printer
         // differ, so the print knows it before it validates.
         print.is_BBL_printer() = engine().bundle->is_bbl_vendor();
-        Slic3r::StringObjectException warning;
-        const Slic3r::StringObjectException error = print.validate(&warning);
+        std::vector<Slic3r::StringObjectException> warnings;
+        const Slic3r::StringObjectException error = print.validate(&warnings);
         if (!error.string.empty()) {
             return failure(SliceStatus::invalid_print, error.string);
         }
@@ -2690,7 +2723,7 @@ void add_copy_hulls(const Slic3r::Model& model, const Slic3r::Print& print, Plat
         const Slic3r::ModelInstance* model_instance0 = model_object->instances.front();
         Slic3r::Polygon hull_no_offset = model_object->convex_hull_2d(Slic3r::Geometry::assemble_transform({0.0, 0.0, model_instance0->get_offset().z()},
             model_instance0->get_rotation(), model_instance0->get_scaling_factor(), model_instance0->get_mirror()));
-        const Slic3r::Polygons tmp = Slic3r::offset(hull_no_offset, shrink_factor, jtRound, mitter_limit);
+        const Slic3r::Polygons tmp = Slic3r::offset(hull_no_offset, shrink_factor, Slic3r::jtRound, mitter_limit);
         // tmp may be empty due to clipper's bug, see STUDIO-2452
         const Slic3r::Polygon hull_2d = !tmp.empty() ? tmp.front() : hull_no_offset;
         const double rotation_z0 = model_instance0->get_rotation().z();
@@ -2773,13 +2806,17 @@ PlateValidation validate_plate(
             return result;
         }
 
-        Slic3r::StringObjectException warning;
+        std::vector<Slic3r::StringObjectException> warnings;
         Slic3r::Polygons polygons;
         std::vector<std::pair<Slic3r::Polygon, float>> height_polygons;
-        Slic3r::StringObjectException err = print.validate(&warning, &polygons, &height_polygons);
+        Slic3r::StringObjectException err = print.validate(&warnings, &polygons, &height_polygons);
         post_process_string_object_exception(err, *engine().bundle);
         result.error = validation_message(err, objects, copies);
-        result.warning = validation_message(warning, objects, copies);
+        for (const Slic3r::StringObjectException& warning : warnings) {
+            if (!warning.string.empty()) {
+                result.warnings.push_back(validation_message(warning, objects, copies));
+            }
+        }
         // set_sequential_print_clearance_polygons() while the print is not valid.
         if (!err.string.empty()) {
             for (const Slic3r::Polygon& polygon : polygons) {
@@ -3264,6 +3301,55 @@ struct PlateJobCtl {
     bool was_canceled() const { return job != 0 && canceled_placement.load() == job; }
 };
 
+namespace detail {
+
+// setMinimalSupportAreaPrams() of OrientJob.cpp: the parameters that turn an
+// object for the least support area.
+void set_minimal_support_area_params(Slic3r::orientation::OrientParams& out)
+{
+    out.TAR_A = 0.015f;
+    out.TAR_B = 0.177f;
+    out.RELATIVE_F = 20;
+    out.CONTOUR_F = 0.5f;
+    out.BOTTOM_F = 2.5f;
+    out.BOTTOM_HULL_F = 0.1f;
+    out.TAR_C = 0.1f;
+    out.TAR_D = 1;
+    out.TAR_E = 0.0115f;
+    out.FIRST_LAY_H = 0.2f;
+    out.VECTOR_TOL = -0.00083f;
+    out.NEGL_FACE_SIZE = 0.01f;
+    out.ASCENT = -0.5f;
+    out.PLAFOND_ADV = 0.0599f;
+    out.CONTOUR_AMOUNT = 0.0182427f;
+    out.OV_H = 2.574f;
+    out.height_offset = 2.3728f;
+    out.height_log = 0.041375f;
+    out.height_log_k = 1.9325457f;
+    // cos(1.4 degrees) and cos(14 degrees) for low angle faces.
+    out.LAF_MAX = 0.999f;
+    out.LAF_MIN = 0.97f;
+    out.TAR_LAF = 0.001f;
+    out.TAR_PROJ_AREA = 0.1f;
+    // The least bottom area, below which an object may stand unstable, and
+    // the area beyond which more of it does not help.
+    out.BOTTOM_MIN = 0.1f;
+    out.BOTTOM_MAX = 2000;
+    out.height_to_bottom_hull_ratio_MIN = 1;
+    out.BOTTOM_HULL_MAX = 2000;
+    // The penalty of supports on an appearance face.
+    out.APPERANCE_FACE_SUPP = 3;
+    out.overhang_angle = 60.f;
+    out.use_low_angle_face = true;
+    out.min_volume = false;
+    out.fun_dir = {};
+    out.parallel = true;
+    out.progressind = {};
+    out.stopcondition = {};
+}
+
+}  // namespace detail
+
 // OrientJob with the canvas's default OrientSettings (least support area): the
 // instances of the selected objects, or of every object when none is selected
 // (OrientJob::prepare_selection), turn as orientation::orient() finds and rest
@@ -3280,9 +3366,7 @@ bool auto_orient(
     // OrientJob::process(): "Orienting..." first.
     ctl.update_status(PlateJob::orient, 0);
     Slic3r::orientation::OrientParams params;
-    Slic3r::orientation::OrientParamsArea params_area;
-    // OrientJob::process() copies the area parameters over the defaults the same way.
-    std::memcpy(&params, &params_area, sizeof(params));
+    detail::set_minimal_support_area_params(params);
     params.min_volume = false;
     params.stopcondition = [&ctl] { return ctl.was_canceled(); };
 
@@ -3309,8 +3393,24 @@ bool auto_orient(
             mesh.mesh = object->mesh();
             mesh.overhang_angle = object->config.has("support_threshold_angle") ? object->config.opt_int("support_threshold_angle")
                                                                                 : config.opt_int("support_threshold_angle");
+            // The side the part cooling airflow comes from, which the object turns to face.
+            if (config.has("fan_direction") && config.has("auxiliary_fan")) {
+                const Slic3r::FanDirection direction = config.option<Slic3r::ConfigOptionEnum<Slic3r::FanDirection>>("fan_direction")->value;
+                if (direction == Slic3r::FanDirection::fdUndefine || !config.opt_bool("auxiliary_fan")) {
+                    // No airflow to face: the turn about the z axis stays.
+                    mesh.cooling_direction = {0, 0, 0};
+                } else if (direction == Slic3r::FanDirection::fdRight) {
+                    mesh.cooling_direction = {1, 0, 0};
+                    mesh.has_cooling_fan = true;
+                } else {
+                    // From the left, or from both sides.
+                    mesh.cooling_direction = {-1, 0, 0};
+                    mesh.has_cooling_fan = true;
+                }
+            }
             mesh.setter = [instance](const Slic3r::orientation::OrientMesh& oriented) {
                 instance->rotate(oriented.rotation_matrix);
+                instance->rotate(oriented.rotation_matrix_vertical);
                 instance->get_object()->invalidate_bounding_box();
                 instance->get_object()->ensure_on_bed();
             };
@@ -4155,7 +4255,7 @@ double instance_min_z(Slic3r::ModelObject& object, const std::vector<double>& pl
 // plate unless it was sunk into it before and still is.
 void rest_on_plate(Slic3r::ModelObject& object, double min_z_before)
 {
-    if (!object.instances.front()->auto_drop) {
+    if (!object.auto_drop) {
         return;
     }
     const double shift_z = object.get_instance_min_z(0);
@@ -4619,7 +4719,7 @@ InstancePlacement place_instance(
             return placed;
         }
         Slic3r::ModelObject& object = *loaded;
-        object.instances.front()->auto_drop = auto_drop;
+        object.auto_drop = auto_drop;
         const double min_z_before = instance_min_z(object, previous_placement);
         // The copy as the selection left it before the canvas committed it,
         // which the other copies follow, and how they follow it.
@@ -4756,7 +4856,7 @@ InstancePlacement place_instance(
             const double other_min_z_before =
                 manipulation == Manipulation::lay_on_face ? Slic3r::SINKING_Z_THRESHOLD : instance_min_z(object, other.matrix);
             copy.set_transformation(Slic3r::Geometry::Transformation(new_other));
-            copy.auto_drop = other.auto_drop;
+            object.auto_drop = other.auto_drop;
             object.invalidate_bounding_box();
             if (manipulation == Manipulation::move) {
                 // do_move(): a copy that drops by itself drops onto the plate.
@@ -5021,7 +5121,7 @@ bool is_any_amf(const std::string& path)
 // objects are then scaled whatever their size. step_progress and stl_progress
 // are the progress functions load_files() gives the STEP and STL readers.
 Slic3r::Model read_model_file(const std::string& path, detail::SettingsDialogs& dialogs, bool& imperial, const StepMeshChoice& step_mesh,
-                              const bool replacing, const Slic3r::ObjImportColorFn& obj_color_fun = nullptr,
+                              const bool replacing, const detail::ObjImportColorFn& obj_color_fun = nullptr,
                               const Slic3r::ImportStepProgressFn& step_progress = nullptr, const ImportstlProgressFn& stl_progress = nullptr)
 {
     imperial = false;
@@ -5053,7 +5153,10 @@ Slic3r::Model read_model_file(const std::string& path, detail::SettingsDialogs& 
     }
     bool is_xxx = false;
     Slic3r::Model model = Slic3r::Model::read_from_file(path, nullptr, nullptr, Slic3r::LoadStrategy::LoadModel, nullptr, nullptr, &is_xxx,
-                                                        nullptr, nullptr, stl_progress, nullptr, 0, obj_color_fun);
+                                                        nullptr, nullptr, stl_progress, nullptr, 0);
+    if (boost::algorithm::iends_with(path, ".obj")) {
+        detail::read_obj_colors(path, model, obj_color_fun);
+    }
     // is_xxx means "in inches" for an AMF file.
     imperial = is_any_amf(path) && is_xxx;
     return model;
@@ -5180,7 +5283,7 @@ bool write_objects(const std::vector<Slic3r::ModelObject*>& objects, const std::
             ModelInspection& described = out.instances.emplace_back();
             describe_placed(object, instance, described);
             described.status = SceneStatus::success;
-            out.auto_drops.push_back(object.instances[instance]->auto_drop);
+            out.auto_drops.push_back(object.auto_drop);
             out.printables.push_back(object.instances[instance]->printable);
             Slic3r::ModelInstance& copy = *object.instances[instance];
             out.assemble_matrices.push_back(copy.is_assemble_initialized() ? matrix_of(copy.get_assemble_transformation().get_matrix()) : std::vector<double>{});
@@ -5192,43 +5295,8 @@ bool write_objects(const std::vector<Slic3r::ModelObject*>& objects, const std::
     return true;
 }
 
-// The mesh of a volume that is not a solid (FixModelByCgal.cpp).
-bool is_not_3dimensional_part(const Slic3r::TriangleMesh& mesh)
-{
-    using namespace Slic3r;
-    if (mesh.its.indices.empty())
-        return true;
-
-    indexed_triangle_set tmp = mesh.its;
-    its_remove_degenerate_faces(tmp, true);
-    if (tmp.indices.empty())
-        return true;
-
-    const BoundingBoxf3 bbox = mesh.bounding_box();
-    const Vec3d size = bbox.size();
-    const double min_dim = std::min(size.x(), std::min(size.y(), size.z()));
-    const double max_dim = std::max(size.x(), std::max(size.y(), size.z()));
-    if (min_dim <= EPSILON)
-        return true;
-
-    const double volume = std::abs(its_volume(mesh.its));
-    const double bbox_volume = size.x() * size.y() * size.z();
-    if (volume <= EPSILON)
-        return true;
-
-    const double min_relative_thickness = 1e-6;
-    const double min_volume_ratio = 1e-6;
-    if (min_dim / max_dim <= min_relative_thickness)
-        return true;
-    if (bbox_volume > 0.0 && volume / bbox_volume <= min_volume_ratio)
-        return true;
-
-    return false;
-}
-
-// Whether the object still has a solid part. The repair drops the volumes
-// that are not solids (flat or empty shells), so an object made of such
-// shells alone is left without one, or without any volume at all.
+// Whether the object still has a solid part, which a part the cut leaves of
+// flat or empty shells alone lacks.
 bool has_model_part(const Slic3r::ModelObject& object)
 {
     return std::any_of(object.volumes.begin(), object.volumes.end(),
@@ -5275,84 +5343,34 @@ Slic3r::TriangleMesh smooth_checked_mesh(const Slic3r::TriangleMesh& mesh, bool&
 }
 
 // fix_model_with_cgal_gui() of FixModelByCgal.cpp without its progress
-// dialog: the volume at volume_idx, or every volume for -1, split into its
-// shells, the shells that are not solids dropped, and every open mesh
-// repaired by CGAL. Throws with the reason when a repair fails.
-void fix_model_with_cgal(Slic3r::ModelObject& model_object, int volume_idx, bool keep_painting)
+// dialog: ModelVolume::repair() of the volume at volume_idx, or of every volume
+// for -1, which replaces a mesh by its repair_mesh() result if that changed it.
+// errors gets the reasons of the volumes that could not be repaired, which
+// keep their meshes; returns whether any mesh changed.
+bool fix_model_with_cgal(Slic3r::ModelObject& model_object, int volume_idx, bool keep_painting, std::string& errors)
 {
     using namespace Slic3r;
-    size_t ivolume = 0;
-    size_t start_volume = volume_idx == -1 ? 0 : size_t(volume_idx);
-    size_t end_volume = volume_idx == -1 ? std::numeric_limits<size_t>::max() : size_t(volume_idx);
+    std::vector<ModelVolume*> volumes;
+    if (volume_idx < 0)
+        volumes = model_object.volumes;
+    else if (std::size_t(volume_idx) < model_object.volumes.size())
+        volumes.push_back(model_object.volumes[volume_idx]);
 
-    for (ivolume = start_volume; ivolume < model_object.volumes.size(); ++ivolume) {
-        if (volume_idx != -1 && ivolume > end_volume)
-            break;
-
-        ModelVolume* volume = model_object.volumes[ivolume];
-
-        size_t parts_count = 1;
-        if (volume->is_splittable())
-            parts_count = volume->split(1, keep_painting);
-
-        size_t part_end = std::min(ivolume + parts_count - 1, model_object.volumes.size() - 1);
-        if (volume_idx != -1)
-            end_volume = part_end;
-
-        size_t removed_parts = 0;
-        for (size_t idx = part_end + 1; idx > ivolume; --idx) {
-            const size_t part_idx = idx - 1;
-            const ModelVolume* part_volume = model_object.volumes[part_idx];
-            if (!is_not_3dimensional_part(part_volume->mesh()))
-                continue;
-
-            model_object.delete_volume(part_idx);
-            ++removed_parts;
-            if (part_end > 0)
-                --part_end;
-            else
-                part_end = 0;
-            if (volume_idx != -1)
-                end_volume = part_end;
+    bool any_modified = false;
+    try {
+        for (ModelVolume* volume : volumes) {
+            MeshRepairStats stats;
+            std::string error;
+            if (!volume->repair(keep_painting, &stats, &error))
+                errors += (errors.empty() ? "" : "\n") + (volumes.size() > 1 ? volume->name + ": " : std::string()) + error;
+            any_modified = any_modified || stats.modified;
         }
-
-        if (removed_parts >= parts_count) {
-            ivolume = part_end;
-            continue;
-        }
-
-        for (size_t part_idx = ivolume; part_idx <= part_end && part_idx < model_object.volumes.size(); ++part_idx) {
-            ModelVolume* part_volume = model_object.volumes[part_idx];
-            TriangleMesh mesh = part_volume->mesh();
-            if (its_num_open_edges(mesh.its) != 0) {
-                // Save painting for later remap
-                const std::optional<TriangleSelector::SavedPainting> saved_painting =
-                    keep_painting ? part_volume->save_painting() : std::optional<TriangleSelector::SavedPainting>{};
-
-                std::string error;
-                if (!MeshBoolean::cgal::repair(mesh, nullptr, &error))
-                    throw Slic3r::RuntimeError(error.empty() ? "Repair failed" : error);
-
-                part_volume->set_mesh(std::move(mesh));
-                part_volume->calculate_convex_hull();
-                part_volume->invalidate_convex_hull_2d();
-                part_volume->set_new_unique_id();
-
-                // Remap paint back
-                part_volume->restore_painting(saved_painting);
-            }
-        }
-
-        ivolume = part_end;
+    } catch (const std::exception& ex) {
+        errors += (errors.empty() ? "" : "\n") + std::string(ex.what());
     }
-
+    // Volumes repaired before an error keep their new mesh.
     model_object.invalidate_bounding_box();
-
-    // Deviation: a model whose every shell is flat or empty loses them all
-    // here, and upstream goes on with an object without a solid part. Here the
-    // repair fails instead, and the caller keeps the object as it was.
-    if (!has_model_part(model_object))
-        throw Slic3r::RuntimeError(Slic3r::I18N::translate("The volume of the object is zero"));
+    return any_modified;
 }
 
 }  // namespace
@@ -5384,8 +5402,8 @@ ImportedModels obj_color_preview(const std::string& path, const ObjColorChoice& 
     try {
         const auto* colours = engine().bundle->project_config.option<Slic3r::ConfigOptionStrings>("filament_colour");
         const std::string first = colours != nullptr && !colours->values.empty() ? colours->values.front() : std::string();
-        Slic3r::Model model = Slic3r::Model::read_from_file(path, nullptr, nullptr, Slic3r::LoadStrategy::LoadModel, nullptr, nullptr, nullptr,
-                                                            nullptr, nullptr, nullptr, nullptr, 0, detail::obj_color_function(path, first, choice));
+        Slic3r::Model model = Slic3r::Model::read_from_file(path, nullptr, nullptr, Slic3r::LoadStrategy::LoadModel);
+        detail::read_obj_colors(path, model, detail::obj_color_function(path, first, choice));
         // generate_thumbnail() draws a model of one object.
         if (model.objects.size() != 1) {
             result.message = "The OBJ file is not one object";
@@ -5542,7 +5560,7 @@ ImportedModels import_models(
                     const StepMeshChoice step_mesh = reading < step_meshes.size() ? step_meshes[reading] : StepMeshChoice{};
                     // load_files()'s obj_color_fun: ObjColorDialog for an OBJ file with colours,
                     // which takes the colours of the plate's filaments.
-                    Slic3r::ObjImportColorFn obj_color_fun;
+                    detail::ObjImportColorFn obj_color_fun;
                     if (boost::algorithm::iends_with(source_path, ".obj")) {
                         const auto* colours = engine().bundle->project_config.option<Slic3r::ConfigOptionStrings>("filament_colour");
                         const std::string first = colours != nullptr && !colours->values.empty() ? colours->values.front() : std::string();
@@ -5702,9 +5720,7 @@ ImportedModels import_models(
                 object->ensure_on_bed(is_project_file);
             } else {
                 // Without Auto-Drop the copies keep their heights, lifted above the plate.
-                for (Slic3r::ModelInstance* instance : object->instances) {
-                    instance->auto_drop = false;
-                }
+                object->auto_drop = false;
                 object->translate_instances(Slic3r::Vec3d(0.0, 0.0, -std::min(object->min_z(), 0.0)));
             }
             placed.push_back(object);
@@ -6020,7 +6036,7 @@ ImportedModels edit_object(
             });
             // split_object()'s auto_drop: false from load_files() without Auto-Drop.
             bool split_auto_drop = edit != ObjectEdit::split_to_objects_keeping_z;
-            if (object->instances[0]->auto_drop && floating &&
+            if (object->auto_drop && floating &&
                 dialogs.ask("split_auto_drop", {detail::ui_text("Disable Auto-Drop to preserve Z positioning?\n")},
                             {detail::ui_text("Object with floating parts was detected")})) {
                 split_auto_drop = false;
@@ -6031,9 +6047,7 @@ ImportedModels edit_object(
             for (Slic3r::ModelObject* split : new_objects) {
                 offer_to_scale_down(*split, bed_size, dialogs, edited.size());
                 if (!split_auto_drop) {
-                    for (Slic3r::ModelInstance* instance : split->instances) {
-                        instance->auto_drop = false;
-                    }
+                    split->auto_drop = false;
                     split->translate_instances(Slic3r::Vec3d(0.0, 0.0, -std::min(split->min_z(), 0.0)));
                 } else {
                     split->ensure_on_bed(false);
@@ -6061,25 +6075,43 @@ ImportedModels edit_object(
             break;
         }
         case ObjectEdit::fix: {
-            // The message of fix_through_cgal(): the one model it repaired, or why it could not.
+            // fix_through_cgal() for the one model: it is repaired, could not be,
+            // or needed no repair, and the message says which.
             const std::string name = volume_index < 0 ? object->name : object->volumes[volume_index]->name;
-            std::vector<UiText> summary;
-            if (!keep_painting) {
-                clear_before_change_mesh(*object, dialogs);
-            }
-            try {
-                fix_model_with_cgal(*object, volume_index, keep_painting);
+            const auto count_painted = [object] {
+                return std::count_if(object->volumes.begin(), object->volumes.end(),
+                                     [](const Slic3r::ModelVolume* volume) { return volume->is_any_painted(); });
+            };
+            const auto painted_before = count_painted();
+            std::string res;
+            const bool modified = fix_model_with_cgal(*object, volume_index, keep_painting, res);
+            bool painting_removed = false;
+            if (modified) {
+                painting_removed = count_painted() < painted_before;
                 object->ensure_on_bed();
-                UiText repaired = detail::ui_text("Following model object has been repaired");
-                repaired.msgid_plural = "Following model objects have been repaired";
+                edited.push_back(object);
+            }
+            std::vector<UiText> summary;
+            if (!res.empty()) {
+                UiText failed = detail::ui_text("Failed to repair the following model object");
+                failed.msgid_plural = "Failed to repair the following model objects";
+                failed.count = 1;
+                summary = {failed, detail::ui_text(":\n   - %s: %s", {name, res})};
+            } else if (modified) {
+                UiText repaired = detail::ui_text("The following model object has been repaired");
+                repaired.msgid_plural = "The following model objects have been repaired";
                 repaired.count = 1;
                 summary = {repaired, detail::ui_text(":\n   - %s", {name})};
-                edited.push_back(object);
-            } catch (const std::exception& error) {
-                UiText failed = detail::ui_text("Failed to repair following model object");
-                failed.msgid_plural = "Failed to repair following model objects";
-                failed.count = 1;
-                summary = {failed, detail::ui_text(":\n\n   - %s: %s", {name, error.what()})};
+            } else {
+                UiText unchanged = detail::ui_text("%1$d model object needed no repair.", {"1"});
+                unchanged.msgid_plural = "%1$d model objects needed no repair.";
+                unchanged.count = 1;
+                summary = {unchanged};
+            }
+            if (painting_removed) {
+                // Plater::notify_painting_removed()
+                dialogs.inform("paint_removed", {detail::ui_text("Custom supports and color painting were removed before repairing.")}, {},
+                               DialogIcon::info);
             }
             // The CgalFinished notification.
             dialogs.inform("fix_finished", summary, {}, DialogIcon::info);
@@ -6339,11 +6371,9 @@ ImportedModels edit_object(
                     if (!repair) {
                         break;
                     }
-                    try {
-                        fix_model_with_cgal(*part, int(volume), keep_painting);
-                    } catch (const std::exception&) {
-                        // fix_and_update_progress() only logs what failed.
-                    }
+                    // fix_and_update_progress() of the cut gizmo leaves what failed unsaid.
+                    std::string res;
+                    fix_model_with_cgal(*part, int(volume), keep_painting, res);
                 }
             }
 
@@ -6356,8 +6386,8 @@ ImportedModels edit_object(
             // and the parts join the end of it (load_model_objects(new_objects, false, false)).
             model.delete_object(object);
             for (const Slic3r::ModelObject* part : new_objects) {
-                // Deviation: a piece the repair left without a solid part
-                // (see has_model_part()) does not join the plate.
+                // Deviation: a piece without a solid part (see
+                // has_model_part()) does not join the plate.
                 if (!has_model_part(*part)) {
                     continue;
                 }
@@ -6827,64 +6857,73 @@ ImportedModels edit_objects(
             }
             std::vector<std::string> succes_models;
             std::vector<std::pair<std::string, std::string>> failed_models;
+            std::size_t unchanged_models = 0;
+            bool painting_removed = false;
             for (const auto& [object, volume] : targets) {
                 if (volume >= int(object->volumes.size())) {
                     continue;
                 }
                 const std::string name = volume < 0 ? object->name : object->volumes[std::size_t(volume)]->name;
-                if (!keep_painting) {
-                    clear_before_change_mesh(*object, dialogs);
-                }
-                try {
-                    fix_model_with_cgal(*object, volume, keep_painting);
+                const auto count_painted = [object = object] {
+                    return std::count_if(object->volumes.begin(), object->volumes.end(),
+                                         [](const Slic3r::ModelVolume* mv) { return mv->is_any_painted(); });
+                };
+                const auto painted_before = count_painted();
+                std::string res;
+                const bool modified = fix_model_with_cgal(*object, volume, keep_painting, res);
+                if (modified) {
+                    painting_removed = painting_removed || count_painted() < painted_before;
                     object->ensure_on_bed();
-                    succes_models.push_back(name);
-                } catch (const std::exception& error) {
-                    failed_models.push_back({name, error.what()});
-                }
-                if (edited.empty() || edited.back() != object) {
-                    edited.push_back(object);
-                }
-            }
-            // A failed repair keeps what it changed, as upstream does, except
-            // an object it left without a solid part (see has_model_part()):
-            // that one is written as the plate has it.
-            Slic3r::Model untouched;
-            for (Slic3r::ModelObject*& written : edited) {
-                if (has_model_part(*written)) {
-                    continue;
-                }
-                if (untouched.objects.empty()) {
-                    if (!load_plate(plate, config, untouched, result.message)) {
-                        return result;
+                    if (edited.empty() || edited.back() != object) {
+                        edited.push_back(object);
                     }
-                    untouched.update_print_volume_state(build_volume_of(config));
                 }
-                const std::size_t index = std::size_t(std::find(objects.begin(), objects.end(), written) - objects.begin());
-                written = untouched.objects[object_indexes[index]];
+                if (!res.empty())
+                    failed_models.push_back({name, res});
+                else if (modified)
+                    succes_models.push_back(name);
+                else
+                    ++unchanged_models;
             }
-            // The CgalFinished notification.
+            if (painting_removed) {
+                // Plater::notify_painting_removed()
+                dialogs.inform("paint_removed", {detail::ui_text("Custom supports and color painting were removed before repairing.")}, {},
+                               DialogIcon::info);
+            }
+            // The CgalFinished notification: its blocks, an empty line apart.
             std::vector<UiText> summary;
+            const auto separate = [&summary] {
+                if (!summary.empty()) {
+                    summary.push_back(detail::ui_text("%s", {"\n\n"}));
+                }
+            };
             if (!succes_models.empty()) {
-                UiText repaired = detail::ui_text("Following model object has been repaired");
-                repaired.msgid_plural = "Following model objects have been repaired";
+                UiText repaired = detail::ui_text("The following model object has been repaired");
+                repaired.msgid_plural = "The following model objects have been repaired";
                 repaired.count = int(succes_models.size());
                 summary.push_back(repaired);
                 summary.push_back(detail::ui_text("%s", {":"}));
                 for (const std::string& model_name : succes_models) {
                     summary.push_back(detail::ui_text("\n   - %s", {model_name}));
                 }
-                summary.push_back(detail::ui_text("%s", {"\n\n"}));
             }
             if (!failed_models.empty()) {
-                UiText failed = detail::ui_text("Failed to repair following model object");
-                failed.msgid_plural = "Failed to repair following model objects";
+                separate();
+                UiText failed = detail::ui_text("Failed to repair the following model object");
+                failed.msgid_plural = "Failed to repair the following model objects";
                 failed.count = int(failed_models.size());
                 summary.push_back(failed);
-                summary.push_back(detail::ui_text("%s", {":\n"}));
+                summary.push_back(detail::ui_text("%s", {":"}));
                 for (const auto& [model_name, reason] : failed_models) {
                     summary.push_back(detail::ui_text("\n   - %s: %s", {model_name, reason}));
                 }
+            }
+            if (unchanged_models > 0) {
+                separate();
+                UiText unchanged = detail::ui_text("%1$d model object needed no repair.", {std::to_string(unchanged_models)});
+                unchanged.msgid_plural = "%1$d model objects needed no repair.";
+                unchanged.count = std::int64_t(unchanged_models);
+                summary.push_back(unchanged);
             }
             if (summary.empty()) {
                 summary.push_back(detail::ui_text("Repairing was canceled"));
@@ -6979,8 +7018,8 @@ ImportedModels edit_objects(
                     new_object->printable = false;
                     new_object->instances[0]->printable = false;
                 }
-                if (!copy->auto_drop) {
-                    new_object->instances[0]->auto_drop = false;
+                if (!object->auto_drop) {
+                    new_object->auto_drop = false;
                 }
                 for (const auto& range : object->layer_config_ranges) {
                     new_object->layer_config_ranges.emplace(range);
@@ -7351,8 +7390,7 @@ ImportedModels place_volume(
 
         // Fixes sinking/flying instances (snaps object to buildplate), but in the assembly view.
         for (std::size_t instance = 0; instance < mo->instances.size() && !in_assembly; ++instance) {
-            ModelInstance* mi = mo->instances[instance];
-            if (!mi->auto_drop) {
+            if (!mo->auto_drop) {
                 continue;
             }
             const double shift_z = mo->get_instance_min_z(instance);
@@ -7646,14 +7684,17 @@ ImportedModels reload_volumes(
                                                   angle, is_split);
             } else {
                 // reload_from_disk()'s obj_color_fun: ObjColorDialog for an OBJ file with colours.
-                ObjImportColorFn obj_color_fun;
+                detail::ObjImportColorFn obj_color_fun;
                 if (boost::iends_with(path, ".obj")) {
                     const auto* colours = engine().bundle->project_config.option<ConfigOptionStrings>("filament_colour");
                     const std::string first = colours != nullptr && !colours->values.empty() ? colours->values.front() : std::string();
                     obj_color_fun = detail::obj_color_function(path, first, obj_color);
                 }
                 new_model = Model::read_from_file(path, nullptr, nullptr, LoadStrategy::AddDefaultInstances | LoadStrategy::LoadModel, &plate_data,
-                                                  &project_presets, nullptr, nullptr, nullptr, nullptr, nullptr, 0, obj_color_fun);
+                                                  &project_presets, nullptr, nullptr, nullptr, nullptr, nullptr, 0);
+                if (boost::iends_with(path, ".obj")) {
+                    detail::read_obj_colors(path, new_model, obj_color_fun);
+                }
             }
 
             for (ModelObject* model_object : new_model.objects) {

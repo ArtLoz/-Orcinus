@@ -580,6 +580,10 @@ data class CalibrationParams(
     val accelerations: List<Double> = emptyList(),
     val speeds: List<Double> = emptyList(),
     val extruderId: Int = 0,
+    /** The VFA tower's layer height, 0 for half the nozzle. */
+    val vfaLayerHeight: Double = 0.0,
+    /** Whether the temperature and VFA towers scale to the nozzle; otherwise the 0.4 mm reference model prints as it is. */
+    val nozzleBasedResize: Boolean = true,
 )
 
 /**

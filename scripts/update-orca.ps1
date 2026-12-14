@@ -41,7 +41,12 @@ if ($LASTEXITCODE -ne 0) {
 $newCommit = ($commitOutput | Select-Object -First 1).Trim()
 $lock.release = $Ref
 $lock.commit = $newCommit
-$lock | ConvertTo-Json | Set-Content -LiteralPath $lockPath -Encoding utf8
+# Windows PowerShell's ConvertTo-Json and "-Encoding utf8" would add a BOM and
+# its own indentation, so the file keeps its two-space layout without one.
+$lockText = "{`n" + (@('repository', 'release', 'commit', 'sourceDirectory', 'license' | ForEach-Object {
+    "  `"$_`": `"$($lock.$_)`""
+}) -join ",`n") + "`n}`n"
+[System.IO.File]::WriteAllText($lockPath, $lockText, (New-Object System.Text.UTF8Encoding $false))
 
 Write-Output "OrcaSlicer updated to $Ref at $newCommit"
 Write-Output 'Run the full build and regression fixtures, then stage the lock file and submodule pointer.'

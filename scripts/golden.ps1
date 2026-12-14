@@ -23,9 +23,9 @@ if ($Serial) {
 }
 
 # Official Windows build of the release pinned in upstream/orca.lock.json.
-$referenceRelease = 'v2.4.2'
-$referenceUrl = 'https://github.com/OrcaSlicer/OrcaSlicer/releases/download/v2.4.2/OrcaSlicer_Windows_V2.4.2_x64_portable.zip'
-$referenceSha256 = 'feba3009dfb9d268779cca5758a1a5bc3b7d0722bf8fa48d5c57340de975d6be'
+$referenceRelease = 'v2.5.3'
+$referenceUrl = 'https://github.com/OrcaSlicer/OrcaSlicer/releases/download/v2.5.3/OrcaSlicer_Windows_V2.5.3_x64_portable.zip'
+$referenceSha256 = 'b584b648c650e317fa506490317a57f38d1cf9b71d94656c717ce8ed395ea5e2'
 
 $lock = Get-Content -LiteralPath (Join-Path $repo 'upstream/orca.lock.json') -Raw | ConvertFrom-Json
 if ($lock.release -ne $referenceRelease) {

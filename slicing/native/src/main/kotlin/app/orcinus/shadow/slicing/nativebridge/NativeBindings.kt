@@ -452,6 +452,8 @@ internal class NativeSettingState(
     @JvmField val mixed: Boolean,
     @JvmField val overrideEnabled: Boolean,
     @JvmField val listValues: Array<String>,
+    /** Why the field is disabled or its line hidden; empty when the tab gave no reason. */
+    @JvmField val disabledReason: Array<NativeUiText>,
 )
 
 /** Constructed by the native bridge; see PresetSettings in orca_engine_adapter.hpp. */
@@ -673,10 +675,11 @@ internal class NativePlateValidation(
     @JvmField val errorObject: Int,
     @JvmField val errorInstance: Int,
     @JvmField val errorOption: String,
-    @JvmField val warningText: String,
-    @JvmField val warningObject: Int,
-    @JvmField val warningInstance: Int,
-    @JvmField val warningOption: String,
+    /** Every warning: its text, object and copy indexes, and setting. */
+    @JvmField val warningTexts: Array<String>,
+    @JvmField val warningObjects: IntArray,
+    @JvmField val warningInstances: IntArray,
+    @JvmField val warningOptions: Array<String>,
     @JvmField val clearanceCounts: IntArray,
     @JvmField val clearance: DoubleArray,
     @JvmField val clearanceFill: DoubleArray,
@@ -1203,6 +1206,8 @@ internal class NativeCalibration(
     @JvmField val shaperType: String,
     @JvmField val accelerations: DoubleArray,
     @JvmField val speeds: DoubleArray,
+    @JvmField val vfaLayerHeight: Double,
+    @JvmField val nozzleBasedResize: Boolean,
 )
 
 /** SceneStatus in orca_engine_adapter.hpp. */

@@ -1,40 +1,34 @@
 libvgcode: make the OpenGL ES variant work on phones
 
-OrcaSlicer builds libvgcode only for desktop OpenGL, and its OpenGL ES variant
-(also in PrusaSlicer 2.9.0, where it served WebGL) is broken on Android in
-OrcaSlicer 2.4.2 and in its main branch as of 2026-09:
+OrcaSlicer builds libvgcode only for desktop OpenGL. Its OpenGL ES variant
+compiles in OrcaSlicer 2.5.3, which moved the vertex data to four floats and
+draws a segment by index from its eight corners, but a phone still cannot
+use it as it is:
 
-- It does not compile: the vertex data was changed to four floats per vertex
-  for GL_RGBA32F (SPE-2411), but the OpenGL ES textures still take three.
-  TextureData now takes four floats and uploads them as GL_RGBA32F, as
-  PrusaSlicer did when it fixed the same code.
-- The vertex shaders read the textures through lowp samplers: sampler2D has
-  no precision of its own, which GLSL ES makes lowp in vertex shaders, and
-  usampler2D is declared lowp. Mobile GPUs honour that, so colours, which are
-  packed into floats up to 16777215, overflow and every toolpath turns white,
-  and segment indices would stop at 65535. Both samplers are highp now.
-- Every segment is drawn as 24 vertices, which the vertex shader places by
-  their corner id alone, so it shades each of the eight corners three times.
-  A tile-based mobile GPU keeps every shaded vertex of a frame in memory,
-  over a gigabyte for a print of a million and a half segments, and does not
-  draw the frame at all. SegmentTemplate draws the triangles by index from
-  the eight corners: the same picture, with a third of the shading.
-- Even so the shaded vertices of a whole print may not fit the memory a
-  phone has left, and the print vanishes from the frame: the segments are
-  drawn 131072 a render pass, glFlush() ending each.
-- A phone draws such a print a frame a second.
-  Viewer::set_segments_stride() draws every n-th of the segments shown, which
-  the app does while the camera moves, and get_enabled_segments_count() says
-  how many are shown.
+- The vertex shaders read their data textures through lowp samplers:
+  sampler2D has no precision of its own, which GLSL ES makes lowp in vertex
+  shaders, and usampler2D is declared lowp. Mobile GPUs honour that, so the
+  positions lose their precision and segment indices would stop at 65535.
+  Both samplers are highp now, and the fragment shader that shares the data
+  textures declares them highp too, as stages must agree on a uniform's
+  precision.
+- The shaded vertices of a whole print may not fit the memory a phone has
+  left, and the print vanishes from the frame: a tile-based GPU keeps every
+  vertex shaded in a render pass. The segments are drawn 131072 a pass,
+  glFlush() ending each.
+- A phone draws a print of millions of segments a frame a second.
+  Viewer::set_segments_stride() draws every n-th of the segments shown,
+  which the app does while the camera moves, and
+  get_enabled_segments_count() says how many are shown.
 
 Applied by engine/CMakeLists.txt to a copy of src/libvgcode in the build tree;
 the submodule is not modified. Remove it once upstream has these fixes.
 
 diff --git a/include/Viewer.hpp b/include/Viewer.hpp
-index fa3236f..29eb319 100644
+index 7343f75..ebcbbe4 100644
 --- a/include/Viewer.hpp
 +++ b/include/Viewer.hpp
-@@ -395,6 +395,15 @@ public:
+@@ -453,6 +453,15 @@ public:
      // Return the size of the used gpu memory, in bytes
      //
      size_t get_used_gpu_memory() const;
@@ -50,11 +44,90 @@ index fa3236f..29eb319 100644
  
  #if VGCODE_ENABLE_COG_AND_TOOL_MARKERS
      //
+diff --git a/src/ShadersES.hpp b/src/ShadersES.hpp
+index b4983cc..b8e6aff 100644
+--- a/src/ShadersES.hpp
++++ b/src/ShadersES.hpp
+@@ -12,7 +12,8 @@ namespace libvgcode {
+ 
+ static const char* Segments_Vertex_Shader_ES =
+ "#version 300 es\n"
+-"precision lowp usampler2D;\n"
++"precision highp usampler2D;\n"
++"precision highp sampler2D;\n"
+ "#define POINTY_CAPS\n"
+ "#define FIX_TWISTING\n"
+ "uniform vec3 light_top_dir;\n"
+@@ -54,6 +55,8 @@ static const char* Segments_Vertex_Shader_ES =
+ "out vec3 cut_color_direct;\n"
+ // ORCA: the opaque and the translucent segments are drawn in separate passes, see ViewerImpl::render_segments().
+ "uniform int first_instance;\n"
++"uniform int instance_offset;\n"
++"uniform int instance_stride;\n"
+ "flat out float alpha;\n"
+ // ORCA: the layers greyed or dimmed around the one the sliders show, see ViewerImpl::set_layer_colors().
+ "uniform ivec2 lit_layers;\n"
+@@ -91,7 +94,8 @@ static const char* Segments_Vertex_Shader_ES =
+ "}\n"
+ "void main() {\n"
+ "  int vertex_id = int(vertex_id_float);\n"
+-"  int instance = first_instance + (reverse_order ? instances_count - 1 - gl_InstanceID : gl_InstanceID);\n"
++"  int sample_id = (gl_InstanceID + instance_offset) * instance_stride;\n"
++"  int instance = first_instance + (reverse_order ? instances_count - 1 - sample_id : sample_id);\n"
+ "  int id_a = int(texelFetch(segment_index_tex, tex_coord_u(segment_index_tex, instance), 0).r);\n"
+ "  alpha = texelFetch(color_tex, tex_coord(color_tex, id_a), 0).a;\n"
+ "  int id_b = id_a + 1;\n"
+@@ -231,7 +235,8 @@ static const char* Segments_Vertex_Shader_ES =
+ // ORCA: realistic view - shadow caster, one light facing ribbon per segment, not instanced as tiny instances are slow.
+ static const char* Segments_Shadow_Caster_Vertex_Shader_ES =
+ "#version 300 es\n"
+-"precision lowp usampler2D;\n"
++"precision highp usampler2D;\n"
++"precision highp sampler2D;\n"
+ "const vec3 UP = vec3(0, 0, 1);\n"
+ "const int CORNERS[6] = int[](0, 1, 2, 0, 2, 3);\n"
+ "uniform mat4 view_matrix;\n"
+@@ -322,13 +327,13 @@ static const char* Segments_Fragment_Shader_ES =
+ // passes in each mode is decided in GLCanvas3D::_render_gcode, not here.
+ "uniform float exposure;\n"
+ "uniform float saturation;\n"
+-// ORCA: section view - cut faces are ray cast; data samplers stay lowp as in the vertex shader
++// ORCA: section view - cut faces are ray cast; data samplers highp, as the vertex shader declares them
+ "uniform vec4 clipping_plane;\n"
+ "uniform mat4 view_matrix;\n"
+ "uniform mat4 projection_matrix;\n"
+ "uniform vec3 camera_position;\n"
+-"uniform lowp sampler2D position_tex;\n"
+-"uniform lowp sampler2D height_width_angle_tex;\n"
++"uniform highp sampler2D position_tex;\n"
++"uniform highp sampler2D height_width_angle_tex;\n"
+ "const vec3 UP = vec3(0, 0, 1);\n"
+ "const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);\n"
+ // ORCA: in realistic view every filament is glossy, with an untinted highlight a translucent one's opacity does not dim
+@@ -363,7 +368,7 @@ static const char* Segments_Fragment_Shader_ES =
+ "  }\n"
+ "  return 1.0 - shadow_intensity * (sum / 25.0);\n"
+ "}\n"
+-"vec4 fetch(lowp sampler2D sampler, int id) {\n"
++"vec4 fetch(highp sampler2D sampler, int id) {\n"
+ "  ivec2 tex_size = textureSize(sampler, 0);\n"
+ "  return texelFetch(sampler, (tex_size.y == 1) ? ivec2(id, 0) : ivec2(id % tex_size.x, id / tex_size.x), 0);\n"
+ "}\n"
+@@ -461,7 +466,8 @@ static const char* Segments_Fragment_Shader_ES =
+ 
+ static const char* Options_Vertex_Shader_ES =
+ "#version 300 es\n"
+-"precision lowp usampler2D;\n"
++"precision highp usampler2D;\n"
++"precision highp sampler2D;\n"
+ "const vec3  light_top_dir = vec3(-0.4574957, 0.4574957, 0.7624929);\n"
+ "const float light_top_diffuse = 0.6 * 0.8;\n"
+ "const float light_top_specular = 0.6 * 0.125;\n"
 diff --git a/src/Viewer.cpp b/src/Viewer.cpp
-index 612a1ed..6140bef 100644
+index f61cd07..489b2cd 100644
 --- a/src/Viewer.cpp
 +++ b/src/Viewer.cpp
-@@ -357,6 +357,16 @@ size_t Viewer::get_used_gpu_memory() const
+@@ -434,6 +434,16 @@ size_t Viewer::get_used_gpu_memory() const
      return m_impl->get_used_gpu_memory();
  }
  
@@ -71,11 +144,49 @@ index 612a1ed..6140bef 100644
  #if VGCODE_ENABLE_COG_AND_TOOL_MARKERS
  Vec3 Viewer::get_cog_position() const
  {
+diff --git a/src/ViewerImpl.cpp b/src/ViewerImpl.cpp
+index 7908fbe..1b3af41 100644
+--- a/src/ViewerImpl.cpp
++++ b/src/ViewerImpl.cpp
+@@ -783,6 +783,10 @@ void ViewerImpl::SegmentsUniforms::init(unsigned int shader_id)
+     reverse_order          = glGetUniformLocation(shader_id, "reverse_order");
+     instances_count        = glGetUniformLocation(shader_id, "instances_count");
+     first_instance         = glGetUniformLocation(shader_id, "first_instance");
++#ifdef ENABLE_OPENGL_ES
++    instance_offset        = glGetUniformLocation(shader_id, "instance_offset");
++    instance_stride        = glGetUniformLocation(shader_id, "instance_stride");
++#endif // ENABLE_OPENGL_ES
+     // ORCA: section view
+     clipping_plane         = glGetUniformLocation(shader_id, "clipping_plane");
+ }
+@@ -2317,7 +2321,22 @@ void ViewerImpl::render_segments(const Mat4x4& view_matrix, const Mat4x4& projec
+         glsafe(glUniform1i(uni.instances_count, static_cast<int>(count)));
+         glsafe(glUniform1i(uni.first_instance, static_cast<int>(first)));
+         if (!m_rendering_shadow_casters) {
++#ifdef ENABLE_OPENGL_ES
++            // Every m_segments_stride-th segment, and a batch a render pass: a tile-based GPU
++            // keeps every segment of a pass in memory until the pass ends, so a print of
++            // millions of them fits a phone's memory however full it is.
++            static constexpr size_t SEGMENTS_PER_PASS = 131072;
++            const size_t drawn = (count + m_segments_stride - 1) / m_segments_stride;
++            glsafe(glUniform1i(uni.instance_stride, static_cast<int>(m_segments_stride)));
++            for (size_t offset = 0; offset < drawn; offset += SEGMENTS_PER_PASS) {
++                if (offset > 0)
++                    glsafe(glFlush());
++                glsafe(glUniform1i(uni.instance_offset, static_cast<int>(offset)));
++                m_segment_template.render(std::min(SEGMENTS_PER_PASS, drawn - offset));
++            }
++#else
+             m_segment_template.render(count);
++#endif // ENABLE_OPENGL_ES
+             return;
+         }
+         // ORCA: realistic view. 6 vertices per caster ribbon.
 diff --git a/src/ViewerImpl.hpp b/src/ViewerImpl.hpp
-index a574003..99c728c 100644
+index d9394d7..ad1813f 100644
 --- a/src/ViewerImpl.hpp
 +++ b/src/ViewerImpl.hpp
-@@ -174,6 +174,13 @@ public:
+@@ -217,6 +217,13 @@ public:
      size_t get_used_cpu_memory() const;
      size_t get_used_gpu_memory() const;
  
@@ -89,265 +200,22 @@ index a574003..99c728c 100644
  #if VGCODE_ENABLE_COG_AND_TOOL_MARKERS
      Vec3 get_cog_marker_position() const { return m_cog_marker.get_position(); }
  
-@@ -321,6 +328,14 @@ private:
-     int m_uni_segments_height_width_angle_tex_id{ -1 };
-     int m_uni_segments_colors_tex_id{ -1 };
-     int m_uni_segments_segment_index_tex_id{ -1 };
+@@ -392,10 +399,18 @@ private:
+         int instances_count{ -1 };
+         int first_instance{ -1 };
+         int clipping_plane{ -1 };
 +#ifdef ENABLE_OPENGL_ES
-+    int m_uni_segments_instance_offset_id{ -1 };
-+    int m_uni_segments_instance_stride_id{ -1 };
++        int instance_offset{ -1 };
++        int instance_stride{ -1 };
 +#endif // ENABLE_OPENGL_ES
+ 
+         void init(unsigned int shader_id);
+     };
+     SegmentsUniforms m_uni_segments;
 +    //
 +    // Every how many segments shown one is drawn (set_segments_stride()).
 +    //
 +    uint32_t m_segments_stride{ 1 };
-     //
-     // Caches for OpenGL uniforms id for options shader 
-     //
-@@ -353,8 +368,10 @@ private:
-     {
-     public:
-         void init(size_t vertices_count);
--        void set_positions(const std::vector<Vec3>& positions);
--        void set_heights_widths_angles(const std::vector<Vec3>& heights_widths_angles);
-+        // Four components per vertex: the positions and the heights, widths and angles
-+        // are built with a dummy fourth float for GL_RGBA32F (SPE-2411).
-+        void set_positions(const std::vector<std::array<float, 4>>& positions);
-+        void set_heights_widths_angles(const std::vector<std::array<float, 4>>& heights_widths_angles);
-         void set_colors(const std::vector<float>& colors);
-         void set_enabled_segments(const std::vector<uint32_t>& enabled_segments);
-         void set_enabled_options(const std::vector<uint32_t>& enabled_options);
-diff --git a/src/ViewerImpl.cpp b/src/ViewerImpl.cpp
-index 1c52ffe..e6040ca 100644
---- a/src/ViewerImpl.cpp
-+++ b/src/ViewerImpl.cpp
-@@ -349,7 +349,7 @@ void ViewerImpl::TextureData::init(size_t vertices_count)
-     m_tex_ids = std::vector<TexIds>(m_count);
- }
- 
--void ViewerImpl::TextureData::set_positions(const std::vector<Vec3>& positions)
-+void ViewerImpl::TextureData::set_positions(const std::vector<std::array<float, 4>>& positions)
- {
-     if (m_count == 0)
-         return;
-@@ -383,17 +383,17 @@ void ViewerImpl::TextureData::set_positions(const std::vector<Vec3>& positions)
-         glsafe(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST));
-         glsafe(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0));
-         if (remaining >= tex_capacity) {
--            glsafe(glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB32F, static_cast<GLsizei>(w), static_cast<GLsizei>(h), 0, GL_RGB, GL_FLOAT, &positions[offset]));
-+            glsafe(glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, static_cast<GLsizei>(w), static_cast<GLsizei>(h), 0, GL_RGBA, GL_FLOAT, &positions[offset]));
-             m_tex_ids[i].positions.second = w * h;
-         }
-         else {
-             // the last row is only partially fitted with data, send it separately
--            glsafe(glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB32F, static_cast<GLsizei>(w), static_cast<GLsizei>(h), 0, GL_RGB, GL_FLOAT, nullptr));
--            glsafe(glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, static_cast<GLsizei>(w), static_cast<GLsizei>(h - 1), GL_RGB, GL_FLOAT, &positions[offset]));
--            glsafe(glTexSubImage2D(GL_TEXTURE_2D, 0, 0, static_cast<GLsizei>(h - 1), static_cast<GLsizei>(remaining % w), 1, GL_RGB, GL_FLOAT, &positions[offset + w * (h - 1)]));
-+            glsafe(glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, static_cast<GLsizei>(w), static_cast<GLsizei>(h), 0, GL_RGBA, GL_FLOAT, nullptr));
-+            glsafe(glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, static_cast<GLsizei>(w), static_cast<GLsizei>(h - 1), GL_RGBA, GL_FLOAT, &positions[offset]));
-+            glsafe(glTexSubImage2D(GL_TEXTURE_2D, 0, 0, static_cast<GLsizei>(h - 1), static_cast<GLsizei>(remaining % w), 1, GL_RGBA, GL_FLOAT, &positions[offset + w * (h - 1)]));
-             m_tex_ids[i].positions.second = w * (h - 1) + remaining % w;
-         }
--        m_positions_size += m_tex_ids[i].positions.second * sizeof(Vec3);
-+        m_positions_size += m_tex_ids[i].positions.second * sizeof(std::array<float, 4>);
- 
-         remaining = (remaining > tex_capacity) ? remaining - tex_capacity: 0;
-     }
-@@ -402,7 +402,7 @@ void ViewerImpl::TextureData::set_positions(const std::vector<Vec3>& positions)
-     glsafe(glPixelStorei(GL_UNPACK_ALIGNMENT, curr_unpack_alignment));
- }
- 
--void ViewerImpl::TextureData::set_heights_widths_angles(const std::vector<Vec3>& heights_widths_angles)
-+void ViewerImpl::TextureData::set_heights_widths_angles(const std::vector<std::array<float, 4>>& heights_widths_angles)
- {
-     if (m_count == 0)
-         return;
-@@ -436,17 +436,17 @@ void ViewerImpl::TextureData::set_heights_widths_angles(const std::vector<Vec3>&
-         glsafe(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST));
-         glsafe(glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0));
-         if (remaining >= tex_capacity) {
--            glsafe(glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB32F, static_cast<GLsizei>(w), static_cast<GLsizei>(h), 0, GL_RGB, GL_FLOAT, &heights_widths_angles[offset]));
-+            glsafe(glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, static_cast<GLsizei>(w), static_cast<GLsizei>(h), 0, GL_RGBA, GL_FLOAT, &heights_widths_angles[offset]));
-             m_tex_ids[i].heights_widths_angles.second = w * h;
-         }
-         else {
-             // the last row is only partially fitted with data, send it separately
--            glsafe(glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB32F, static_cast<GLsizei>(w), static_cast<GLsizei>(h), 0, GL_RGB, GL_FLOAT, nullptr));
--            glsafe(glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, static_cast<GLsizei>(w), static_cast<GLsizei>(h - 1), GL_RGB, GL_FLOAT, &heights_widths_angles[offset]));
--            glsafe(glTexSubImage2D(GL_TEXTURE_2D, 0, 0, static_cast<GLsizei>(h - 1), static_cast<GLsizei>(remaining % w), 1, GL_RGB, GL_FLOAT, &heights_widths_angles[offset + w * (h - 1)]));
-+            glsafe(glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, static_cast<GLsizei>(w), static_cast<GLsizei>(h), 0, GL_RGBA, GL_FLOAT, nullptr));
-+            glsafe(glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, static_cast<GLsizei>(w), static_cast<GLsizei>(h - 1), GL_RGBA, GL_FLOAT, &heights_widths_angles[offset]));
-+            glsafe(glTexSubImage2D(GL_TEXTURE_2D, 0, 0, static_cast<GLsizei>(h - 1), static_cast<GLsizei>(remaining % w), 1, GL_RGBA, GL_FLOAT, &heights_widths_angles[offset + w * (h - 1)]));
-             m_tex_ids[i].heights_widths_angles.second = w * (h - 1) + remaining % w;
-         }
--        m_height_width_angle_size += m_tex_ids[i].heights_widths_angles.second * sizeof(Vec3);
-+        m_height_width_angle_size += m_tex_ids[i].heights_widths_angles.second * sizeof(std::array<float, 4>);
- 
-         remaining = (remaining > tex_capacity) ? remaining - tex_capacity : 0;
-     }
-@@ -763,6 +763,10 @@ void ViewerImpl::init(const std::string& opengl_context_version)
-     m_uni_segments_height_width_angle_tex_id = glGetUniformLocation(m_segments_shader_id, "height_width_angle_tex");
-     m_uni_segments_colors_tex_id             = glGetUniformLocation(m_segments_shader_id, "color_tex");
-     m_uni_segments_segment_index_tex_id      = glGetUniformLocation(m_segments_shader_id, "segment_index_tex");
-+#ifdef ENABLE_OPENGL_ES
-+    m_uni_segments_instance_offset_id        = glGetUniformLocation(m_segments_shader_id, "instance_offset");
-+    m_uni_segments_instance_stride_id        = glGetUniformLocation(m_segments_shader_id, "instance_stride");
-+#endif // ENABLE_OPENGL_ES
-     glcheck();
-     assert(m_uni_segments_view_matrix_id != -1 &&
-            m_uni_segments_projection_matrix_id != -1 &&
-@@ -1880,7 +1884,7 @@ void ViewerImpl::update_color_ranges()
- void ViewerImpl::update_heights_widths()
- {
- #ifdef ENABLE_OPENGL_ES
--    std::vector<Vec3> heights_widths_angles;
-+    std::vector<Vec4> heights_widths_angles;
-     heights_widths_angles.reserve(m_vertices.size());
-     extract_pos_and_or_hwa(m_vertices, m_travels_radius, m_wipes_radius, m_valid_lines_bitset, nullptr, &heights_widths_angles);
-     m_texture_data.set_heights_widths_angles(heights_widths_angles);
-@@ -1945,6 +1949,7 @@ void ViewerImpl::render_segments(const Mat4x4& view_matrix, const Mat4x4& projec
-     int curr_bound_texture = 0;
-     glsafe(glGetIntegerv(GL_TEXTURE_BINDING_2D, &curr_bound_texture));
- 
-+    glsafe(glUniform1i(m_uni_segments_instance_stride_id, static_cast<int>(m_segments_stride)));
-     for (size_t i = 0; i < m_texture_data.get_count(); ++i) {
-         const auto [id, count] = m_texture_data.get_enabled_segments_tex_id(i);
-         if (count == 0)
-@@ -1957,7 +1962,17 @@ void ViewerImpl::render_segments(const Mat4x4& view_matrix, const Mat4x4& projec
-         glsafe(glBindTexture(GL_TEXTURE_2D, m_texture_data.get_colors_tex_id(i).first));
-         glsafe(glActiveTexture(GL_TEXTURE3));
-         glsafe(glBindTexture(GL_TEXTURE_2D, id));
--        m_segment_template.render(count);
-+        // A tile-based GPU keeps every segment of a render pass in memory until
-+        // the pass ends, so the segments are drawn a batch a pass: a print of
-+        // millions of them fits a phone's memory however full it is.
-+        static constexpr size_t SEGMENTS_PER_PASS = 131072;
-+        const size_t drawn = (count + m_segments_stride - 1) / m_segments_stride;
-+        for (size_t first = 0; first < drawn; first += SEGMENTS_PER_PASS) {
-+            if (first > 0)
-+                glsafe(glFlush());
-+            glsafe(glUniform1i(m_uni_segments_instance_offset_id, static_cast<int>(first)));
-+            m_segment_template.render(std::min(SEGMENTS_PER_PASS, drawn - first));
-+        }
-     }
- #else
-     std::array<int, 4> curr_bound_texture = { 0, 0, 0, 0 };
-diff --git a/src/ShadersES.hpp b/src/ShadersES.hpp
-index e688fa7..829e161 100644
---- a/src/ShadersES.hpp
-+++ b/src/ShadersES.hpp
-@@ -12,7 +12,10 @@ namespace libvgcode {
- 
- static const char* Segments_Vertex_Shader_ES =
- "#version 300 es\n"
--"precision lowp usampler2D;\n"
-+"precision highp usampler2D;\n"
-+"precision highp sampler2D;\n"
-+"uniform int instance_offset;\n"
-+"uniform int instance_stride;\n"
- "#define POINTY_CAPS\n"
- "#define FIX_TWISTING\n"
- "const vec3  light_top_dir = vec3(-0.4574957, 0.4574957, 0.7624929);\n"
-@@ -57,7 +60,7 @@ static const char* Segments_Vertex_Shader_ES =
- "}\n"
- "void main() {\n"
- "  int vertex_id = int(vertex_id_float);\n"
--"  int id_a = int(texelFetch(segment_index_tex, tex_coord_u(segment_index_tex, gl_InstanceID), 0).r);\n"
-+"  int id_a = int(texelFetch(segment_index_tex, tex_coord_u(segment_index_tex, (gl_InstanceID + instance_offset) * instance_stride), 0).r);\n"
- "  int id_b = id_a + 1;\n"
- "  vec3 pos_a = texelFetch(position_tex, tex_coord(position_tex, id_a), 0).xyz;\n"
- "  vec3 pos_b = texelFetch(position_tex, tex_coord(position_tex, id_b), 0).xyz;\n"
-@@ -158,7 +161,8 @@ static const char* Segments_Fragment_Shader_ES =
- 
- static const char* Options_Vertex_Shader_ES =
- "#version 300 es\n"
--"precision lowp usampler2D;\n"
-+"precision highp usampler2D;\n"
-+"precision highp sampler2D;\n"
- "const vec3  light_top_dir = vec3(-0.4574957, 0.4574957, 0.7624929);\n"
- "const float light_top_diffuse = 0.6 * 0.8;\n"
- "const float light_top_specular = 0.6 * 0.125;\n"
-diff --git a/src/SegmentTemplate.hpp b/src/SegmentTemplate.hpp
-index f104eef..ba7ae48 100644
---- a/src/SegmentTemplate.hpp
-+++ b/src/SegmentTemplate.hpp
-@@ -40,6 +40,9 @@ private:
-     //
-     unsigned int m_vao_id{ 0 };
-     unsigned int m_vbo_id{ 0 };
-+#ifdef ENABLE_OPENGL_ES
-+    unsigned int m_ebo_id{ 0 };
-+#endif // ENABLE_OPENGL_ES
-     //
-     // Size of the data sent to gpu, in bytes.
-     //
-diff --git a/src/SegmentTemplate.cpp b/src/SegmentTemplate.cpp
-index 4e692d5..9c5b20a 100644
---- a/src/SegmentTemplate.cpp
-+++ b/src/SegmentTemplate.cpp
-@@ -26,12 +26,24 @@ static constexpr const std::array<uint8_t, 24> VERTEX_DATA = {
-     5, 7, 6, // back spike
- };
- 
-+#ifdef ENABLE_OPENGL_ES
-+// The vertex shader places a corner by its id alone, so the eight corners are
-+// shaded once per segment, VERTEX_DATA drawing their triangles by index: the
-+// same picture as drawing it as 24 vertices, with a third of the shading. A
-+// tile-based mobile GPU keeps every vertex it shaded for a frame in memory,
-+// over a gigabyte for the 24 vertices of a million and a half segments.
-+static constexpr const std::array<uint8_t, 8> CORNER_IDS = { 0, 1, 2, 3, 4, 5, 6, 7 };
-+#endif // ENABLE_OPENGL_ES
-+
- void SegmentTemplate::init()
- {
-     if (m_vao_id != 0)
-         return;
- 
-     m_size_in_bytes_gpu += VERTEX_DATA.size() * sizeof(uint8_t);
-+#ifdef ENABLE_OPENGL_ES
-+    m_size_in_bytes_gpu += CORNER_IDS.size() * sizeof(uint8_t);
-+#endif // ENABLE_OPENGL_ES
- 
-     int curr_vertex_array;
-     glsafe(glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &curr_vertex_array));
-@@ -43,7 +55,15 @@ void SegmentTemplate::init()
- 
-     glsafe(glGenBuffers(1, &m_vbo_id));
-     glsafe(glBindBuffer(GL_ARRAY_BUFFER, m_vbo_id));
-+#ifdef ENABLE_OPENGL_ES
-+    glsafe(glBufferData(GL_ARRAY_BUFFER, CORNER_IDS.size() * sizeof(uint8_t), CORNER_IDS.data(), GL_STATIC_DRAW));
-+    // The vertex array keeps the index buffer bound.
-+    glsafe(glGenBuffers(1, &m_ebo_id));
-+    glsafe(glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_ebo_id));
-+    glsafe(glBufferData(GL_ELEMENT_ARRAY_BUFFER, VERTEX_DATA.size() * sizeof(uint8_t), VERTEX_DATA.data(), GL_STATIC_DRAW));
-+#else
-     glsafe(glBufferData(GL_ARRAY_BUFFER, VERTEX_DATA.size() * sizeof(uint8_t), VERTEX_DATA.data(), GL_STATIC_DRAW));
-+#endif // ENABLE_OPENGL_ES
-     glsafe(glEnableVertexAttribArray(0));
- #ifdef ENABLE_OPENGL_ES
-     glsafe(glVertexAttribPointer(0, 1, GL_UNSIGNED_BYTE, GL_FALSE, 0, (const void*)0));
-@@ -57,6 +77,12 @@ void SegmentTemplate::init()
- 
- void SegmentTemplate::shutdown()
- {
-+#ifdef ENABLE_OPENGL_ES
-+    if (m_ebo_id != 0) {
-+        glsafe(glDeleteBuffers(1, &m_ebo_id));
-+        m_ebo_id = 0;
-+    }
-+#endif // ENABLE_OPENGL_ES
-     if (m_vbo_id != 0) {
-         glsafe(glDeleteBuffers(1, &m_vbo_id));
-         m_vbo_id = 0;
-@@ -78,7 +104,11 @@ void SegmentTemplate::render(size_t count)
-     glsafe(glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &curr_vertex_array));
- 
-     glsafe(glBindVertexArray(m_vao_id));
-+#ifdef ENABLE_OPENGL_ES
-+    glsafe(glDrawElementsInstanced(GL_TRIANGLES, static_cast<GLsizei>(VERTEX_DATA.size()), GL_UNSIGNED_BYTE, nullptr, static_cast<GLsizei>(count)));
-+#else
-     glsafe(glDrawArraysInstanced(GL_TRIANGLES, 0, static_cast<GLsizei>(VERTEX_DATA.size()), static_cast<GLsizei>(count)));
-+#endif // ENABLE_OPENGL_ES
-     glsafe(glBindVertexArray(curr_vertex_array));
- }
- 
+     SegmentsUniforms m_uni_segments_caster;
+     int m_uni_segments_shadow_map_id{ -1 };
+     int m_uni_segments_shadow_light_vp_id{ -1 };

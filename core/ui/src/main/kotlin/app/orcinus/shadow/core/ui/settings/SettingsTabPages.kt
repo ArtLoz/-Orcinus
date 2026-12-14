@@ -134,8 +134,8 @@ class SettingsTabUi internal constructor(internal val scope: CoroutineScope) {
 
     internal val request: (SettingsRequest) -> Unit = { actions.request(state.kind, it) }
 
-    internal val showTooltip: (String, String, String?) -> Unit = { id, label, url ->
-        tooltip = SettingTooltip(label, null, url)
+    internal val showTooltip: (String, String, String?, String?) -> Unit = { id, label, url, note ->
+        tooltip = SettingTooltip(label, null, url, note)
         val kind = state.kind
         scope.launch {
             val text = actions.tooltip(kind, id)
@@ -256,7 +256,7 @@ fun LazyListScope.settingsTabItems(ui: SettingsTabUi, pageTabs: Boolean = true) 
 @Composable
 fun SettingsTabDialogs(ui: SettingsTabUi) {
     val state = ui.state
-    ui.tooltip?.let { tooltip -> SettingTooltipDialog(tooltip.label, tooltip.text, onDismiss = { ui.tooltip = null }, wikiUrl = tooltip.url) }
+    ui.tooltip?.let { tooltip -> SettingTooltipDialog(tooltip.label, tooltip.text, onDismiss = { ui.tooltip = null }, wikiUrl = tooltip.url, note = tooltip.note) }
     ui.compatible?.let { choice ->
         CompatiblePresetsDialog(
             title = if (choice.key == "compatible_printers") "Compatible printers" else "Compatible process profiles",
@@ -391,7 +391,7 @@ fun SettingsModeSwitch(kind: PresetKind, settings: PresetSettings, enabled: Bool
 }
 
 /** The tooltip dialog of a setting: its label, and its text once the engine gave it. */
-internal data class SettingTooltip(val label: String, val text: List<OrcaText>?, val url: String? = null)
+internal data class SettingTooltip(val label: String, val text: List<OrcaText>?, val url: String? = null, val note: String? = null)
 
 /** The open dialog of compatible presets: which setting, and what it holds. */
 internal data class CompatibleChoice(val key: String, val selected: List<String>)

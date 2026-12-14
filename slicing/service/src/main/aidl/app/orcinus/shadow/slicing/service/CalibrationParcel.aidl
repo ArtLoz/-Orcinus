@@ -16,4 +16,6 @@ parcelable CalibrationParcel {
     @nullable String shaperType;
     @nullable double[] accelerations;
     @nullable double[] speeds;
+    double vfaLayerHeight;
+    boolean nozzleBasedResize;
 }

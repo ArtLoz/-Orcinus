@@ -270,9 +270,9 @@ data class PrepareUiState(
     val currentPlateCopies: Set<Int> = emptySet(),
     /** The labels' "Sequence#": each copy's place in the print order, -1 for one not printed; empty while the plate prints by layer. */
     val printSequence: List<Int> = emptyList(),
-    /** The plate's validation (Plater::priv::update_background_process()): its error and its warning. */
+    /** The plate's validation (Plater::priv::update_background_process()): its error and its warnings. */
     val validationError: ValidationNotice? = null,
-    val validationWarning: ValidationNotice? = null,
+    val validationWarnings: List<ValidationNotice> = emptyList(),
     /** The notifications of the current plate's G-code, with the objects their "Jump to" selects. */
     val sliceNotices: List<SliceNoticeView> = emptyList(),
     /** The process names post-processing scripts, which the G-code was sliced without. */
@@ -1327,7 +1327,7 @@ internal fun PlateState.toPrepareUiState(view: PrepareViewState): PrepareUiState
         currentPlateCopies = copies.indices.filterTo(mutableSetOf()) { plateOf(copies[it].instance) == currentPlate },
         printSequence = validation?.sequence.orEmpty(),
         validationError = validation?.error?.let { notice(it, objects) },
-        validationWarning = validation?.warning?.let { notice(it, objects) },
+        validationWarnings = validation?.warnings.orEmpty().map { notice(it, objects) },
         sliceNotices = result?.let { sliced -> sliced.notices.map { sliceNotice(it, sliced.objects, objects) } }.orEmpty(),
         postProcessSkipped = result?.postProcessSkipped == true,
         plateNotices = validation?.notices.orEmpty(),

@@ -1,7 +1,7 @@
 {
   "repository": "https://github.com/OrcaSlicer/OrcaSlicer.git",
-  "release": "v2.4.2",
-  "commit": "8500fcdccaa10b5099ac20d252af3a7c560046f1",
+  "release": "v2.5.3",
+  "commit": "40c05129f566f3aef354ef4f9a6b3761fc678365",
   "sourceDirectory": "upstream/OrcaSlicer",
   "license": "AGPL-3.0"
 }

@@ -24,6 +24,7 @@
 #include "libslic3r/AABBMesh.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Polyline.hpp"
+#include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/TriangleSelector.hpp"
 
@@ -821,6 +822,23 @@ PaintingState begin_painting(
     }
 }
 
+namespace {
+
+// build_plate_tilt_up_direction() of GUI_App.cpp: the up direction overhangs
+// are measured against on a plate the printer tilts (build_plate_tilt_x/y).
+Slic3r::Vec3f build_plate_tilt_up_direction(const Slic3r::DynamicPrintConfig& cfg)
+{
+    const auto* opt_x = cfg.option<Slic3r::ConfigOptionFloat>("build_plate_tilt_x");
+    const auto* opt_y = cfg.option<Slic3r::ConfigOptionFloat>("build_plate_tilt_y");
+    const double tilt_x = opt_x != nullptr ? opt_x->value : 0.;
+    const double tilt_y = opt_y != nullptr ? opt_y->value : 0.;
+    if (tilt_x == 0. && tilt_y == 0.)
+        return Slic3r::Vec3f::UnitZ();
+    return Slic3r::Vec3d(std::tan(Slic3r::Geometry::deg2rad(tilt_y)), std::tan(Slic3r::Geometry::deg2rad(tilt_x)), 1.).normalized().cast<float>();
+}
+
+}  // namespace
+
 PaintingState paint(const PaintStroke& stroke, const std::string& mesh_prefix)
 {
     PaintingState result;
@@ -919,8 +937,13 @@ PaintingState paint(const PaintStroke& stroke, const std::string& mesh_prefix)
             );
         };
         const Slic3r::EnforcerBlockerType state = state_of(stroke.state);
-        // m_paint_on_overhangs_only ? m_highlight_by_angle_threshold_deg : 0.f
-        const auto overhang_angle = static_cast<float>(stroke.overhang_angle);
+        // m_paint_on_overhangs_only ? get_highlight_angle_limit_deg() : 0.f, where +1 makes the
+        // threshold inclusive, as in support generation and the 3D view overhang highlight.
+        const auto overhang_angle = stroke.overhang_angle > 0. ? std::min(static_cast<float>(stroke.overhang_angle) + 1.f, 90.f) : 0.f;
+        // get_tilt_up_direction()
+        const Slic3r::Vec3f up_direction = detail::engine().bundle != nullptr ?
+                                               build_plate_tilt_up_direction(detail::engine().bundle->printers.get_edited_preset().config) :
+                                               Slic3r::Vec3f::UnitZ();
 
         if (stroke.tool == PaintTool::gap_fill) {
             // The gap fill paints no strokes (GLGizmoPainterBase::gizmo_event()).
@@ -962,7 +985,7 @@ PaintingState paint(const PaintStroke& stroke, const std::string& mesh_prefix)
                 std::unique_ptr<Slic3r::TriangleSelector::Cursor> cursor = Slic3r::TriangleSelector::SinglePointCursor::cursor_factory(
                     z_bot_world, camera_pos, float(stroke.cursor_height), painted.world, clipping_plane_of(painted));
                 painted.selector->select_patch(
-                    first_hit_facet_idx, std::move(cursor), state, Slic3r::Transform3d(painted.world.linear()), true, overhang_angle);
+                    first_hit_facet_idx, std::move(cursor), state, Slic3r::Transform3d(painted.world.linear()), true, overhang_angle, up_direction);
             }
             current.has_last = true;
             write_painted_meshes(mesh_prefix, result);
@@ -1085,14 +1108,14 @@ PaintingState paint(const PaintStroke& stroke, const std::string& mesh_prefix)
                     const Met& first_position = projected_mouse_positions.front();
                     std::unique_ptr<Slic3r::TriangleSelector::Cursor> cursor = Slic3r::TriangleSelector::SinglePointCursor::cursor_factory(
                         first_position.position, camera_pos, radius, type, volume.world, clipping_plane);
-                    volume.selector->select_patch(first_position.face, std::move(cursor), state, no_translation, true, overhang_angle);
+                    volume.selector->select_patch(first_position.face, std::move(cursor), state, no_translation, true, overhang_angle, up_direction);
                 } else {
                     for (auto first_position_it = projected_mouse_positions.cbegin(); first_position_it != projected_mouse_positions.cend() - 1;
                          ++first_position_it) {
                         auto second_position_it = first_position_it + 1;
                         std::unique_ptr<Slic3r::TriangleSelector::Cursor> cursor = Slic3r::TriangleSelector::DoublePointCursor::cursor_factory(
                             first_position_it->position, second_position_it->position, camera_pos, radius, type, volume.world, clipping_plane);
-                        volume.selector->select_patch(first_position_it->face, std::move(cursor), state, no_translation, true, overhang_angle);
+                        volume.selector->select_patch(first_position_it->face, std::move(cursor), state, no_translation, true, overhang_angle, up_direction);
                     }
                 }
                 break;
@@ -1102,7 +1125,7 @@ PaintingState paint(const PaintStroke& stroke, const std::string& mesh_prefix)
                 // enough against the one touched take the colour with it.
                 for (const Met& position : projected_mouse_positions) {
                     volume.selector->seed_fill_select_triangles(
-                        position.position, position.face, no_translation, clipping_plane, static_cast<float>(stroke.angle), overhang_angle, true);
+                        position.position, position.face, no_translation, clipping_plane, static_cast<float>(stroke.angle), overhang_angle, up_direction, true);
                     volume.selector->seed_fill_apply_on_triangles(state);
                 }
                 break;

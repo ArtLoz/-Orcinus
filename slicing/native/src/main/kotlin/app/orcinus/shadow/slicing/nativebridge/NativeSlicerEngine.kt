@@ -1555,6 +1555,8 @@ class NativeSlicerEngine(context: Context) :
         shaperType = shaperType,
         accelerations = accelerations.toDoubleArray(),
         speeds = speeds.toDoubleArray(),
+        vfaLayerHeight = vfaLayerHeight,
+        nozzleBasedResize = nozzleBasedResize,
     )
 
     override suspend fun handyModel(file: String): ModelPath? = withContext(Dispatchers.IO) {
@@ -2674,7 +2676,9 @@ class NativeSlicerEngine(context: Context) :
         if (!result.read) return@withContext null
         PlateValidation(
             error = validationMessage(result.errorText, result.errorObject, result.errorInstance, result.errorOption),
-            warning = validationMessage(result.warningText, result.warningObject, result.warningInstance, result.warningOption),
+            warnings = result.warningTexts.indices.mapNotNull { index ->
+                validationMessage(result.warningTexts[index], result.warningObjects[index], result.warningInstances[index], result.warningOptions[index])
+            },
             clearance = outlines(result.clearanceCounts, result.clearance),
             clearanceFill = List(result.clearanceFill.size / 2) { Point2(result.clearanceFill[it * 2], result.clearanceFill[it * 2 + 1]) },
             heightLimitFill = List(result.heightFill.size / 3) {
@@ -3021,6 +3025,8 @@ class NativeSlicerEngine(context: Context) :
         accelerations = accelerations.toList(),
         speeds = speeds.toList(),
         extruderId = extruderId,
+        vfaLayerHeight = vfaLayerHeight,
+        nozzleBasedResize = nozzleBasedResize,
     )
 
     /** ProjectPlate in orca_engine_adapter.hpp. */

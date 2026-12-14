@@ -64,6 +64,7 @@ import app.orcinus.shadow.core.designsystem.layout.OrcaPageList
 import app.orcinus.shadow.core.designsystem.theme.OrcaTheme
 import app.orcinus.shadow.core.model.SettingChoice
 import app.orcinus.shadow.core.model.SettingDefinition
+import app.orcinus.shadow.core.model.OrcaText
 import app.orcinus.shadow.core.model.SettingState
 import app.orcinus.shadow.core.model.SettingType
 import app.orcinus.shadow.core.model.SettingWidget
@@ -157,7 +158,7 @@ private fun SettingsLineRow(
     enabled: Boolean,
     changing: Boolean,
     onRequest: (SettingsRequest) -> Unit,
-    onTooltip: (id: String, label: String, wikiUrl: String?) -> Unit,
+    onTooltip: (id: String, label: String, wikiUrl: String?, note: String?) -> Unit,
     onCompatible: (key: String, selected: List<String>) -> Unit,
     onBedShape: () -> Unit,
     onEditGcode: (key: String) -> Unit,
@@ -229,12 +230,16 @@ private fun SettingOptionRow(
     enabled: Boolean,
     changing: Boolean,
     onRequest: (SettingsRequest) -> Unit,
-    onTooltip: (id: String, label: String, wikiUrl: String?) -> Unit,
+    onTooltip: (id: String, label: String, wikiUrl: String?, note: String?) -> Unit,
     onCompatible: (key: String, selected: List<String>) -> Unit,
     onEditGcode: (key: String) -> Unit,
 ) {
     val colors = OrcaTheme.colors
     val text = orcaString(label)
+    // OptionStateRegistry::description(): the tooltip of a disabled field tells why.
+    val disabledNote = state.disabledReason?.takeIf { !state.enabled }?.let { reason ->
+        orcaText(OrcaText(msgid = "Disabled: %1%", args = listOf(orcaText(reason))))
+    }
     val labelColor = when (view.labelColor(state)) {
         SettingLabelColor.MODIFIED -> colors.labelModified
         SettingLabelColor.SYSTEM -> colors.labelSystem
@@ -273,7 +278,7 @@ private fun SettingOptionRow(
                 style = OrcaTheme.typography.body14,
                 modifier = Modifier
                     .weight(1f)
-                    .orcaClickable(role = Role.Button, onClickLabel = stringResource(R.string.setting_tooltip)) { onTooltip(state.id, text, line.wikiUrl) }
+                    .orcaClickable(role = Role.Button, onClickLabel = stringResource(R.string.setting_tooltip)) { onTooltip(state.id, text, line.wikiUrl, disabledNote) }
                     .padding(vertical = 6.dp),
             )
             if (!fullWidth) {

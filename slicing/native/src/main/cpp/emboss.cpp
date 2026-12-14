@@ -1364,7 +1364,7 @@ void synchronize_instances(Slic3r::ModelObject& object, const Slic3r::ModelInsta
         Transform3d new_inst_trafo_j = other->get_matrix();
         const Transform3d old_inst_trafo_j = new_inst_trafo_j;
         new_inst_trafo_j.linear() = (old_inst_trafo_j.linear() * old_instance.linear().inverse()) * curr_inst_trafo_i.linear();
-        if (!other->auto_drop) {
+        if (!object.auto_drop) {
             new_inst_trafo_j.translation().z() = curr_inst_trafo_i.translation().z();
         }
         other->set_transformation(Geometry::Transformation(new_inst_trafo_j));

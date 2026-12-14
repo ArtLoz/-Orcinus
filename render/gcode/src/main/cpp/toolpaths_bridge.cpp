@@ -380,8 +380,9 @@ Java_app_orcinus_shadow_render_gcode_NativeToolpaths_snapshot(JNIEnv* env, jobje
     }
 
     std::vector<jint> tool_colors;
-    for (const libvgcode::Color& color : source.get_tool_colors()) {
-        tool_colors.push_back(to_rgb(color));
+    // The legend shows a tool's colour opaque, whatever its opacity.
+    for (const libvgcode::ColorWithAlpha& color : source.get_tool_colors()) {
+        tool_colors.push_back(to_rgb({color[0], color[1], color[2]}));
     }
     std::vector<jint> used_extruders;
     for (const std::uint8_t extruder : source.get_used_extruders_ids()) {

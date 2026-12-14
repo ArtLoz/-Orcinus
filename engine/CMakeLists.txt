@@ -82,9 +82,8 @@ target_link_libraries(boost_libs INTERFACE boost_headeronly ${Boost_LIBRARIES})
 set(TBB_STATIC 1)
 find_package(TBB REQUIRED)
 find_package(OpenSSL REQUIRED)
-find_package(Freetype REQUIRED)
 find_package(ZLIB REQUIRED)
-find_package(EXPAT REQUIRED)
+find_package(EXPAT 2.10.0 REQUIRED)
 find_package(PNG REQUIRED)
 find_package(cereal REQUIRED)
 if(NOT TARGET cereal::cereal)
@@ -97,10 +96,23 @@ find_package(NLopt 1.4 REQUIRED)
 find_package(libnoise REQUIRED)
 
 set(CGAL_DO_NOT_WARN_ABOUT_CMAKE_BUILD_TYPE ON CACHE BOOL "" FORCE)
-find_package(CGAL REQUIRED)
+# As in upstream libslic3r: CGAL's config resets policies, so its Boost lookup
+# takes CMP0167 from the default.
+set(CMAKE_POLICY_DEFAULT_CMP0167 NEW)
+find_package(CGAL 6.2 REQUIRED)
+find_package(assimp REQUIRED)
+unset(CMAKE_POLICY_DEFAULT_CMP0167)
 find_package(JPEG REQUIRED)
-# Upstream's lowercase request resolves draco's own config on case-sensitive hosts.
+# draco installs its config as "draco"; on case-sensitive hosts upstream's
+# "Draco" request resolves through the same file.
 find_package(draco REQUIRED CONFIG)
+# OCCT installs its package in lib/cmake/occt, which a search by the package
+# name does not reach; upstream libslic3r points at it the same way.
+foreach(prefix IN LISTS CMAKE_PREFIX_PATH)
+    if(NOT OpenCASCADE_DIR AND EXISTS "${prefix}/lib/cmake/occt/OpenCASCADEConfig.cmake")
+        set(OpenCASCADE_DIR "${prefix}/lib/cmake/occt")
+    endif()
+endforeach()
 find_package(OpenCASCADE REQUIRED)
 # OpenCV's Android build installs its package under sdk/native/jni of the prefix.
 foreach(prefix IN LISTS CMAKE_PREFIX_PATH)
@@ -175,7 +187,6 @@ function(orca_patch_libslic3r_source source patch)
     list(INSERT libslic3r_sources ${index} "${patched}")
     set(libslic3r_sources "${libslic3r_sources}" PARENT_SCOPE)
 endfunction()
-orca_patch_libslic3r_source(Model.cpp "${CMAKE_CURRENT_LIST_DIR}/patches/libslic3r-model-volume-split.patch")
 
 orca_read_cmake_list("${LIBSLIC3R_CMAKE}" "add_library\\(libslic3r_cgal STATIC" libslic3r_cgal_sources)
 list(TRANSFORM libslic3r_cgal_sources PREPEND "${LIBSLIC3R_DIR}/")
@@ -192,14 +203,18 @@ add_library(libslic3r STATIC ${libslic3r_sources} "${LIBSLIC3R_GENERATED_DIR}/li
 
 add_library(libslic3r_cgal STATIC ${libslic3r_cgal_sources})
 target_include_directories(libslic3r_cgal PRIVATE "${LIBSLIC3R_GENERATED_DIR}")
-target_link_libraries(libslic3r_cgal PRIVATE CGAL::CGAL admesh libigl mcut boost_libs)
+# Lets CGAL algorithms given CGAL::Parallel_if_available_tag run on TBB.
+target_compile_definitions(libslic3r_cgal PRIVATE CGAL_LINKED_WITH_TBB)
+target_link_libraries(libslic3r_cgal PRIVATE CGAL::CGAL admesh libigl mcut boost_libs TBB::tbb)
 
 target_compile_definitions(libslic3r PUBLIC -DUSE_TBB -DTBB_USE_CAPTURED_EXCEPTION=0)
-target_include_directories(libslic3r PRIVATE "${LIBSLIC3R_DIR}" PUBLIC "${LIBSLIC3R_GENERATED_DIR}")
+# CGAL changes Kd_tree's member layout when TBB is enabled; every consumer
+# matches libslic3r_cgal, as upstream does.
+target_compile_definitions(libslic3r PUBLIC CGAL_LINKED_WITH_TBB)
+target_include_directories(libslic3r PRIVATE "${LIBSLIC3R_DIR}" "${LIBSLIC3R_DIR}/TextureToColor" PUBLIC "${LIBSLIC3R_GENERATED_DIR}")
 target_include_directories(libslic3r SYSTEM PUBLIC ${EXPAT_INCLUDE_DIRS} ${OpenCASCADE_INCLUDE_DIR})
 
-# Same link interface as upstream, except for fontconfig, a desktop-only
-# library (Android fonts are located by OpenCASCADE).
+# Same link interface as upstream.
 target_link_libraries(
     libslic3r
     PUBLIC
@@ -209,13 +224,13 @@ target_link_libraries(
         libnest2d
         miniz
         opencv_world
+        assimp::assimp
     PRIVATE
         ${CMAKE_DL_LIBS}
         ${EXPAT_LIBRARIES}
         ${OCCT_LIBS}
         boost_libs
         cereal::cereal
-        clipper
         Clipper2
         draco::draco
         glu-libtess
@@ -231,7 +246,6 @@ target_link_libraries(
         TBB::tbbmalloc
         ZLIB::ZLIB
         OpenSSL::Crypto
-        ${FREETYPE_LIBRARIES}
 )
 
 # Upstream force-includes pchheader.hpp into every libslic3r translation unit.
@@ -318,7 +332,9 @@ if(ENGINE_BUILD_TESTS)
     # Replacements for the helpers defined in upstream tests/CMakeLists.txt:
     # data lives on the device, and tests are discovered by the device runner.
     add_library(test_common INTERFACE)
-    target_compile_definitions(test_common INTERFACE TEST_DATA_DIR=R"\(${ENGINE_DEVICE_TEST_DIR}/data\)" CATCH_CONFIG_FAST_COMPILE)
+    # The vendor profiles are where scripts/engine-test.ps1 unpacks the resources.
+    target_compile_definitions(test_common INTERFACE TEST_DATA_DIR=R"\(${ENGINE_DEVICE_TEST_DIR}/data\)"
+                               PROFILES_DIR=R"\(${ENGINE_DEVICE_TEST_DIR}/orca/resources/profiles\)" CATCH_CONFIG_FAST_COMPILE)
     target_include_directories(test_common INTERFACE "${ORCA_TESTS_DIR}" "${LIBDIR}")
     function(orcaslicer_copy_test_dlls)
     endfunction()

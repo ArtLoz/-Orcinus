@@ -1,0 +1,11 @@
+{
+  "uniqueId": "native:assimp",
+  "name": "Open Asset Import Library",
+  "description": "",
+  "website": "https://github.com/assimp/assimp",
+  "developers": [],
+  "licenses": [
+    "assimp"
+  ],
+  "artifactVersion": "5.4.3"
+}

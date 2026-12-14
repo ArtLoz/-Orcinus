@@ -205,6 +205,8 @@ internal fun CalibrationParams.toParcel() = CalibrationParcel().also {
     it.shaperType = shaperType
     it.accelerations = accelerations.toDoubleArray()
     it.speeds = speeds.toDoubleArray()
+    it.vfaLayerHeight = vfaLayerHeight
+    it.nozzleBasedResize = nozzleBasedResize
 }
 
 internal fun CalibrationParcel.toCalibrationParams() = CalibrationParams(
@@ -222,6 +224,8 @@ internal fun CalibrationParcel.toCalibrationParams() = CalibrationParams(
     accelerations = accelerations?.toList().orEmpty(),
     speeds = speeds?.toList().orEmpty(),
     extruderId = extruderId,
+    vfaLayerHeight = vfaLayerHeight,
+    nozzleBasedResize = nozzleBasedResize,
 )
 
 /** The layer codes of a parcel's parallel arrays; none without heights. */
@@ -1512,10 +1516,10 @@ internal fun PlateValidation.toParcel() = PlateValidationParcel().also { parcel 
     parcel.errorObject = error?.objectIndex ?: -1
     parcel.errorInstance = error?.instanceIndex ?: -1
     parcel.errorOption = error?.option
-    parcel.warningText = warning?.text
-    parcel.warningObject = warning?.objectIndex ?: -1
-    parcel.warningInstance = warning?.instanceIndex ?: -1
-    parcel.warningOption = warning?.option
+    parcel.warningTexts = warnings.map(PlateValidationMessage::text).toTypedArray()
+    parcel.warningObjects = warnings.map(PlateValidationMessage::objectIndex).toIntArray()
+    parcel.warningInstances = warnings.map(PlateValidationMessage::instanceIndex).toIntArray()
+    parcel.warningOptions = warnings.map(PlateValidationMessage::option).toTypedArray()
     parcel.clearanceCounts = clearance.map { it.size }.toIntArray()
     parcel.clearance = clearance.flatten().flatMap { listOf(it.x, it.y) }.toDoubleArray()
     parcel.clearanceFill = clearanceFill.flatMap { listOf(it.x, it.y) }.toDoubleArray()
@@ -1542,7 +1546,9 @@ internal fun PlateValidationParcel.toPlateValidation(): PlateValidation {
     }
     return PlateValidation(
         error = message(errorText, errorObject, errorInstance, errorOption),
-        warning = message(warningText, warningObject, warningInstance, warningOption),
+        warnings = warningTexts.orEmpty().indices.mapNotNull { index ->
+            message(warningTexts?.get(index), warningObjects?.getOrNull(index) ?: -1, warningInstances?.getOrNull(index) ?: -1, warningOptions?.getOrNull(index))
+        },
         clearance = outlines(clearanceCounts, clearance),
         clearanceFill = (clearanceFill ?: DoubleArray(0)).let { fill -> List(fill.size / 2) { Point2(fill[it * 2], fill[it * 2 + 1]) } },
         heightLimitFill = (heightFill ?: DoubleArray(0)).let { fill -> List(fill.size / 3) { Vector3(fill[it * 3], fill[it * 3 + 1], fill[it * 3 + 2]) } },

@@ -7,10 +7,11 @@ parcelable PlateValidationParcel {
     int errorObject;
     int errorInstance;
     @nullable String errorOption;
-    @nullable String warningText;
-    int warningObject;
-    int warningInstance;
-    @nullable String warningOption;
+    /** Every warning: its text, object and copy indexes, and setting. */
+    @nullable String[] warningTexts;
+    @nullable int[] warningObjects;
+    @nullable int[] warningInstances;
+    @nullable String[] warningOptions;
     /** The clearance outlines: each one's point count, then x and y of every point. */
     @nullable int[] clearanceCounts;
     @nullable double[] clearance;

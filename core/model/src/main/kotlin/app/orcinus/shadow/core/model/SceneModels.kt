@@ -669,7 +669,8 @@ data class PlateValidationMessage(
 
 /**
  * Plater::priv::update_background_process(): the current plate applied to its
- * print and validated. The [error] blocks slicing; while there is one the
+ * print and validated. The [error] blocks slicing, and [warnings] do not
+ * (process_validation_warnings()); while there is an error the
  * plate shows the sequential printing's clearances
  * (GLCanvas3D::SequentialPrintClearance): the copies' [clearance] outlines,
  * their union as triangles ([clearanceFill], on the plate), and the outlines
@@ -681,7 +682,7 @@ data class PlateValidationMessage(
  */
 data class PlateValidation(
     val error: PlateValidationMessage? = null,
-    val warning: PlateValidationMessage? = null,
+    val warnings: List<PlateValidationMessage> = emptyList(),
     /** GLCanvas3D::reload_scene()'s warnings of the plate's filaments, which the 3D editor shows. */
     val notices: List<PlateNotice> = emptyList(),
     val clearance: List<List<Point2>> = emptyList(),

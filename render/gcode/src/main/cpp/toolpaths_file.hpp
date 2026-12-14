@@ -9,7 +9,7 @@
 // Layout: "OTPF", format version (u32), spiral vase mode (u8), vertex count
 // (u64), every PathVertex field by field in declaration order (weight is
 // always present, zero unless libvgcode keeps it), the tool colours and the
-// colour print colours, each as a count (u32) and RGB bytes, then Statistics
+// colour print colours, each as a count (u32) and RGBA bytes, then Statistics
 // field by field in declaration order, vectors as a count (u32) and items.
 
 #include "libvgcode/include/GCodeInputData.hpp"
@@ -26,7 +26,7 @@
 namespace orcinus::toolpaths {
 
 inline constexpr std::array<char, 4> FILE_MAGIC{'O', 'T', 'P', 'F'};
-inline constexpr std::uint32_t FILE_VERSION = 3;
+inline constexpr std::uint32_t FILE_VERSION = 4;
 
 inline constexpr std::size_t MOVE_TYPES_COUNT = static_cast<std::size_t>(libvgcode::EMoveType::COUNT);
 
@@ -101,12 +101,12 @@ bool get_enum(std::FILE* file, Enum& value)
     return true;
 }
 
-inline bool put_palette(std::FILE* file, const libvgcode::Palette& palette)
+inline bool put_palette(std::FILE* file, const libvgcode::PaletteWithAlpha& palette)
 {
     if (!put(file, static_cast<std::uint32_t>(palette.size()))) {
         return false;
     }
-    for (const libvgcode::Color& color : palette) {
+    for (const libvgcode::ColorWithAlpha& color : palette) {
         if (!put(file, color)) {
             return false;
         }
@@ -114,14 +114,14 @@ inline bool put_palette(std::FILE* file, const libvgcode::Palette& palette)
     return true;
 }
 
-inline bool get_palette(std::FILE* file, libvgcode::Palette& palette)
+inline bool get_palette(std::FILE* file, libvgcode::PaletteWithAlpha& palette)
 {
     std::uint32_t count = 0;
     if (!get(file, count) || count > 4096) {
         return false;
     }
     palette.resize(count);
-    for (libvgcode::Color& color : palette) {
+    for (libvgcode::ColorWithAlpha& color : palette) {
         if (!get(file, color)) {
             return false;
         }

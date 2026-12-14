@@ -63,7 +63,6 @@ import app.orcinus.shadow.core.designsystem.layout.OrcaSidebarToggleSpace
 import app.orcinus.shadow.core.designsystem.theme.OrcaTheme
 import app.orcinus.shadow.core.model.ExternalDocumentReference
 import app.orcinus.shadow.core.ui.orca.orcaString
-import app.orcinus.shadow.core.ui.orca.rememberOrcaWebText
 import app.orcinus.shadow.core.ui.settings.SettingsNoticeDialog
 import java.time.Instant
 import java.time.ZoneId
@@ -110,10 +109,9 @@ private fun HomeScreen(
     onRemove: (RecentFile) -> Unit,
     onClearAll: () -> Unit,
 ) {
-    val text = rememberOrcaWebText()
     val colors = OrcaTheme.colors
     val missing = orcaString("File is missing")
-    val remove = text("t88", "clear")
+    val remove = orcaString("Remove")
     Box(
         Modifier
             .fillMaxSize()
@@ -136,7 +134,7 @@ private fun HomeScreen(
                         .padding(start = OrcaSidebarToggleSpace - 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(text("t28", "recent"), color = colors.text, style = OrcaTheme.typography.head18, maxLines = 1)
+                    Text(orcaString("Recent"), color = colors.text, style = OrcaTheme.typography.head18, maxLines = 1)
                 }
             }
             item(span = { GridItemSpan(maxLineSpan) }) {
@@ -144,8 +142,8 @@ private fun HomeScreen(
                     modifier = Modifier.widthIn(max = MENU_MAX_WIDTH),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    MenuItem(R.drawable.homepage_i4, text("t31", "new project"), text("t32", "create new project"), onNewProject, Modifier.weight(1f))
-                    MenuItem(R.drawable.homepage_i5, text("t33", "open project"), "3mf", onOpenProject, Modifier.weight(1f))
+                    MenuItem(R.drawable.homepage_i4, orcaString("New Project"), orcaString("Create new project"), onNewProject, Modifier.weight(1f))
+                    MenuItem(R.drawable.homepage_i5, orcaString("Open Project"), "3mf", onOpenProject, Modifier.weight(1f))
                 }
             }
             item(span = { GridItemSpan(maxLineSpan) }) {
@@ -156,14 +154,14 @@ private fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = text("t35", "recent open"),
+                        text = orcaString("Recently opened"),
                         color = colors.text,
                         style = OrcaTheme.typography.head16,
                         modifier = Modifier.weight(1f),
                     )
                     // UpdateRecentClearBtnDisplay(): only while there are files.
                     if (state.files.isNotEmpty()) {
-                        OrcaButton(text("t12", "Clear all"), onClick = onClearAll, style = OrcaButtonStyle.Regular)
+                        OrcaButton(orcaString("Clear all"), onClick = onClearAll, style = OrcaButtonStyle.Regular)
                     }
                 }
             }

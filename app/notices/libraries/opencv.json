@@ -1,0 +1,11 @@
+{
+  "uniqueId": "native:opencv",
+  "name": "OpenCV",
+  "description": "",
+  "website": "https://opencv.org",
+  "developers": [],
+  "licenses": [
+    "Apache-2.0"
+  ],
+  "artifactVersion": "4.14.0"
+}

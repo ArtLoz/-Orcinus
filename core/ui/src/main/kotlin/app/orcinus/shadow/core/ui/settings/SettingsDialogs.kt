@@ -201,7 +201,7 @@ private fun SettingsAlert(
  * page, as the desktop label does when it is clicked (OG_CustomCtrl::OnMotion).
  */
 @Composable
-fun SettingTooltipDialog(label: String, tooltip: List<OrcaText>?, onDismiss: () -> Unit, wikiUrl: String? = null) {
+fun SettingTooltipDialog(label: String, tooltip: List<OrcaText>?, onDismiss: () -> Unit, wikiUrl: String? = null, note: String? = null) {
     val colors = OrcaTheme.colors
     val uriHandler = LocalUriHandler.current
     AlertDialog(
@@ -225,6 +225,8 @@ fun SettingTooltipDialog(label: String, tooltip: List<OrcaText>?, onDismiss: () 
                 } else {
                     Text(orcaText(tooltip), style = OrcaTheme.typography.body14)
                 }
+                // Why the field is disabled, after its tooltip as the desktop app adds it.
+                note?.let { Text(it, style = OrcaTheme.typography.body14, modifier = Modifier.padding(top = 12.dp)) }
             }
         },
         containerColor = colors.window,

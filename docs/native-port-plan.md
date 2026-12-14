@@ -32,7 +32,7 @@ only until the app links the new engine.
 
 | Dependency | Source | Android build |
 | --- | --- | --- |
-| Boost 1.84, TBB, Eigen, Cereal, Qhull, NLopt, libnoise, Draco, libjpeg-turbo, libpng, Expat, FreeType, OpenCASCADE 7.6, CGAL 5.6 | Upstream CMake recipes | Unchanged recipes |
+| Boost 1.84, TBB, Eigen, Cereal, Qhull, NLopt, libnoise, Draco, libjpeg-turbo, libpng, Expat, Assimp 5.4, OpenCASCADE 8.0, CGAL 6.2 | Upstream CMake recipes | Unchanged recipes |
 | GMP 6.2.1, MPFR 4.2.2 | Upstream archives and patch | `engine/deps/recipes/GMP_MPFR.cmake`: upstream flags, NDK compilers, MSYS2 shell on Windows |
 | OpenSSL (MD5 API) | — | LibreSSL 4.3.2 (`engine/deps/recipes/LibreSSL.cmake`) |
 | zlib | NDK sysroot | System library |

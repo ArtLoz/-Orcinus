@@ -136,7 +136,7 @@ val prepareOrcaAssets = tasks.register<PrepareOrcaAssets>("prepareOrcaAssets") {
         // (Sidebar::update_all_preset_comboboxes()), with what it loads, and
         // Elegoo's LAN page of a Centauri Carbon 2 (ElegooLink::get_print_host_webui()).
         orcaResourcesDirectory.dir("web").asFileTree.matching {
-            include("orca/**", "data/text.js", "homepage/js/jquery-3.6.0.min.js", "homepage/js/json2.js", "homepage/js/globalapi.js", "homepage/js/home.js")
+            include("orca/**", "include/i18n.js", "include/jquery-3.6.0.min.js", "homepage/js/json2.js", "homepage/js/globalapi.js", "homepage/js/home.js")
             include("elegoolink/**")
         },
     )

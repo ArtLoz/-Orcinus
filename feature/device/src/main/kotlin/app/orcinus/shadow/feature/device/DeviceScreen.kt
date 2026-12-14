@@ -33,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -48,11 +49,13 @@ import androidx.webkit.WebViewFeature
 import app.orcinus.shadow.core.designsystem.theme.OrcaTheme
 import app.orcinus.shadow.core.model.PrintHostType
 import app.orcinus.shadow.core.model.PrintHostUploadOutcome
+import app.orcinus.shadow.core.ui.R as UiR
+import app.orcinus.shadow.core.ui.orca.orcaString
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import app.orcinus.shadow.core.ui.R as UiR
+import org.json.JSONObject
 
 @Composable
 internal fun DeviceRoute(viewModel: DeviceViewModel) {
@@ -187,6 +190,14 @@ private fun PrinterWebView(url: String, apiKey: String, elegoo: DevicePageAction
     }
     var canGoBack by remember { mutableStateOf(false) }
     val documentStartScript = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+    // add_page_strings(): the texts of the page asking for a connection, in the app's language.
+    val stringsScript = pageStringsScript(
+        mapOf(
+            "printer_connection" to orcaString("Printer Connection"),
+            "printer_connection_setup" to orcaString("Please set up your printer connection to view the device."),
+        ),
+    )
+    val currentStringsScript by rememberUpdatedState(stringsScript)
     BackHandler(enabled = canGoBack) { webView?.goBack() }
     AndroidView(
         modifier = Modifier.fillMaxSize(),
@@ -213,6 +224,10 @@ private fun PrinterWebView(url: String, apiKey: String, elegoo: DevicePageAction
                         // given to the page once it loaded, as SendAPIKey() adds it.
                         val key = view.tag as? String
                         if (!documentStartScript && !key.isNullOrEmpty()) view.evaluateJavascript(apiKeyScript(key), null)
+                        // The texts likewise, translating what the page already drew.
+                        if (!documentStartScript) {
+                            view.evaluateJavascript("$currentStringsScript if (typeof TranslatePage === 'function') TranslatePage();", null)
+                        }
                     }
                 }
                 webChromeClient = object : WebChromeClient() {
@@ -234,17 +249,24 @@ private fun PrinterWebView(url: String, apiKey: String, elegoo: DevicePageAction
         onRelease = WebView::destroy,
     )
     // load_url(): the page again, with the key its requests carry.
-    DisposableEffect(webView, url, apiKey) {
+    DisposableEffect(webView, url, apiKey, stringsScript) {
         val view = webView
         var script: ScriptHandler? = null
+        var strings: ScriptHandler? = null
         if (view != null) {
             view.tag = apiKey
             if (documentStartScript && apiKey.isNotEmpty()) {
                 script = WebViewCompat.addDocumentStartJavaScript(view, apiKeyScript(apiKey), setOf("*"))
             }
+            if (documentStartScript) {
+                strings = WebViewCompat.addDocumentStartJavaScript(view, stringsScript, setOf("*"))
+            }
             view.loadUrl(url)
         }
-        onDispose { script?.remove() }
+        onDispose {
+            script?.remove()
+            strings?.remove()
+        }
     }
 }
 
@@ -279,6 +301,9 @@ private suspend fun copyForUpload(context: Context, uri: Uri): String? = withCon
 }
 
 /** PrinterWebView::SendAPIKey(): every fetch() of the page carries X-API-Key. */
+/** WebViewHostDialog::localized_strings_script(): the page's texts as window.ORCA_UI_STRINGS, which i18n.js reads. */
+private fun pageStringsScript(strings: Map<String, String>): String = "window.ORCA_UI_STRINGS = " + JSONObject(strings).toString() + ";"
+
 private fun apiKeyScript(apiKey: String): String {
     val key = apiKey.replace("\\", "\\\\").replace("'", "\\'")
     return """

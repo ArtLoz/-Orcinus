@@ -41,6 +41,8 @@ add_library(orca_engine_adapter STATIC
     translations.cpp
     troubleshoot.cpp
     wipe_tower.cpp
+    # adjust_color_for_rendering() of 3DScene.cpp, which LibVGCodeWrapper.cpp uses.
+    render_colors.cpp
     # libvgcode::convert() from GCodeProcessorResult, as the desktop preview loads G-code.
     "${LIBDIR}/slic3r/GUI/LibVGCode/LibVGCodeWrapper.cpp"
     # fold_utf8_to_ascii(), which the desktop app names exported and uploaded G-code with.

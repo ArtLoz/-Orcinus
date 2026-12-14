@@ -828,7 +828,7 @@ void rest_on_plate(Slic3r::Model& model, const std::map<std::pair<int, int>, dou
         Slic3r::ModelObject& object = *model.objects[object_index];
         object.invalidate_bounding_box();
         for (std::size_t instance_index = 0; instance_index < object.instances.size(); ++instance_index) {
-            if (!object.instances[instance_index]->auto_drop)
+            if (!object.auto_drop)
                 continue;
             const double shift_z = object.get_instance_min_z(instance_index);
             const bool drop = rotated_min_zs == nullptr ?
@@ -972,7 +972,7 @@ MeasureEdit scale_measure(const std::vector<PlateObject>& plate, double ratio, c
                         const Transform3d old_inst_trafo_j = instance_j.get_matrix();
                         Transform3d new_inst_trafo_j = old_inst_trafo_j;
                         new_inst_trafo_j.linear() = (old_inst_trafo_j.linear() * old_inst_trafo_i.linear().inverse()) * curr_inst_trafo_i.linear();
-                        if (!instance_j.auto_drop)
+                        if (!object.auto_drop)
                             new_inst_trafo_j.translation().z() = curr_inst_trafo_i.translation().z();
                         instance_j.set_transformation(Geometry::Transformation(new_inst_trafo_j));
                     }
@@ -1013,7 +1013,7 @@ MeasureEdit scale_measure(const std::vector<PlateObject>& plate, double ratio, c
                 ModelObject& object = *model.objects[object_index];
                 object.invalidate_bounding_box();
                 for (std::size_t instance_index = 0; instance_index < object.instances.size(); ++instance_index) {
-                    if (!object.instances[instance_index]->auto_drop)
+                    if (!object.auto_drop)
                         continue;
                     const double shift_z = object.get_instance_min_z(instance_index);
                     if (shift_z != 0.0) {

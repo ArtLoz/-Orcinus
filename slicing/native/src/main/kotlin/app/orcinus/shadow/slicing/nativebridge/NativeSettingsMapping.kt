@@ -183,6 +183,7 @@ private fun NativeSettingState.toState() = SettingState(
     mixed = mixed,
     overrideEnabled = overrideEnabled,
     listValues = listValues.toList(),
+    disabledReason = disabledReason.firstOrNull()?.toText(),
 )
 
 /** PresetCreation in orca_engine_adapter.hpp. */
