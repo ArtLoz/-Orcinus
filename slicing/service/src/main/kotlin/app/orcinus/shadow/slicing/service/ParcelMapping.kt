@@ -17,50 +17,6 @@ import app.orcinus.shadow.core.model.CalibrationMode
 import app.orcinus.shadow.core.model.CalibrationParams
 import app.orcinus.shadow.core.model.CalibrationPrinter
 import app.orcinus.shadow.core.model.CalibrationPrinterOutcome
-import app.orcinus.shadow.core.model.EmbossData
-import app.orcinus.shadow.core.model.EmbossKind
-import app.orcinus.shadow.core.model.EmbossPlacement
-import app.orcinus.shadow.core.model.EmbossVolume
-import app.orcinus.shadow.core.model.EmbossVolumeOutcome
-import app.orcinus.shadow.core.model.FontFace
-import app.orcinus.shadow.core.model.LayerEditing
-import app.orcinus.shadow.core.model.LayerEditingOutcome
-import app.orcinus.shadow.core.model.MeasureAngle
-import app.orcinus.shadow.core.model.MeasureAssembly
-import app.orcinus.shadow.core.model.MeasureDistance
-import app.orcinus.shadow.core.model.MeasureFeature
-import app.orcinus.shadow.core.model.MeasureFeatureType
-import app.orcinus.shadow.core.model.MeasureHover
-import app.orcinus.shadow.core.model.MeasureHoverOutcome
-import app.orcinus.shadow.core.model.MeasureOutcome
-import app.orcinus.shadow.core.model.MeasurePlaneMesh
-import app.orcinus.shadow.core.model.MeasureRay
-import app.orcinus.shadow.core.model.MeasureResult
-import app.orcinus.shadow.core.model.MeasureEdit
-import app.orcinus.shadow.core.model.MeasureEditOutcome
-import app.orcinus.shadow.core.model.MeasureSelection
-import app.orcinus.shadow.core.model.MeasuredVolume
-import app.orcinus.shadow.core.model.Measurement
-import app.orcinus.shadow.core.model.MeshErrors
-import app.orcinus.shadow.core.model.ModelSettings
-import app.orcinus.shadow.core.model.ObjColorChoice
-import app.orcinus.shadow.core.model.ObjColorQuestion
-import app.orcinus.shadow.core.model.PlateCircle
-import app.orcinus.shadow.core.model.PlateNotice
-import app.orcinus.shadow.core.model.PlateNoticeKind
-import app.orcinus.shadow.core.model.PrintedObject
-import app.orcinus.shadow.core.model.SliceNotice
-import app.orcinus.shadow.core.model.SliceNoticeLevel
-import app.orcinus.shadow.core.model.SliceOutputNaming
-import app.orcinus.shadow.core.model.StoredTextStyles
-import app.orcinus.shadow.core.model.SvgPreview
-import app.orcinus.shadow.core.model.SvgPreviewOutcome
-import app.orcinus.shadow.core.model.SvgWarning
-import app.orcinus.shadow.core.model.TextHorizontalAlign
-import app.orcinus.shadow.core.model.TextStyle
-import app.orcinus.shadow.core.model.TextStylesOutcome
-import app.orcinus.shadow.core.model.TextVerticalAlign
-import app.orcinus.shadow.core.model.Vector3
 import app.orcinus.shadow.core.model.ColorRgba
 import app.orcinus.shadow.core.model.CopyClearance
 import app.orcinus.shadow.core.model.CutGroove
@@ -74,6 +30,11 @@ import app.orcinus.shadow.core.model.CutPlaneOutcome
 import app.orcinus.shadow.core.model.CutPreviewPart
 import app.orcinus.shadow.core.model.DirtyPreset
 import app.orcinus.shadow.core.model.DirtyPresetsOutcome
+import app.orcinus.shadow.core.model.EmbossData
+import app.orcinus.shadow.core.model.EmbossKind
+import app.orcinus.shadow.core.model.EmbossPlacement
+import app.orcinus.shadow.core.model.EmbossVolume
+import app.orcinus.shadow.core.model.EmbossVolumeOutcome
 import app.orcinus.shadow.core.model.EngineStatus
 import app.orcinus.shadow.core.model.EngineVersion
 import app.orcinus.shadow.core.model.FilamentUsage
@@ -82,6 +43,10 @@ import app.orcinus.shadow.core.model.FlatteningPlanesOutcome
 import app.orcinus.shadow.core.model.FlushOption
 import app.orcinus.shadow.core.model.FlushVolumes
 import app.orcinus.shadow.core.model.FlushVolumesOutcome
+import app.orcinus.shadow.core.model.FontFace
+import app.orcinus.shadow.core.model.GradientPoint
+import app.orcinus.shadow.core.model.LayerEditing
+import app.orcinus.shadow.core.model.LayerEditingOutcome
 import app.orcinus.shadow.core.model.LayerGcode
 import app.orcinus.shadow.core.model.LayerGcodeRules
 import app.orcinus.shadow.core.model.LayerGcodeType
@@ -89,12 +54,36 @@ import app.orcinus.shadow.core.model.LayerRange
 import app.orcinus.shadow.core.model.LoadedObject
 import app.orcinus.shadow.core.model.LoadedProject
 import app.orcinus.shadow.core.model.Manipulation
+import app.orcinus.shadow.core.model.MeasureAngle
+import app.orcinus.shadow.core.model.MeasureAssembly
+import app.orcinus.shadow.core.model.MeasureDistance
+import app.orcinus.shadow.core.model.MeasureEdit
+import app.orcinus.shadow.core.model.MeasureEditOutcome
+import app.orcinus.shadow.core.model.MeasureFeature
+import app.orcinus.shadow.core.model.MeasureFeatureType
+import app.orcinus.shadow.core.model.MeasureHover
+import app.orcinus.shadow.core.model.MeasureHoverOutcome
+import app.orcinus.shadow.core.model.MeasureOutcome
+import app.orcinus.shadow.core.model.MeasurePlaneMesh
+import app.orcinus.shadow.core.model.MeasureRay
+import app.orcinus.shadow.core.model.MeasureResult
+import app.orcinus.shadow.core.model.MeasureSelection
+import app.orcinus.shadow.core.model.MeasuredVolume
+import app.orcinus.shadow.core.model.Measurement
+import app.orcinus.shadow.core.model.MeshErrors
+import app.orcinus.shadow.core.model.MixedFilament
+import app.orcinus.shadow.core.model.MixedFilamentPreview
+import app.orcinus.shadow.core.model.MixedFilamentRecommendation
+import app.orcinus.shadow.core.model.MixedFilamentSlot
 import app.orcinus.shadow.core.model.ModelDimensions
 import app.orcinus.shadow.core.model.ModelInspection
 import app.orcinus.shadow.core.model.ModelInspectionOutcome
 import app.orcinus.shadow.core.model.ModelLoadOutcome
 import app.orcinus.shadow.core.model.ModelPath
+import app.orcinus.shadow.core.model.ModelSettings
 import app.orcinus.shadow.core.model.ModelSource
+import app.orcinus.shadow.core.model.ObjColorChoice
+import app.orcinus.shadow.core.model.ObjColorQuestion
 import app.orcinus.shadow.core.model.ObjectCut
 import app.orcinus.shadow.core.model.ObjectPart
 import app.orcinus.shadow.core.model.ObjectVolume
@@ -104,12 +93,15 @@ import app.orcinus.shadow.core.model.PaintedSurface
 import app.orcinus.shadow.core.model.PaintingOutcome
 import app.orcinus.shadow.core.model.PlacedInstance
 import app.orcinus.shadow.core.model.PlacedModel
+import app.orcinus.shadow.core.model.PlateCircle
 import app.orcinus.shadow.core.model.PlateDescription
 import app.orcinus.shadow.core.model.PlateDescriptionOutcome
 import app.orcinus.shadow.core.model.PlateGeometry
 import app.orcinus.shadow.core.model.PlateInspectionOutcome
 import app.orcinus.shadow.core.model.PlateInstance
 import app.orcinus.shadow.core.model.PlateManipulation
+import app.orcinus.shadow.core.model.PlateNotice
+import app.orcinus.shadow.core.model.PlateNoticeKind
 import app.orcinus.shadow.core.model.PlateValidation
 import app.orcinus.shadow.core.model.PlateValidationMessage
 import app.orcinus.shadow.core.model.Point2
@@ -120,6 +112,7 @@ import app.orcinus.shadow.core.model.PresetKind
 import app.orcinus.shadow.core.model.PresetListItem
 import app.orcinus.shadow.core.model.Presets
 import app.orcinus.shadow.core.model.PresetsOutcome
+import app.orcinus.shadow.core.model.PrintedObject
 import app.orcinus.shadow.core.model.ProfileId
 import app.orcinus.shadow.core.model.ProjectPlate
 import app.orcinus.shadow.core.model.ScenePath
@@ -129,15 +122,27 @@ import app.orcinus.shadow.core.model.SetupPrinterModel
 import app.orcinus.shadow.core.model.SetupPrintersOutcome
 import app.orcinus.shadow.core.model.SliceFailureCode
 import app.orcinus.shadow.core.model.SliceJobId
+import app.orcinus.shadow.core.model.SliceNotice
+import app.orcinus.shadow.core.model.SliceNoticeLevel
 import app.orcinus.shadow.core.model.SliceOutcome
+import app.orcinus.shadow.core.model.SliceOutputNaming
 import app.orcinus.shadow.core.model.SliceRequest
 import app.orcinus.shadow.core.model.SliceStatistics
 import app.orcinus.shadow.core.model.SlicingProfileSelection
 import app.orcinus.shadow.core.model.StepMeshOptions
+import app.orcinus.shadow.core.model.StoredTextStyles
+import app.orcinus.shadow.core.model.SvgPreview
+import app.orcinus.shadow.core.model.SvgPreviewOutcome
+import app.orcinus.shadow.core.model.SvgWarning
+import app.orcinus.shadow.core.model.TextHorizontalAlign
+import app.orcinus.shadow.core.model.TextStyle
+import app.orcinus.shadow.core.model.TextStylesOutcome
+import app.orcinus.shadow.core.model.TextVerticalAlign
 import app.orcinus.shadow.core.model.ThumbnailImage
 import app.orcinus.shadow.core.model.ThumbnailSize
 import app.orcinus.shadow.core.model.ThumbnailSizesOutcome
 import app.orcinus.shadow.core.model.Transform3
+import app.orcinus.shadow.core.model.Vector3
 import app.orcinus.shadow.core.model.VolumeDescription
 import app.orcinus.shadow.core.model.VolumeDescriptionOutcome
 import app.orcinus.shadow.core.model.VolumeOrigin
@@ -1117,7 +1122,70 @@ private fun PresetsParcel.fill(presets: Presets) {
     nozzleType = presets.nozzleType
     extruderCount = presets.extruderCount
     pelletPrinter = presets.pelletPrinter
+    physicalFilaments = presets.physicalFilaments
+    mixedFilaments = presets.mixedFilaments.map { slot ->
+        MixedFilamentSlotParcel().also {
+            it.slot = slot.slot
+            it.mix = slot.mix.toParcel()
+            it.broken = slot.broken
+            it.ramp = slot.ramp.toTypedArray()
+        }
+    }.toTypedArray()
 }
+
+internal fun MixedFilament.toParcel() = MixedFilamentParcel().also {
+    it.components = components.toIntArray()
+    it.ratios = ratios.toIntArray()
+    it.gradient = gradient
+    it.gradientDirection = gradientDirection
+    it.perPartGradient = perPartGradient
+    it.curve = gradientCurve.flatMap { point -> listOf(point.x, point.y, point.tangentIn, point.tangentOut) }.toDoubleArray()
+}
+
+internal fun MixedFilamentParcel.toMix() = MixedFilament(
+    components = components?.toList().orEmpty(),
+    ratios = ratios?.toList().orEmpty(),
+    gradient = gradient,
+    gradientDirection = gradientDirection,
+    perPartGradient = perPartGradient,
+    gradientCurve = curve?.toList().orEmpty().chunked(4).filter { it.size == 4 }.map { GradientPoint(it[0], it[1], it[2], it[3]) },
+)
+
+internal fun MixedFilamentPreview.toParcel() = MixedFilamentPreviewParcel().also {
+    it.color = color
+    it.ramp = ramp.toTypedArray()
+    it.hasUnselected = hasUnselected
+    it.mismatched = mismatchedTypes.zip(mismatchedSlots).map { (type, slots) ->
+        MixedFilamentRecommendationParcel().also { group ->
+            group.names = type
+            group.components = slots.toIntArray()
+        }
+    }.toTypedArray()
+    it.recommendations = recommendations.map { recommendation ->
+        MixedFilamentRecommendationParcel().also { parcel ->
+            parcel.components = recommendation.components.toIntArray()
+            parcel.ratios = recommendation.ratios.toIntArray()
+            parcel.color = recommendation.color
+            parcel.names = recommendation.names
+        }
+    }.toTypedArray()
+}
+
+internal fun MixedFilamentPreviewParcel.toPreview() = MixedFilamentPreview(
+    color = color.orEmpty(),
+    ramp = ramp?.toList().orEmpty(),
+    hasUnselected = hasUnselected,
+    mismatchedTypes = mismatched.orEmpty().map { it.names.orEmpty() },
+    mismatchedSlots = mismatched.orEmpty().map { it.components?.toList().orEmpty() },
+    recommendations = recommendations.orEmpty().map {
+        MixedFilamentRecommendation(
+            components = it.components?.toList().orEmpty(),
+            ratios = it.ratios?.toList().orEmpty(),
+            color = it.color.orEmpty(),
+            names = it.names.orEmpty(),
+        )
+    },
+)
 
 internal fun PresetChange.toParcel() = PresetChangeParcel().also {
     it.id = id
@@ -1196,6 +1264,15 @@ internal fun PresetsParcel.toPresetsOutcome(): PresetsOutcome {
         nozzleType = nozzleType.orEmpty(),
         extruderCount = extruderCount,
         pelletPrinter = pelletPrinter,
+        physicalFilaments = physicalFilaments,
+        mixedFilaments = mixedFilaments.orEmpty().map { slot ->
+            MixedFilamentSlot(
+                slot = slot.slot,
+                mix = slot.mix?.toMix() ?: MixedFilament(emptyList(), emptyList()),
+                broken = slot.broken,
+                ramp = slot.ramp?.toList().orEmpty(),
+            )
+        },
     )
     if (!asksUnsavedChanges) {
         return PresetsOutcome.Success(presets)

@@ -94,7 +94,78 @@ data class Presets(
     val extruderCount: Int = 1,
     /** pellet_modded_printer: the printer prints pellets, which the filament section is titled after. */
     val pelletPrinter: Boolean = false,
+    /**
+     * PresetBundle::num_physical_filaments(): the filaments of the plate that
+     * are real ones come first, as many as this; the mixed ones follow.
+     */
+    val physicalFilaments: Int = 0,
+    /** The mixed filaments of the plate, as the sidebar lists them. */
+    val mixedFilaments: List<MixedFilamentSlot> = emptyList(),
 )
+
+/**
+ * A point of a mixed filament's gradient curve (GradientAnchor of
+ * FilamentMixer.hpp): [x] the height from 0 to 1, [y] the first component's
+ * share, between 0.1 and 0.9, and the tangents a user bent it to, NaN for the
+ * ones the curve derives.
+ */
+data class GradientPoint(val x: Double, val y: Double, val tangentIn: Double = Double.NaN, val tangentOut: Double = Double.NaN)
+
+/**
+ * MixedFilamentResult of OrcaSlicer's MixedFilamentDialog: two or three
+ * physical filaments printed in alternating sublayers.
+ */
+data class MixedFilament(
+    /** The physical filaments, numbered from 1; 0 for a component not chosen yet. */
+    val components: List<Int>,
+    /** The share of each, in percent, summing to 100. */
+    val ratios: List<Int>,
+    /** A blend that changes with the height (two components only). */
+    val gradient: Boolean = false,
+    /** 0: from the first component's 90 % at the bottom to 10 % at the top; 1: the other way. */
+    val gradientDirection: Int = 0,
+    /** The gradient runs over each part's own height rather than the plate's. */
+    val perPartGradient: Boolean = false,
+    /** A custom curve of the first component's share over the height; empty for the straight line. */
+    val gradientCurve: List<GradientPoint> = emptyList(),
+)
+
+/** A mixed filament of the plate, as Sidebar::update_mixed_filament_list() shows it. */
+data class MixedFilamentSlot(
+    /** Its slot among all filaments of the plate, from 0. */
+    val slot: Int,
+    val mix: MixedFilament,
+    /** A component was deleted or is of another type than the others. */
+    val broken: Boolean = false,
+    /** The colours of a gradient from the bottom up; empty for one blend. */
+    val ramp: List<String> = emptyList(),
+)
+
+/** A blend MixedFilamentDialog's "Mixing Recommendations" offer. */
+data class MixedFilamentRecommendation(
+    val components: List<Int>,
+    val ratios: List<Int>,
+    val color: String,
+    /** The components' names joined by " + ". */
+    val names: String,
+)
+
+/** What MixedFilamentDialog shows for a mix as it is edited. */
+data class MixedFilamentPreview(
+    /** The blended colour, "#RRGGBB". */
+    val color: String,
+    /** A two-colour gradient's colours from the bottom up. */
+    val ramp: List<String> = emptyList(),
+    /** A component is not chosen yet: OK waits for it. */
+    val hasUnselected: Boolean = false,
+    /** With components of several types, the components ([mismatchedSlots]) of each type. */
+    val mismatchedTypes: List<String> = emptyList(),
+    val mismatchedSlots: List<List<Int>> = emptyList(),
+    val recommendations: List<MixedFilamentRecommendation> = emptyList(),
+) {
+    /** update_ok_button_state() */
+    val canConfirm: Boolean get() = !hasUnselected && mismatchedTypes.size <= 1
+}
 
 /** A plate type: curr_bed_type's [value] and OrcaSlicer's [label] for it. */
 data class BedTypeChoice(val value: String, val label: String)

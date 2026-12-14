@@ -37,6 +37,7 @@ import app.orcinus.shadow.core.model.CutPartsOutcome
 import app.orcinus.shadow.core.model.CutPlaneOutcome
 import app.orcinus.shadow.core.model.DirtyPresetsOutcome
 import app.orcinus.shadow.core.model.EmbossPlacement
+import app.orcinus.shadow.core.model.EmbossTransform
 import app.orcinus.shadow.core.model.EmbossVolumeOutcome
 import app.orcinus.shadow.core.model.EngineStatus
 import app.orcinus.shadow.core.model.ExportedMesh
@@ -55,15 +56,17 @@ import app.orcinus.shadow.core.model.LayerEditingOutcome
 import app.orcinus.shadow.core.model.LayerGcode
 import app.orcinus.shadow.core.model.LayerHeightEdit
 import app.orcinus.shadow.core.model.Manipulation
+import app.orcinus.shadow.core.model.MeasureEditOutcome
 import app.orcinus.shadow.core.model.MeasureHoverOutcome
 import app.orcinus.shadow.core.model.MeasureOutcome
 import app.orcinus.shadow.core.model.MeasureRay
 import app.orcinus.shadow.core.model.MeasureReset
-import app.orcinus.shadow.core.model.MeasureEditOutcome
 import app.orcinus.shadow.core.model.MeasuredVolume
 import app.orcinus.shadow.core.model.MeshBooleanOperation
 import app.orcinus.shadow.core.model.MeshExportOutcome
 import app.orcinus.shadow.core.model.MeshFormat
+import app.orcinus.shadow.core.model.MixedFilament
+import app.orcinus.shadow.core.model.MixedFilamentPreview
 import app.orcinus.shadow.core.model.ModelInspectionOutcome
 import app.orcinus.shadow.core.model.ModelLoad
 import app.orcinus.shadow.core.model.ModelLoadOutcome
@@ -131,7 +134,6 @@ import app.orcinus.shadow.core.model.SvgFileEdit
 import app.orcinus.shadow.core.model.SvgPreviewOutcome
 import app.orcinus.shadow.core.model.TextStyle
 import app.orcinus.shadow.core.model.TextStylesOutcome
-import app.orcinus.shadow.core.model.EmbossTransform
 import app.orcinus.shadow.core.model.ThumbnailImage
 import app.orcinus.shadow.core.model.ThumbnailSizesOutcome
 import app.orcinus.shadow.core.model.Transform3
@@ -1036,6 +1038,19 @@ class RemoteSlicerEngine(
             }
         }
 
+    override suspend fun shiftPaintedFilaments(
+        plateObject: PlacedModel,
+        firstFilament: Int,
+        profiles: SlicingProfileSelection,
+        outputPrefix: ScenePath,
+    ): PaintingOutcome = withContext(Dispatchers.IO) {
+        try {
+            service().shiftPaintedFilaments(listOf(plateObject).toParcels().first(), firstFilament, profiles.toParcel(), outputPrefix.value).toOutcome()
+        } catch (_: RemoteException) {
+            PaintingOutcome.Failure(PROCESS_DIED)
+        }
+    }
+
     override suspend fun renumberPaintedFilaments(
         plateObject: PlacedModel,
         filamentCount: Int,
@@ -1431,6 +1446,15 @@ class RemoteSlicerEngine(
 
     override suspend fun setFilamentColor(index: Int, color: String): PresetsOutcome =
         remote(PresetsOutcome::Failure) { setFilamentColor(index, color).toPresetsOutcome() }
+
+    override suspend fun addMixedFilament(mix: MixedFilament): PresetsOutcome =
+        remote(PresetsOutcome::Failure) { addMixedFilament(mix.toParcel()).toPresetsOutcome() }
+
+    override suspend fun editMixedFilament(slot: Int, mix: MixedFilament): PresetsOutcome =
+        remote(PresetsOutcome::Failure) { editMixedFilament(slot, mix.toParcel()).toPresetsOutcome() }
+
+    override suspend fun previewMixedFilament(mix: MixedFilament): MixedFilamentPreview? =
+        remote({ null }) { previewMixedFilament(mix.toParcel())?.toPreview() }
 
     override suspend fun printerConnection(): PrinterConnectionOutcome =
         remote(PrinterConnectionOutcome::Failure) { printerConnection().toPrinterConnectionOutcome() }

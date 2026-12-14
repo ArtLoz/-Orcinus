@@ -281,6 +281,41 @@ internal class NativePresetState(
     @JvmField val nozzleType: String,
     @JvmField val extruderCount: Int,
     @JvmField val pelletPrinter: Boolean,
+    @JvmField val physicalFilaments: Int,
+    @JvmField val mixedFilaments: Array<NativeMixedFilamentSlot>,
+)
+
+/** MixedFilament of orca_engine_adapter.hpp; the curve flattened to x, y and the two tangents of each point. */
+internal class NativeMixedFilament(
+    @JvmField val components: IntArray,
+    @JvmField val ratios: IntArray,
+    @JvmField val gradient: Boolean,
+    @JvmField val gradientDirection: Int,
+    @JvmField val perPartGradient: Boolean,
+    @JvmField val curve: DoubleArray,
+)
+
+/** Constructed by the native bridge; see MixedFilamentSlot in orca_engine_adapter.hpp. */
+internal class NativeMixedFilamentSlot(
+    @JvmField val slot: Int,
+    @JvmField val mix: NativeMixedFilament,
+    @JvmField val broken: Boolean,
+    @JvmField val ramp: Array<String>,
+)
+
+/** Constructed by the native bridge; see MixedFilamentPreview, its recommendations as parallel arrays. */
+internal class NativeMixedFilamentPreview(
+    @JvmField val status: Long,
+    @JvmField val message: String,
+    @JvmField val color: String,
+    @JvmField val ramp: Array<String>,
+    @JvmField val hasUnselected: Boolean,
+    @JvmField val mismatchedTypes: Array<String>,
+    @JvmField val mismatchedSlots: Array<IntArray>,
+    @JvmField val recommendationComponents: Array<IntArray>,
+    @JvmField val recommendationRatios: Array<IntArray>,
+    @JvmField val recommendationColors: Array<String>,
+    @JvmField val recommendationNames: Array<String>,
 )
 
 /** Constructed by the native bridge; see DirtyPreset in orca_engine_adapter.hpp. */
@@ -1449,6 +1484,17 @@ internal object NativeBindings {
         outputPrefix: String,
     ): NativePainting
 
+    /** shift_painted_filaments(): the colours painted from firstFilament on, one up after a physical filament went in before them. */
+    external fun shiftPaintedFilaments(
+        plateObject: NativePlate,
+        firstFilament: Int,
+        printerProfile: String,
+        filamentProfile: String,
+        filamentProfiles: Array<String>,
+        processProfile: String,
+        outputPrefix: String,
+    ): NativePainting
+
     /** GLGizmoPainterBase: opens the painting tool of a kind on an object or one of its parts. */
     external fun beginPainting(
         /** The object alone, as a plate of one. */
@@ -2354,6 +2400,15 @@ internal object NativeBindings {
     external fun selectFilament(index: Long, name: String, action: Long): NativePresetState
 
     external fun setFilamentColor(index: Long, color: String): NativePresetState
+
+    /** add_mixed_filament() */
+    external fun addMixedFilament(mix: NativeMixedFilament): NativePresetState
+
+    /** edit_mixed_filament() */
+    external fun editMixedFilament(slot: Int, mix: NativeMixedFilament): NativePresetState
+
+    /** preview_mixed_filament() */
+    external fun previewMixedFilament(mix: NativeMixedFilament): NativeMixedFilamentPreview
 
     /** finish_filament_edit(): ParamsDialog closing, Sidebar::finish_param_edit(). */
     external fun finishFilamentEdit()

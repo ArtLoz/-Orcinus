@@ -19,6 +19,7 @@ import app.orcinus.shadow.core.model.CopyPlacement
 import app.orcinus.shadow.core.model.CreateFilamentRequest
 import app.orcinus.shadow.core.model.CutGroove
 import app.orcinus.shadow.core.model.CutPartSelection
+import app.orcinus.shadow.core.model.EmbossTransform
 import app.orcinus.shadow.core.model.ExportedMesh
 import app.orcinus.shadow.core.model.FilamentPresetChoice
 import app.orcinus.shadow.core.model.FlowRateCalibration
@@ -56,7 +57,6 @@ import app.orcinus.shadow.core.model.SliceJobId
 import app.orcinus.shadow.core.model.SliceOutcome
 import app.orcinus.shadow.core.model.SliceRequest
 import app.orcinus.shadow.core.model.SlicedPlates
-import app.orcinus.shadow.core.model.EmbossTransform
 import app.orcinus.shadow.core.model.SvgFileEdit
 import app.orcinus.shadow.core.model.ThumbnailImage
 import app.orcinus.shadow.core.model.ThumbnailSize
@@ -65,9 +65,9 @@ import app.orcinus.shadow.core.model.Vector3
 import app.orcinus.shadow.core.model.VolumeManipulation
 import app.orcinus.shadow.core.model.VolumeType
 import app.orcinus.shadow.core.model.clippingPlaneOf
-import app.orcinus.shadow.core.model.paintRaysOf
 import app.orcinus.shadow.core.model.cutConnectors
 import app.orcinus.shadow.core.model.numbers
+import app.orcinus.shadow.core.model.paintRaysOf
 import app.orcinus.shadow.slicing.api.AppConfigStore
 import app.orcinus.shadow.slicing.api.BrimEarsEditor
 import app.orcinus.shadow.slicing.api.EmbossEditor
@@ -882,6 +882,15 @@ abstract class SlicerService<E> : Service()
             engine.paintedColors(arrayOf(plateObject).toPlacedModels().first(), profiles.toProfiles(), ScenePath(meshPrefix))
         }.toParcel()
 
+        override fun shiftPaintedFilaments(
+            plateObject: PlacedModelParcel,
+            firstFilament: Int,
+            profiles: ProfilesParcel,
+            outputPrefix: String,
+        ): PaintingParcel = runBlocking {
+            engine.shiftPaintedFilaments(arrayOf(plateObject).toPlacedModels().first(), firstFilament, profiles.toProfiles(), ScenePath(outputPrefix))
+        }.toParcel()
+
         override fun renumberPaintedFilaments(
             plateObject: PlacedModelParcel,
             filamentCount: Int,
@@ -1186,6 +1195,14 @@ abstract class SlicerService<E> : Service()
 
         override fun setFilamentColor(index: Int, color: String): PresetsParcel =
             runBlocking { engine.setFilamentColor(index, color) }.toParcel()
+
+        override fun addMixedFilament(mix: MixedFilamentParcel): PresetsParcel = runBlocking { engine.addMixedFilament(mix.toMix()) }.toParcel()
+
+        override fun editMixedFilament(slot: Int, mix: MixedFilamentParcel): PresetsParcel =
+            runBlocking { engine.editMixedFilament(slot, mix.toMix()) }.toParcel()
+
+        override fun previewMixedFilament(mix: MixedFilamentParcel): MixedFilamentPreviewParcel? =
+            runBlocking { engine.previewMixedFilament(mix.toMix()) }?.toParcel()
 
         override fun printerConnection(): PrinterConnectionParcel = runBlocking { engine.printerConnection() }.toParcel()
 

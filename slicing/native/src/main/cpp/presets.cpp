@@ -15,9 +15,11 @@
 
 #include "engine_context.hpp"
 #include "libslic3r/AppConfig.hpp"
+#include "libslic3r/FilamentMixer.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Utils.hpp"
+#include "mixed_filaments.hpp"
 #include "settings_tab.hpp"
 #include "setup_catalog.hpp"
 
@@ -488,6 +490,8 @@ PresetState preset_state(Slic3r::PresetBundle& bundle)
         }
         state.filament_display_types.push_back(displayed);
     }
+    state.physical_filaments = bundle.physical_filament_config_indices().size();
+    state.mixed_filaments = detail::describe_mixed_filaments(bundle);
     state.printers = plater_combo_items(bundle, Slic3r::Preset::TYPE_PRINTER);
     state.filaments = plater_combo_items(bundle, Slic3r::Preset::TYPE_FILAMENT);
     state.processes = tab_combo_items(bundle, bundle.prints);
@@ -1197,10 +1201,39 @@ PresetState add_filament(const std::string& custom_color)
         if (bundle.filament_presets.size() >= MAXIMUM_EXTRUDER_NUMBER) {
             return preset_failure(SceneStatus::profile_not_found, "A plate prints with at most 64 filaments");
         }
-        const std::size_t count = bundle.filament_presets.size() + 1;
         const std::string color =
             custom_color.empty() ? filament_palette()[engine().next_filament_color++ % filament_palette().size()] : custom_color;
-        bundle.set_num_filaments(unsigned(count), color);
+        // Sidebar::add_custom_filament(): mixed-color slots are kept at the tail of the
+        // filament arrays, so a new physical filament goes just after the last physical
+        // one rather than at the end. The app moves the objects and painting of the
+        // mixed slots up by one (PlateFilamentRenumbering).
+        const std::size_t insert_pos = bundle.num_physical_filaments();
+        const std::size_t total = insert_pos + bundle.num_mixed_filaments();
+        bundle.set_num_filaments(unsigned(total + 1), color);
+        if (insert_pos < total) {
+            auto& presets = bundle.filament_presets;
+            std::rotate(presets.begin() + insert_pos, presets.begin() + total, presets.end());
+            Slic3r::DynamicPrintConfig& project_config = bundle.project_config;
+            const auto rotate = [&](auto* opt) {
+                if (opt != nullptr && opt->values.size() > total) {
+                    std::rotate(opt->values.begin() + insert_pos, opt->values.begin() + total, opt->values.end());
+                }
+            };
+            for (const char* key : {"filament_colour", "filament_multi_colour", "filament_colour_type", "filament_mixed_components",
+                                    "filament_mixed_sublayer_ratios", "filament_mixed_gradient_range", "filament_mixed_gradient_curve"}) {
+                rotate(project_config.option<Slic3r::ConfigOptionStrings>(key));
+            }
+            for (const char* key : {"filament_map", "filament_nozzle_map", "filament_volume_map"}) {
+                rotate(project_config.option<Slic3r::ConfigOptionInts>(key));
+            }
+            for (const char* key : {"filament_is_mixed", "filament_mixed_gradient", "filament_mixed_gradient_per_part"}) {
+                rotate(project_config.option<Slic3r::ConfigOptionBools>(key));
+            }
+            auto& ams_mc = bundle.ams_multi_color_filment;
+            if (ams_mc.size() > total) {
+                std::rotate(ams_mc.begin() + insert_pos, ams_mc.begin() + total, ams_mc.end());
+            }
+        }
         detail::reload_tab_after_selection(PresetKind::print);
         export_selections(bundle);
         save_config(engine());
@@ -1238,6 +1271,83 @@ PresetState remove_filament(const std::int64_t index)
         return preset_state(bundle);
     } catch (const std::exception& error) {
         return preset_failure(SceneStatus::profile_not_found, error.what());
+    }
+}
+
+PresetState add_mixed_filament(const MixedFilament& mix)
+{
+    const std::lock_guard<std::mutex> engine_lock(engine().mutex);
+    if (engine().bundle == nullptr) {
+        return preset_failure(SceneStatus::engine_not_ready, "OrcaSlicer profiles are not loaded");
+    }
+    try {
+        Slic3r::PresetBundle& bundle = *engine().bundle;
+        follow_config(engine());
+        // create_mixed_filament_from_result()
+        const detail::PhysicalFilaments physical = detail::physical_filaments(bundle);
+        if (physical.slots.size() < 2 || !detail::valid_mix(mix, physical.slots.size())) {
+            return preset_failure(SceneStatus::profile_not_found, "A mixed filament takes two or three of the physical filaments");
+        }
+        if (bundle.filament_presets.size() >= std::size_t(Slic3r::EnforcerBlockerType::ExtruderMax)) {
+            return preset_failure(SceneStatus::profile_not_found, "A plate prints with at most 64 filaments");
+        }
+        const std::size_t new_idx = bundle.filament_presets.size();
+        bundle.set_num_filaments(unsigned(new_idx + 1), detail::blend_mixed_color(mix.components, mix.ratios, physical.colors));
+        detail::write_mixed_filament(bundle.project_config, new_idx, mix, physical.colors);
+        // The slot prints with its first component's preset.
+        const std::size_t first = physical.slots[std::size_t(mix.components.front()) - 1];
+        if (first < bundle.filament_presets.size() && new_idx < bundle.filament_presets.size()) {
+            bundle.filament_presets[new_idx] = bundle.filament_presets[first];
+        }
+        detail::reload_tab_after_selection(PresetKind::print);
+        export_selections(bundle);
+        save_config(engine());
+        return preset_state(bundle);
+    } catch (const std::exception& error) {
+        return preset_failure(SceneStatus::profile_not_found, error.what());
+    }
+}
+
+PresetState edit_mixed_filament(const std::int64_t slot, const MixedFilament& mix)
+{
+    const std::lock_guard<std::mutex> engine_lock(engine().mutex);
+    if (engine().bundle == nullptr) {
+        return preset_failure(SceneStatus::engine_not_ready, "OrcaSlicer profiles are not loaded");
+    }
+    try {
+        Slic3r::PresetBundle& bundle = *engine().bundle;
+        follow_config(engine());
+        // Sidebar::edit_mixed_filament() after the dialog's OK
+        if (slot < 0 || !bundle.is_mixed_filament(std::size_t(slot))) {
+            return preset_failure(SceneStatus::profile_not_found, "No such mixed filament");
+        }
+        const detail::PhysicalFilaments physical = detail::physical_filaments(bundle);
+        if (!detail::valid_mix(mix, physical.slots.size())) {
+            return preset_failure(SceneStatus::profile_not_found, "A mixed filament takes two or three of the physical filaments");
+        }
+        detail::write_mixed_filament(bundle.project_config, std::size_t(slot), mix, physical.colors);
+        export_selections(bundle);
+        save_config(engine());
+        return preset_state(bundle);
+    } catch (const std::exception& error) {
+        return preset_failure(SceneStatus::profile_not_found, error.what());
+    }
+}
+
+MixedFilamentPreview preview_mixed_filament(const MixedFilament& mix)
+{
+    MixedFilamentPreview preview;
+    const std::lock_guard<std::mutex> engine_lock(engine().mutex);
+    if (engine().bundle == nullptr) {
+        preview.message = "OrcaSlicer profiles are not loaded";
+        return preview;
+    }
+    try {
+        return detail::preview_mixed_filament(*engine().bundle, mix);
+    } catch (const std::exception& error) {
+        preview.status = SceneStatus::profile_not_found;
+        preview.message = error.what();
+        return preview;
     }
 }
 

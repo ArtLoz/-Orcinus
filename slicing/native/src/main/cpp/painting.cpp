@@ -7,6 +7,7 @@
 // in hand.
 
 #include <algorithm>
+#include <functional>
 #include <array>
 #include <cstdint>
 #include <fstream>
@@ -606,13 +607,15 @@ PaintingState painted_colors(const PlateObject& object, const ProfileSelection& 
     }
 }
 
-PaintingState renumber_painted_filaments(
+namespace {
+
+// Loads the object with its painting, lets change rework the facets of each
+// painted volume, and writes them again as the paint files the app keeps.
+PaintingState repaint_object(
     const PlateObject& object,
-    const int filament_count,
-    const int deleted_filament,
-    const int replace_filament,
     const ProfileSelection& profiles,
-    const std::string& output_prefix
+    const std::string& output_prefix,
+    const std::function<void(Slic3r::ModelVolume&)>& change
 )
 {
     PaintingState result;
@@ -645,11 +648,7 @@ PaintingState renumber_painted_filaments(
             if (volume.mmu_segmentation_facets.empty()) {
                 continue;
             }
-            // Orca renumbers a volume once one of its filaments is the deleted one
-            // or after it, or beyond the count; the facets of the filaments before
-            // stay as they are, so every painted volume goes through it here.
-            volume.mmu_segmentation_facets.set_enforcer_block_type_limit(volume, static_cast<Slic3r::EnforcerBlockerType>(filament_count),
-                static_cast<Slic3r::EnforcerBlockerType>(deleted_filament), static_cast<Slic3r::EnforcerBlockerType>(replace_filament));
+            change(volume);
             facets[index] = painted_facets_of(volume, output_prefix + "-" + std::to_string(index) + ".painted");
         }
         result.facets = facets.front();
@@ -661,6 +660,39 @@ PaintingState renumber_painted_filaments(
         result.message = error.what();
         return result;
     }
+}
+
+}  // namespace
+
+PaintingState renumber_painted_filaments(
+    const PlateObject& object,
+    const int filament_count,
+    const int deleted_filament,
+    const int replace_filament,
+    const ProfileSelection& profiles,
+    const std::string& output_prefix
+)
+{
+    return repaint_object(object, profiles, output_prefix, [&](Slic3r::ModelVolume& volume) {
+        // Orca renumbers a volume once one of its filaments is the deleted one
+        // or after it, or beyond the count; the facets of the filaments before
+        // stay as they are, so every painted volume goes through it here.
+        volume.mmu_segmentation_facets.set_enforcer_block_type_limit(volume, static_cast<Slic3r::EnforcerBlockerType>(filament_count),
+            static_cast<Slic3r::EnforcerBlockerType>(deleted_filament), static_cast<Slic3r::EnforcerBlockerType>(replace_filament));
+    });
+}
+
+PaintingState shift_painted_filaments(
+    const PlateObject& object,
+    const int first_filament,
+    const ProfileSelection& profiles,
+    const std::string& output_prefix
+)
+{
+    return repaint_object(object, profiles, output_prefix, [&](Slic3r::ModelVolume& volume) {
+        // Sidebar::add_custom_filament(): paint data of the slots from first_filament on moves up one.
+        volume.mmu_segmentation_facets.shift_states_above(volume, static_cast<Slic3r::EnforcerBlockerType>(first_filament), +1);
+    });
 }
 
 // Called by the adapter while it loads a plate, so painted objects are sliced

@@ -1,13 +1,13 @@
 package app.orcinus.shadow.slicing.service;
 
 import app.orcinus.shadow.slicing.service.AppConfigParcel;
+import app.orcinus.shadow.slicing.service.ArrangeSettingsParcel;
+import app.orcinus.shadow.slicing.service.BedShapeParcel;
 import app.orcinus.shadow.slicing.service.BrimEarsParcel;
 import app.orcinus.shadow.slicing.service.CalibrationParcel;
 import app.orcinus.shadow.slicing.service.CalibrationPrinterParcel;
-import app.orcinus.shadow.slicing.service.DirtyPresetsParcel;
-import app.orcinus.shadow.slicing.service.ArrangeSettingsParcel;
-import app.orcinus.shadow.slicing.service.BedShapeParcel;
 import app.orcinus.shadow.slicing.service.ConfigExportOptionsParcel;
+import app.orcinus.shadow.slicing.service.ConfigTransferParcel;
 import app.orcinus.shadow.slicing.service.CreateFilamentOptionsParcel;
 import app.orcinus.shadow.slicing.service.CreatePrinterOptionsParcel;
 import app.orcinus.shadow.slicing.service.CreatePrinterRequestParcel;
@@ -16,59 +16,61 @@ import app.orcinus.shadow.slicing.service.CutObjectParcel;
 import app.orcinus.shadow.slicing.service.CutParcel;
 import app.orcinus.shadow.slicing.service.CutPartsParcel;
 import app.orcinus.shadow.slicing.service.CutPlaneParcel;
+import app.orcinus.shadow.slicing.service.DirtyPresetsParcel;
 import app.orcinus.shadow.slicing.service.EmbossPlacementParcel;
 import app.orcinus.shadow.slicing.service.EmbossVolumeParcel;
-import app.orcinus.shadow.slicing.service.FontFaceParcel;
-import app.orcinus.shadow.slicing.service.LayerEditingParcel;
-import app.orcinus.shadow.slicing.service.MeasureHoverParcel;
-import app.orcinus.shadow.slicing.service.MeasureEditParcel;
-import app.orcinus.shadow.slicing.service.MeasurementParcel;
-import app.orcinus.shadow.slicing.service.PlateValidationParcel;
-import app.orcinus.shadow.slicing.service.PresetCreationParcel;
-import app.orcinus.shadow.slicing.service.FilamentPresetsParcel;
-import app.orcinus.shadow.slicing.service.ConfigTransferParcel;
-import app.orcinus.shadow.slicing.service.PresetBundlesParcel;
 import app.orcinus.shadow.slicing.service.EngineStatusParcel;
+import app.orcinus.shadow.slicing.service.FilamentPresetsParcel;
 import app.orcinus.shadow.slicing.service.FlatteningPlanesParcel;
-import app.orcinus.shadow.slicing.service.VolumeDescriptionParcel;
+import app.orcinus.shadow.slicing.service.FlushVolumesParcel;
+import app.orcinus.shadow.slicing.service.FontFaceParcel;
 import app.orcinus.shadow.slicing.service.GcodeLoadParcel;
-import app.orcinus.shadow.slicing.service.InspectionParcel;
+import app.orcinus.shadow.slicing.service.GcodePlaceholderInfoParcel;
+import app.orcinus.shadow.slicing.service.GcodePlaceholdersParcel;
 import app.orcinus.shadow.slicing.service.IModelLoadProgress;
 import app.orcinus.shadow.slicing.service.IPlacementProgress;
 import app.orcinus.shadow.slicing.service.ISliceCallback;
+import app.orcinus.shadow.slicing.service.InspectionParcel;
+import app.orcinus.shadow.slicing.service.LayerEditingParcel;
+import app.orcinus.shadow.slicing.service.MeasureEditParcel;
+import app.orcinus.shadow.slicing.service.MeasureHoverParcel;
+import app.orcinus.shadow.slicing.service.MeasurementParcel;
+import app.orcinus.shadow.slicing.service.MeshExportParcel;
+import app.orcinus.shadow.slicing.service.MixedFilamentParcel;
+import app.orcinus.shadow.slicing.service.MixedFilamentPreviewParcel;
 import app.orcinus.shadow.slicing.service.ModelLoadParcel;
+import app.orcinus.shadow.slicing.service.ModelSettingsOutcomeParcel;
 import app.orcinus.shadow.slicing.service.ModelSettingsParcel;
 import app.orcinus.shadow.slicing.service.ModelSourceParcel;
 import app.orcinus.shadow.slicing.service.OrcaTextParcel;
-import app.orcinus.shadow.slicing.service.PlacedModelParcel;
-import app.orcinus.shadow.slicing.service.PlateDescriptionParcel;
-import app.orcinus.shadow.slicing.service.PlacementParcel;
-import app.orcinus.shadow.slicing.service.PlateInspectionParcel;
-import app.orcinus.shadow.slicing.service.MeshExportParcel;
-import app.orcinus.shadow.slicing.service.FlushVolumesParcel;
 import app.orcinus.shadow.slicing.service.PaintingParcel;
-import app.orcinus.shadow.slicing.service.TextStyleParcel;
-import app.orcinus.shadow.slicing.service.SvgPreviewParcel;
-import app.orcinus.shadow.slicing.service.TextStylesParcel;
-import app.orcinus.shadow.slicing.service.WipeTowerParcel;
+import app.orcinus.shadow.slicing.service.PlacedModelParcel;
+import app.orcinus.shadow.slicing.service.PlacementParcel;
+import app.orcinus.shadow.slicing.service.PlateDescriptionParcel;
+import app.orcinus.shadow.slicing.service.PlateInspectionParcel;
+import app.orcinus.shadow.slicing.service.PlateValidationParcel;
+import app.orcinus.shadow.slicing.service.PresetBundlesParcel;
+import app.orcinus.shadow.slicing.service.PresetComparisonParcel;
+import app.orcinus.shadow.slicing.service.PresetCreationParcel;
 import app.orcinus.shadow.slicing.service.PresetNameParcel;
 import app.orcinus.shadow.slicing.service.PresetNamesParcel;
 import app.orcinus.shadow.slicing.service.PresetSettingsParcel;
-import app.orcinus.shadow.slicing.service.PrinterConnectionParcel;
-import app.orcinus.shadow.slicing.service.SimplifyParcel;
-import app.orcinus.shadow.slicing.service.ModelSettingsOutcomeParcel;
-import app.orcinus.shadow.slicing.service.PresetComparisonParcel;
 import app.orcinus.shadow.slicing.service.PresetsParcel;
-import app.orcinus.shadow.slicing.service.ProjectPlateParcel;
+import app.orcinus.shadow.slicing.service.PrinterConnectionParcel;
 import app.orcinus.shadow.slicing.service.ProfilesParcel;
+import app.orcinus.shadow.slicing.service.ProjectPlateParcel;
 import app.orcinus.shadow.slicing.service.SearchCatalogParcel;
-import app.orcinus.shadow.slicing.service.ThumbnailSizesParcel;
-import app.orcinus.shadow.slicing.service.GcodePlaceholderInfoParcel;
-import app.orcinus.shadow.slicing.service.GcodePlaceholdersParcel;
-import app.orcinus.shadow.slicing.service.SetupFilamentsParcel;
 import app.orcinus.shadow.slicing.service.SettingsTabParcel;
+import app.orcinus.shadow.slicing.service.SetupFilamentsParcel;
 import app.orcinus.shadow.slicing.service.SetupPrintersParcel;
+import app.orcinus.shadow.slicing.service.SimplifyParcel;
 import app.orcinus.shadow.slicing.service.SliceRequestParcel;
+import app.orcinus.shadow.slicing.service.SvgPreviewParcel;
+import app.orcinus.shadow.slicing.service.TextStyleParcel;
+import app.orcinus.shadow.slicing.service.TextStylesParcel;
+import app.orcinus.shadow.slicing.service.ThumbnailSizesParcel;
+import app.orcinus.shadow.slicing.service.VolumeDescriptionParcel;
+import app.orcinus.shadow.slicing.service.WipeTowerParcel;
 
 /** Binder interface of SlicerService. Calls block; clients call off the main thread. */
 interface ISlicerService {
@@ -416,6 +418,13 @@ interface ISlicerService {
         in ProfilesParcel profiles,
         String outputPrefix
     );
+    /** shift_painted_filaments(): the colours painted from firstFilament on, one up. */
+    PaintingParcel shiftPaintedFilaments(
+        in PlacedModelParcel plateObject,
+        int firstFilament,
+        in ProfilesParcel profiles,
+        String outputPrefix
+    );
     /** GLGizmoPainterBase: the painting tools of the 3D view; kind is the PaintKind's name. */
     PaintingParcel beginPainting(
         in PlacedModelParcel plateObject,
@@ -488,6 +497,11 @@ interface ISlicerService {
     PresetsParcel removeFilament(int index);
     PresetsParcel selectFilament(int index, String name, String action);
     PresetsParcel setFilamentColor(int index, String color);
+    /** add_mixed_filament() and edit_mixed_filament() */
+    PresetsParcel addMixedFilament(in MixedFilamentParcel mix);
+    PresetsParcel editMixedFilament(int slot, in MixedFilamentParcel mix);
+    /** preview_mixed_filament(); null when the engine cannot tell. */
+    @nullable MixedFilamentPreviewParcel previewMixedFilament(in MixedFilamentParcel mix);
     /** finish_filament_edit(): the filament tab edits no slot any more. */
     void finishFilamentEdit();
     /** take_config_corrupted(): OrcaSlicer.conf was made anew at start-up; true once. */

@@ -9868,3 +9868,75 @@ TEST_CASE("A G-code file and a sliced plate's .gcode.3mf open in the preview, as
     CHECK(modelled.plates.front().gcode_path.empty());
 }
 
+
+TEST_CASE("Mixed filaments follow the physical ones, blend their colours and keep their components", "[Adapter][Presets][Mixed]")
+{
+    require_engine();
+    REQUIRE(orca::select_preset(orca::PresetChoice::printer, "Creality K2 Plus 0.4 nozzle").status == orca::SceneStatus::success);
+    REQUIRE(orca::select_preset(orca::PresetChoice::filament, "Generic PLA @K2 Plus-all").status == orca::SceneStatus::success);
+    REQUIRE(orca::set_filament_color(0, "#FFFFFF").status == orca::SceneStatus::success);
+    const orca::PresetState two = orca::add_filament("#0000FF");
+    REQUIRE(two.status == orca::SceneStatus::success);
+    REQUIRE(two.physical_filaments == 2);
+    CHECK(two.mixed_filaments.empty());
+
+    // MixedFilamentDialog: the preview of white and blue, half and half, and the
+    // same-type pairs it recommends.
+    orca::MixedFilament mix;
+    mix.components = {1, 2};
+    mix.ratios = {50, 50};
+    const orca::MixedFilamentPreview preview = orca::preview_mixed_filament(mix);
+    REQUIRE(preview.status == orca::SceneStatus::success);
+    CHECK(preview.color.size() == 7);
+    CHECK(preview.ramp.empty());
+    CHECK_FALSE(preview.has_unselected);
+    CHECK(preview.mismatched_types.empty());
+    REQUIRE(preview.recommendations.size() == 1);
+    CHECK(preview.recommendations.front().components == std::vector<int>{1, 2});
+    orca::MixedFilament unselected = mix;
+    unselected.components = {1, 0};
+    CHECK(orca::preview_mixed_filament(unselected).has_unselected);
+
+    // create_mixed_filament_from_result(): the last slot, coloured with the blend.
+    const orca::PresetState mixed = orca::add_mixed_filament(mix);
+    REQUIRE(mixed.status == orca::SceneStatus::success);
+    REQUIRE(mixed.selection.filaments.size() == 3);
+    CHECK(mixed.physical_filaments == 2);
+    REQUIRE(mixed.mixed_filaments.size() == 1);
+    CHECK(mixed.mixed_filaments.front().slot == 2);
+    CHECK(mixed.mixed_filaments.front().mix.components == std::vector<int>{1, 2});
+    CHECK(mixed.mixed_filaments.front().mix.ratios == std::vector<int>{50, 50});
+    CHECK_FALSE(mixed.mixed_filaments.front().broken);
+    CHECK(mixed.filament_colors[2] == orca::preview_mixed_filament(mix).color);
+
+    // edit_mixed_filament(): a gradient has a ramp from the bottom up.
+    orca::MixedFilament gradient = mix;
+    gradient.gradient = true;
+    const orca::PresetState edited = orca::edit_mixed_filament(2, gradient);
+    REQUIRE(edited.status == orca::SceneStatus::success);
+    REQUIRE(edited.mixed_filaments.size() == 1);
+    CHECK(edited.mixed_filaments.front().mix.gradient);
+    CHECK(edited.mixed_filaments.front().mix.gradient_direction == 0);
+    CHECK_FALSE(edited.mixed_filaments.front().ramp.empty());
+
+    // Sidebar::add_custom_filament(): a physical filament goes in before the mix.
+    const orca::PresetState three = orca::add_filament("#FF0000");
+    REQUIRE(three.status == orca::SceneStatus::success);
+    CHECK(three.physical_filaments == 3);
+    REQUIRE(three.mixed_filaments.size() == 1);
+    CHECK(three.mixed_filaments.front().slot == 3);
+    CHECK(three.filament_colors[2] == "#FF0000");
+    CHECK(three.mixed_filaments.front().mix.components == std::vector<int>{1, 2});
+
+    // A component that leaves breaks the mix (update_num_filaments() remaps it to 0).
+    const orca::PresetState removed = orca::remove_filament(1);
+    REQUIRE(removed.status == orca::SceneStatus::success);
+    REQUIRE(removed.mixed_filaments.size() == 1);
+    CHECK(removed.mixed_filaments.front().slot == 2);
+    CHECK(removed.mixed_filaments.front().broken);
+
+    // Back to one filament for the other tests.
+    REQUIRE(orca::remove_filament(2).status == orca::SceneStatus::success);
+    REQUIRE(orca::remove_filament(1).status == orca::SceneStatus::success);
+    CHECK(orca::describe_presets().mixed_filaments.empty());
+}

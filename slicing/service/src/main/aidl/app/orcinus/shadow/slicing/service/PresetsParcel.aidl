@@ -1,5 +1,6 @@
 package app.orcinus.shadow.slicing.service;
 
+import app.orcinus.shadow.slicing.service.MixedFilamentSlotParcel;
 import app.orcinus.shadow.slicing.service.PresetChangeParcel;
 import app.orcinus.shadow.slicing.service.PresetItemParcel;
 import app.orcinus.shadow.slicing.service.ProfilesParcel;
@@ -53,4 +54,7 @@ parcelable PresetsParcel {
     @nullable String changedPreset;
     boolean transferDropsVariants;
     boolean cancelSelects;
+    /** Presets.physicalFilaments and mixedFilaments */
+    int physicalFilaments;
+    @nullable MixedFilamentSlotParcel[] mixedFilaments;
 }

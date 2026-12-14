@@ -40,6 +40,8 @@ import app.orcinus.shadow.core.model.Manipulation
 import app.orcinus.shadow.core.model.MeshBooleanOperation
 import app.orcinus.shadow.core.model.MeshExportOutcome
 import app.orcinus.shadow.core.model.MeshFormat
+import app.orcinus.shadow.core.model.MixedFilament
+import app.orcinus.shadow.core.model.MixedFilamentPreview
 import app.orcinus.shadow.core.model.ModelInspectionOutcome
 import app.orcinus.shadow.core.model.ModelLoad
 import app.orcinus.shadow.core.model.ModelLoadOutcome
@@ -49,10 +51,10 @@ import app.orcinus.shadow.core.model.ModelSettingsOutcome
 import app.orcinus.shadow.core.model.ModelSettingsRequest
 import app.orcinus.shadow.core.model.ModelSource
 import app.orcinus.shadow.core.model.ObjColorChoice
-import app.orcinus.shadow.core.model.OutputPath
 import app.orcinus.shadow.core.model.ObjectCut
 import app.orcinus.shadow.core.model.ObjectEdit
 import app.orcinus.shadow.core.model.OrcaText
+import app.orcinus.shadow.core.model.OutputPath
 import app.orcinus.shadow.core.model.PaintKind
 import app.orcinus.shadow.core.model.PaintPlacement
 import app.orcinus.shadow.core.model.PaintStroke
@@ -707,6 +709,18 @@ interface PlateInspector {
         outputPrefix: ScenePath,
     ): PaintingOutcome = PaintingOutcome.Failure("Renumbering painted filaments is not supported")
 
+    /**
+     * Sidebar::add_custom_filament() with mixed filaments: a physical filament
+     * goes in before them, and what the object is painted with from
+     * [firstFilament] (from 1) on moves up one, as their slots do.
+     */
+    suspend fun shiftPaintedFilaments(
+        plateObject: PlacedModel,
+        firstFilament: Int,
+        profiles: SlicingProfileSelection,
+        outputPrefix: ScenePath,
+    ): PaintingOutcome = PaintingOutcome.Failure("Shifting painted filaments is not supported")
+
     /** One touch of a finger on the model being painted. */
     suspend fun paint(stroke: PaintStroke, meshPrefix: ScenePath): PaintingOutcome
 
@@ -979,6 +993,15 @@ interface PresetManager {
 
     /** The colour the sidebar shows for the filament at [index]. */
     suspend fun setFilamentColor(index: Int, color: String): PresetsOutcome
+
+    /** Sidebar::add_mixed_filament() after MixedFilamentDialog's OK: the mix joins the plate as its last filament. */
+    suspend fun addMixedFilament(mix: MixedFilament): PresetsOutcome = PresetsOutcome.Failure("Mixed filaments are not supported")
+
+    /** Sidebar::edit_mixed_filament() after the dialog's OK: the mixed filament at [slot] takes the mix. */
+    suspend fun editMixedFilament(slot: Int, mix: MixedFilament): PresetsOutcome = PresetsOutcome.Failure("Mixed filaments are not supported")
+
+    /** MixedFilamentDialog's preview, OK state and recommendations for the mix; null when the engine cannot tell. */
+    suspend fun previewMixedFilament(mix: MixedFilament): MixedFilamentPreview? = null
 
     /** ParamsDialog closing (Sidebar::finish_param_edit()): the filament tab edits no slot any more. */
     suspend fun finishFilamentEdit() {}

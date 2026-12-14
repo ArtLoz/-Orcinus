@@ -192,6 +192,132 @@ jobject to_java(JNIEnv* env, const orcinus::orca::PresetChange& change)
     );
 }
 
+jintArray to_java_ints(JNIEnv* env, const std::vector<int>& values)
+{
+    const auto length = static_cast<jsize>(values.size());
+    const jintArray array = env->NewIntArray(length);
+    if (array != nullptr && length > 0) {
+        std::vector<jint> copied(values.begin(), values.end());
+        env->SetIntArrayRegion(array, 0, length, copied.data());
+    }
+    return array;
+}
+
+jobjectArray to_java_int_arrays(JNIEnv* env, const std::vector<std::vector<int>>& values)
+{
+    const jclass int_array_class = env->FindClass("[I");
+    const jobjectArray array = env->NewObjectArray(static_cast<jsize>(values.size()), int_array_class, nullptr);
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        const jintArray element = to_java_ints(env, values[i]);
+        env->SetObjectArrayElement(array, static_cast<jsize>(i), element);
+        env->DeleteLocalRef(element);
+    }
+    env->DeleteLocalRef(int_array_class);
+    return array;
+}
+
+std::vector<int> ints_of(JNIEnv* env, jintArray values)
+{
+    std::vector<jint> read(static_cast<std::size_t>(values == nullptr ? 0 : env->GetArrayLength(values)));
+    if (!read.empty()) {
+        env->GetIntArrayRegion(values, 0, static_cast<jsize>(read.size()), read.data());
+    }
+    return {read.begin(), read.end()};
+}
+
+// NativeMixedFilament; its curve is flattened to x, y and the two tangents of each point.
+jobject to_java(JNIEnv* env, const orcinus::orca::MixedFilament& mix)
+{
+    std::vector<double> curve;
+    for (const orcinus::orca::GradientPoint& point : mix.gradient_curve) {
+        curve.insert(curve.end(), {point.x, point.y, point.m_in, point.m_out});
+    }
+    const jclass mix_class = env->FindClass("app/orcinus/shadow/slicing/nativebridge/NativeMixedFilament");
+    const jmethodID constructor = env->GetMethodID(mix_class, "<init>", "([I[IZIZ[D)V");
+    return env->NewObject(
+        mix_class,
+        constructor,
+        to_java_ints(env, mix.components),
+        to_java_ints(env, mix.ratios),
+        mix.gradient ? JNI_TRUE : JNI_FALSE,
+        static_cast<jint>(mix.gradient_direction),
+        mix.per_part_gradient ? JNI_TRUE : JNI_FALSE,
+        to_java(env, curve.data(), curve.size())
+    );
+}
+
+orcinus::orca::MixedFilament to_mixed_filament(JNIEnv* env, jobject native)
+{
+    orcinus::orca::MixedFilament mix;
+    const jclass mix_class = env->GetObjectClass(native);
+    mix.components = ints_of(env, static_cast<jintArray>(env->GetObjectField(native, env->GetFieldID(mix_class, "components", "[I"))));
+    mix.ratios = ints_of(env, static_cast<jintArray>(env->GetObjectField(native, env->GetFieldID(mix_class, "ratios", "[I"))));
+    mix.gradient = env->GetBooleanField(native, env->GetFieldID(mix_class, "gradient", "Z")) != JNI_FALSE;
+    mix.gradient_direction = env->GetIntField(native, env->GetFieldID(mix_class, "gradientDirection", "I"));
+    mix.per_part_gradient = env->GetBooleanField(native, env->GetFieldID(mix_class, "perPartGradient", "Z")) != JNI_FALSE;
+    const auto curve_array = static_cast<jdoubleArray>(env->GetObjectField(native, env->GetFieldID(mix_class, "curve", "[D")));
+    std::vector<double> curve(static_cast<std::size_t>(curve_array == nullptr ? 0 : env->GetArrayLength(curve_array)));
+    if (!curve.empty()) {
+        env->GetDoubleArrayRegion(curve_array, 0, static_cast<jsize>(curve.size()), curve.data());
+    }
+    for (std::size_t i = 0; i + 3 < curve.size(); i += 4) {
+        mix.gradient_curve.push_back({curve[i], curve[i + 1], curve[i + 2], curve[i + 3]});
+    }
+    return mix;
+}
+
+// NativeMixedFilamentSlot
+jobject to_java(JNIEnv* env, const orcinus::orca::MixedFilamentSlot& slot)
+{
+    const jclass slot_class = env->FindClass("app/orcinus/shadow/slicing/nativebridge/NativeMixedFilamentSlot");
+    const jmethodID constructor = env->GetMethodID(
+        slot_class, "<init>", "(ILapp/orcinus/shadow/slicing/nativebridge/NativeMixedFilament;Z[Ljava/lang/String;)V");
+    return env->NewObject(
+        slot_class,
+        constructor,
+        static_cast<jint>(slot.slot),
+        to_java(env, slot.mix),
+        slot.broken ? JNI_TRUE : JNI_FALSE,
+        to_java(env, slot.ramp)
+    );
+}
+
+// NativeMixedFilamentPreview; the recommendations as parallel arrays.
+jobject to_java(JNIEnv* env, const orcinus::orca::MixedFilamentPreview& preview)
+{
+    std::vector<std::vector<int>> components;
+    std::vector<std::vector<int>> ratios;
+    std::vector<std::string> colors;
+    std::vector<std::string> names;
+    for (const orcinus::orca::MixedFilamentRecommendation& recommendation : preview.recommendations) {
+        components.push_back(recommendation.components);
+        ratios.push_back(recommendation.ratios);
+        colors.push_back(recommendation.color);
+        names.push_back(recommendation.names);
+    }
+    const jclass preview_class = env->FindClass("app/orcinus/shadow/slicing/nativebridge/NativeMixedFilamentPreview");
+    const jmethodID constructor = env->GetMethodID(
+        preview_class,
+        "<init>",
+        "(JLjava/lang/String;Ljava/lang/String;[Ljava/lang/String;Z[Ljava/lang/String;[[I[[I[[I[Ljava/lang/String;[Ljava/lang/String;)V"
+    );
+    return env->NewObject(
+        preview_class,
+        constructor,
+        static_cast<jlong>(preview.status),
+        to_java(env, preview.message),
+        to_java(env, preview.color),
+        to_java(env, preview.ramp),
+        preview.has_unselected ? JNI_TRUE : JNI_FALSE,
+        to_java(env, preview.mismatched_types),
+        to_java_int_arrays(env, preview.mismatched_slots),
+        to_java_int_arrays(env, components),
+        to_java_int_arrays(env, ratios),
+        to_java(env, colors),
+        to_java(env, names)
+    );
+}
+
 // NativePresetState
 jobject to_java(JNIEnv* env, const orcinus::orca::PresetState& state)
 {
@@ -212,7 +338,8 @@ jobject to_java(JNIEnv* env, const orcinus::orca::PresetState& state)
         "Ljava/lang/String;ZZ"
         "[Lapp/orcinus/shadow/slicing/nativebridge/NativePresetItem;"
         "[Lapp/orcinus/shadow/slicing/nativebridge/NativePresetItem;"
-        "Ljava/lang/String;Ljava/lang/String;IZ)V"
+        "Ljava/lang/String;Ljava/lang/String;IZI"
+        "[Lapp/orcinus/shadow/slicing/nativebridge/NativeMixedFilamentSlot;)V"
     );
     return env->NewObject(
         state_class,
@@ -261,7 +388,14 @@ jobject to_java(JNIEnv* env, const orcinus::orca::PresetState& state)
         to_java(env, state.printer_cover),
         to_java(env, state.nozzle_type),
         static_cast<jint>(state.extruder_count),
-        state.pellet_printer ? JNI_TRUE : JNI_FALSE
+        state.pellet_printer ? JNI_TRUE : JNI_FALSE,
+        static_cast<jint>(state.physical_filaments),
+        to_java_objects(
+            env,
+            "app/orcinus/shadow/slicing/nativebridge/NativeMixedFilamentSlot",
+            state.mixed_filaments,
+            [](JNIEnv* slot_env, const orcinus::orca::MixedFilamentSlot& slot) { return to_java(slot_env, slot); }
+        )
     );
 }
 
@@ -1673,6 +1807,31 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_renumberPaintedFilam
 }
 
 extern "C" JNIEXPORT jobject JNICALL
+Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_shiftPaintedFilaments(
+    JNIEnv* env,
+    jobject /* this */,
+    jobject object,
+    jint first_filament,
+    jstring printer_profile,
+    jstring filament_profile,
+    jobjectArray filament_profiles,
+    jstring process_profile,
+    jstring output_prefix
+)
+{
+    const std::vector<orcinus::orca::PlateObject> plate = to_plate(env, object);
+    return to_java(
+        env,
+        orcinus::orca::shift_painted_filaments(
+            plate.empty() ? orcinus::orca::PlateObject{} : plate.front(),
+            first_filament,
+            to_profiles(env, printer_profile, filament_profile, process_profile, filament_profiles),
+            to_utf8(env, output_prefix)
+        )
+    );
+}
+
+extern "C" JNIEXPORT jobject JNICALL
 Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_beginPainting(
     JNIEnv* env,
     jobject /* this */,
@@ -2648,6 +2807,24 @@ extern "C" JNIEXPORT jobject JNICALL
 Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_setFilamentColor(JNIEnv* env, jobject /* this */, jlong index, jstring color)
 {
     return to_java(env, orcinus::orca::set_filament_color(index, to_utf8(env, color)));
+}
+
+extern "C" JNIEXPORT jobject JNICALL
+Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_addMixedFilament(JNIEnv* env, jobject /* this */, jobject mix)
+{
+    return to_java(env, orcinus::orca::add_mixed_filament(to_mixed_filament(env, mix)));
+}
+
+extern "C" JNIEXPORT jobject JNICALL
+Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_editMixedFilament(JNIEnv* env, jobject /* this */, jint slot, jobject mix)
+{
+    return to_java(env, orcinus::orca::edit_mixed_filament(slot, to_mixed_filament(env, mix)));
+}
+
+extern "C" JNIEXPORT jobject JNICALL
+Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_previewMixedFilament(JNIEnv* env, jobject /* this */, jobject mix)
+{
+    return to_java(env, orcinus::orca::preview_mixed_filament(to_mixed_filament(env, mix)));
 }
 
 extern "C" JNIEXPORT jobject JNICALL

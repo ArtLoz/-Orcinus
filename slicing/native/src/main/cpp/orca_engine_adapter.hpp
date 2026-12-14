@@ -1303,6 +1303,16 @@ PaintingState renumber_painted_filaments(
     const std::string& output_prefix
 );
 
+// Sidebar::add_custom_filament() with mixed filaments: a physical filament goes
+// in before them, and the paint of the filaments from first_filament (from 1)
+// on moves up one, as their slots do (TriangleSelector::shift_states_above()).
+PaintingState shift_painted_filaments(
+    const PlateObject& object,
+    int first_filament,
+    const ProfileSelection& profiles,
+    const std::string& output_prefix
+);
+
 // What the desktop app's settings tabs edit (Preset::Type): the presets, and
 // the settings an object or the plate overrides them with.
 enum class PresetKind : std::int64_t {
@@ -1369,6 +1379,75 @@ struct PresetChange {
     std::vector<UiText> new_value;
 };
 
+// A point of a mixed filament's gradient curve (GradientAnchor of
+// FilamentMixer.hpp): x the height from 0 to 1, y the first component's share,
+// between 0.1 and 0.9, and the tangents a user bent it to, NaN for the ones the
+// curve derives.
+struct GradientPoint {
+    double x{0.0};
+    double y{0.0};
+    double m_in{std::numeric_limits<double>::quiet_NaN()};
+    double m_out{std::numeric_limits<double>::quiet_NaN()};
+};
+
+// MixedFilamentResult of the desktop's MixedFilamentDialog: two or three
+// physical filaments printed in alternating sublayers.
+struct MixedFilament {
+    // The physical filaments, numbered from 1; 0 for a component not chosen.
+    std::vector<int> components;
+    // The share of each, in percent, summing to 100.
+    std::vector<int> ratios;
+    // A blend that changes with the height (two components only).
+    bool gradient{false};
+    // 0: from the first component's 90 % at the bottom to 10 % at the top; 1: the other way.
+    int gradient_direction{0};
+    // The gradient runs over each part's own height rather than the plate's.
+    bool per_part_gradient{false};
+    // The custom curve of the first component's share over the height; empty for
+    // the straight line gradient_direction gives.
+    std::vector<GradientPoint> gradient_curve;
+};
+
+// A mixed filament of the plate, as Sidebar::update_mixed_filament_list() shows it.
+struct MixedFilamentSlot {
+    // The slot among all filaments, from 0; mixed slots follow the physical ones.
+    std::size_t slot{0};
+    MixedFilament mix;
+    // check_mixed_filament_integrity() or check_mixed_filament_type_consistency()
+    // found a component deleted or of another type than the others.
+    bool broken{false};
+    // mixed_gradient_ramp(): the colours of a gradient from the bottom up; empty
+    // when the slot prints one blend.
+    std::vector<std::string> ramp;
+};
+
+// A blend the dialog's "Mixing Recommendations" offer
+// (MixedFilamentDialog::rebuild_recommendation_items()).
+struct MixedFilamentRecommendation {
+    std::vector<int> components;
+    std::vector<int> ratios;
+    std::string color;
+    // The tooltip: the components' names joined by " + ".
+    std::string names;
+};
+
+// What MixedFilamentDialog shows for a mix as it is edited.
+struct MixedFilamentPreview {
+    SceneStatus status{SceneStatus::engine_not_ready};
+    std::string message;
+    // The blended colour, "#RRGGBB", and for a gradient of two components its
+    // ramp from the bottom up (the "Effect Preview").
+    std::string color;
+    std::vector<std::string> ramp;
+    // update_ok_button_state(): OK waits for every component to be chosen, and
+    // for them all to be of one type. With several types, the components by
+    // type, which the warning lists as "Slot 1, 2 (PLA); Slot 3 (PETG)".
+    bool has_unselected{false};
+    std::vector<std::string> mismatched_types;
+    std::vector<std::vector<int>> mismatched_slots;
+    std::vector<MixedFilamentRecommendation> recommendations;
+};
+
 struct PresetState {
     SceneStatus status{SceneStatus::engine_not_ready};
     std::string message;
@@ -1386,6 +1465,10 @@ struct PresetState {
     // filament's preset ("Sup.PLA" for a support PLA), which the assembly
     // view's filament buttons show.
     std::vector<std::string> filament_display_types;
+    // PresetBundle::num_physical_filaments(): the slots of real filaments,
+    // which come first; the mixed filaments after them (filament_is_mixed).
+    std::size_t physical_filaments{0};
+    std::vector<MixedFilamentSlot> mixed_filaments;
     // PlaterPresetComboBox::update() for printers and the first filament.
     std::vector<PresetItem> printers;
     std::vector<PresetItem> filaments;
@@ -1567,8 +1650,20 @@ void update_saved_presets();
 PresetState add_filament(const std::string& color = {});
 
 // Sidebar::delete_filament(): the filament at index leaves the plate; the first
-// one cannot, as the desktop app keeps at least one.
+// one cannot, as the desktop app keeps at least one. A mixed filament leaves the
+// same way, and the mixes lose a physical filament that leaves.
 PresetState remove_filament(std::int64_t index);
+
+// Sidebar::add_mixed_filament() after the dialog's OK: the mix joins the plate as
+// the last slot, coloured with its blend; at least two physical filaments.
+PresetState add_mixed_filament(const MixedFilament& mix);
+
+// Sidebar::edit_mixed_filament() after the dialog's OK: the mixed slot takes the
+// mix and its blend.
+PresetState edit_mixed_filament(std::int64_t slot, const MixedFilament& mix);
+
+// The dialog's preview, OK state and recommendations for the mix.
+MixedFilamentPreview preview_mixed_filament(const MixedFilament& mix);
 
 // The preset of the filament at index (PlaterPresetComboBox of that slot,
 // Plater::priv::on_select_preset()): the slot takes the preset's colour

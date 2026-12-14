@@ -14,11 +14,11 @@ import app.orcinus.shadow.core.model.ConfigExportKind
 import app.orcinus.shadow.core.model.ConfigExportOptionsOutcome
 import app.orcinus.shadow.core.model.ConfigOverwriteAnswer
 import app.orcinus.shadow.core.model.ConfigTransferOutcome
+import app.orcinus.shadow.core.model.CrealityHost
 import app.orcinus.shadow.core.model.CreateFilamentOptionsOutcome
 import app.orcinus.shadow.core.model.CreateFilamentRequest
 import app.orcinus.shadow.core.model.CreatePrinterOptionsOutcome
 import app.orcinus.shadow.core.model.CreatePrinterRequest
-import app.orcinus.shadow.core.model.CrealityHost
 import app.orcinus.shadow.core.model.CustomFilamentsOutcome
 import app.orcinus.shadow.core.model.DialogIcon
 import app.orcinus.shadow.core.model.EngineAvailability
@@ -44,6 +44,9 @@ import app.orcinus.shadow.core.model.LoadProgress
 import app.orcinus.shadow.core.model.LoadedObject
 import app.orcinus.shadow.core.model.Manipulation
 import app.orcinus.shadow.core.model.MeshBooleanPicks
+import app.orcinus.shadow.core.model.MixedFilament
+import app.orcinus.shadow.core.model.MixedFilamentPreview
+import app.orcinus.shadow.core.model.MixedFilamentSlot
 import app.orcinus.shadow.core.model.ModelImportOutcome
 import app.orcinus.shadow.core.model.ModelInspection
 import app.orcinus.shadow.core.model.ModelInspectionOutcome
@@ -434,10 +437,48 @@ class PlateFilamentsUseCase(
     /** Plater::on_filaments_delete() and on_filament_count_change() of the objects and plates. */
     private val renumbering: PlateFilamentRenumbering? = null,
 ) {
-    // The added filament is the last one; Sidebar::add_custom_filament() ends with on_filament_count_change().
-    fun add() = change(FlushVolumesChange.FILAMENT_ADDED, index = null, plate = { before, count -> renumbering?.countChanged(count, before) }) {
+    /**
+     * Sidebar::add_custom_filament(): the added filament is the last physical
+     * one. With mixed filaments it goes in before them, and their objects and
+     * painting move up one; then on_filament_count_change().
+     */
+    fun add() = change(
+        FlushVolumesChange.FILAMENT_ADDED,
+        index = null,
+        plate = { before, count ->
+            val presets = repository.state.value.presets
+            if (presets != null && presets.mixedFilaments.isNotEmpty()) renumbering?.inserted(presets.physicalFilaments - 1)
+            renumbering?.countChanged(count, before)
+        },
+    ) {
         presetManager.addFilament()
     }
+
+    /**
+     * create_mixed_filament_from_result() after MixedFilamentDialog's OK: the
+     * mix joins as the last filament, and on_filament_count_change() follows.
+     * The desktop app leaves the flushing volumes as they are.
+     */
+    fun addMixed(mix: MixedFilament) = change(flush = null, index = null, plate = { before, count -> renumbering?.countChanged(count, before) }) {
+        presetManager.addMixedFilament(mix)
+    }
+
+    /** Sidebar::edit_mixed_filament() after the dialog's OK: the mixed filament at [slot] takes the mix. */
+    fun editMixed(slot: Int, mix: MixedFilament) = change(flush = null, index = slot) { presetManager.editMixedFilament(slot, mix) }
+
+    /**
+     * Sidebar::remove_all_mixed_filaments() after its question: every mixed
+     * filament leaves, from the last, as delete_mixed_filament_at() deletes
+     * them one by one.
+     */
+    fun removeAllMixed() {
+        val slots = repository.state.value.presets?.mixedFilaments?.map(MixedFilamentSlot::slot)?.sortedDescending().orEmpty()
+        if (slots.isEmpty()) return
+        launchChanges(slots.map { slot -> removal(slot, mergeInto = -1) })
+    }
+
+    /** MixedFilamentDialog's preview, OK state and recommendations; null when the engine cannot tell. */
+    suspend fun preview(mix: MixedFilament): MixedFilamentPreview? = presetManager.previewMixedFilament(mix)
 
     /**
      * Sidebar::delete_filament(): the filament at [index] leaves, and
@@ -445,7 +486,9 @@ class PlateFilamentsUseCase(
      * objects, facets and filament changes, as "Merge with" asks
      * (Sidebar::change_filament()).
      */
-    fun remove(index: Int, mergeInto: Int = -1) = change(
+    fun remove(index: Int, mergeInto: Int = -1) = launchChanges(listOf(removal(index, mergeInto)))
+
+    private fun removal(index: Int, mergeInto: Int) = Change(
         FlushVolumesChange.FILAMENT_REMOVED,
         index,
         plate = { _, count -> renumbering?.deleted(index, if (mergeInto > index) mergeInto - 1 else mergeInto, count) },
@@ -456,35 +499,57 @@ class PlateFilamentsUseCase(
     fun setColor(index: Int, color: String) = change(FlushVolumesChange.COLOR_CHANGED, index) { presetManager.setFilamentColor(index, color) }
 
     /**
-     * Runs [action], brings the plate to the presets it leaves, the objects
-     * and plates to the filaments ([plate], with the number of filaments
-     * before and after), and then the flushing volumes to the filaments, as
-     * the sidebar's handlers end with auto_calc_flushing_volumes().
+     * A change of the filaments: [action], then [plate] with the number of
+     * filaments before and after, then the flushing volumes of [flush] (none
+     * when null) for the filament at [index], the added one when null.
      */
+    private class Change(
+        val flush: FlushVolumesChange?,
+        val index: Int?,
+        val plate: suspend (before: Int, count: Int) -> Unit = { _, _ -> },
+        val action: suspend () -> PresetsOutcome,
+    )
+
     private fun change(
-        flush: FlushVolumesChange,
+        flush: FlushVolumesChange?,
         index: Int?,
         plate: suspend (before: Int, count: Int) -> Unit = { _, _ -> },
         action: suspend () -> PresetsOutcome,
-    ) {
-        var before: SlicingProfileSelection? = null
+    ) = launchChanges(listOf(Change(flush, index, plate, action)))
+
+    /**
+     * Runs each change's action in turn, brings the plate to the presets it
+     * leaves, the objects and plates to the filaments, and then the flushing
+     * volumes to the filaments, as the sidebar's handlers end with
+     * auto_calc_flushing_volumes(). A change that fails ends the run.
+     */
+    private fun launchChanges(changes: List<Change>) {
+        var started = false
         repository.update { state ->
-            before = null
-            if (state.busy || state.objects.any(PlateObject::placing)) return@update state
-            before = state.profiles ?: return@update state
+            started = false
+            if (state.busy || state.objects.any(PlateObject::placing) || state.profiles == null) return@update state
+            started = true
             state.copy(changingPresets = true, problem = null)
         }
-        val selection = before ?: return
+        if (!started) return
         applicationScope.launch {
-            val outcome = action()
-            platePresets.apply(before = selection, outcome = outcome)
-            if (outcome !is PresetsOutcome.Success) return@launch
-            // on_select_preset() of a filament and the colour's update_project_dirty_from_presets().
-            repository.update { it.withOtherChanges() }
-            val count = repository.state.value.profiles?.allFilaments?.size ?: return@launch
-            plate(selection.allFilaments.size, count)
-            val changed = index ?: (count - 1)
-            flushVolumes.update(flush, changed)
+            for ((position, change) in changes.withIndex()) {
+                val selection = repository.state.value.profiles ?: return@launch
+                if (position > 0) repository.update { it.copy(changingPresets = true) }
+                val outcome = change.action()
+                platePresets.apply(before = selection, outcome = outcome)
+                if (outcome !is PresetsOutcome.Success) return@launch
+                // on_select_preset() of a filament and the colour's update_project_dirty_from_presets().
+                repository.update { it.withOtherChanges() }
+                val count = repository.state.value.profiles?.allFilaments?.size ?: return@launch
+                change.plate(selection.allFilaments.size, count)
+                val flush = change.flush ?: continue
+                // Sidebar::add_custom_filament(): auto_calc_flushing_volumes(insert_pos), the
+                // added physical filament, which comes before any mixed ones.
+                val presets = repository.state.value.presets
+                val added = if (presets != null && presets.mixedFilaments.isNotEmpty()) presets.physicalFilaments - 1 else count - 1
+                flushVolumes.update(flush, change.index ?: added)
+            }
         }
     }
 }
