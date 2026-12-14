@@ -6,8 +6,6 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -364,13 +362,12 @@ private fun Mapping(dialog: TextureImportDialogState, actions: TextureImportActi
 }
 
 /** A filament as a mapping row and the popup show it: its number on its colour and its name, or a mix's components. */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FilamentLabel(mapping: TextureMapping, filament: Int, numbers: List<Int>, modifier: Modifier = Modifier) {
     val colors = OrcaTheme.colors
     val entry = mapping.entries.getOrNull(filament)
     if (entry != null && entry.kind.mixed) {
-        FlowRow(modifier, verticalArrangement = Arrangement.Center, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             entry.mixedComponents.forEachIndexed { at, component ->
                 if (at > 0) Text("+", color = colors.textSide, style = OrcaTheme.typography.body13)
                 val part = mapping.entries.getOrNull(component - 1)
