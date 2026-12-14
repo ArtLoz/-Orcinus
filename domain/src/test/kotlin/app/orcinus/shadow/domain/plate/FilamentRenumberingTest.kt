@@ -46,6 +46,19 @@ class FilamentRenumberingTest {
     }
 
     @Test
+    fun `a physical filament put before the mixed ones moves the objects and parts from it on up one`() {
+        // Sidebar::add_custom_filament(): the new filament went in as the second, before a mixed third.
+        val cube = plate().withFilamentInserted(threshold = 2).objects.single()
+
+        assertEquals("4", cube.settings.values["extruder"])
+        // Supports are left as they are, as the desktop app leaves them.
+        assertEquals("2", cube.settings.values["support_filament"])
+        assertEquals(listOf(mapOf("extruder" to "3"), mapOf("extruder" to "4"), emptyMap()), cube.parts.map { it.settings.values })
+        // Height ranges are not moved either.
+        assertEquals(listOf("2", "3"), cube.layerRanges.map { it.settings.values["extruder"] })
+    }
+
+    @Test
     fun `merging the second filament into the third gives its objects and changes the third, renumbered`() {
         // Sidebar::delete_filament() passes the third filament's index among those left.
         val state = plate().withFilamentDeleted(filament = 1, replace = 1)

@@ -9919,6 +9919,22 @@ TEST_CASE("Mixed filaments follow the physical ones, blend their colours and kee
     CHECK(edited.mixed_filaments.front().mix.gradient_direction == 0);
     CHECK_FALSE(edited.mixed_filaments.front().ramp.empty());
 
+    // A cube on the mix prints with both of its filaments, one sublayer after another.
+    {
+        std::vector<orca::PlateObject> objects = plate_of({});
+        objects.front().settings.keys = {"extruder"};
+        objects.front().settings.values = {"3"};
+        orca::ProfileSelection profiles = k2_plus_profiles();
+        profiles.filaments = edited.selection.filaments;
+        const std::string output = output_path("mixed.gcode");
+        const orca::SliceResult sliced = orca::slice("mixed", objects, output, {}, profiles, {}, [](int, const std::string&) {});
+        INFO(sliced.message);
+        REQUIRE(sliced.status == orca::SliceStatus::success);
+        const std::string gcode = read_file(output);
+        CHECK(gcode.find("\nT0") != std::string::npos);
+        CHECK(gcode.find("\nT1") != std::string::npos);
+    }
+
     // Sidebar::add_custom_filament(): a physical filament goes in before the mix.
     const orca::PresetState three = orca::add_filament("#FF0000");
     REQUIRE(three.status == orca::SceneStatus::success);
