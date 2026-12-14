@@ -196,12 +196,23 @@ import app.orcinus.shadow.core.model.TextHorizontalAlign
 import app.orcinus.shadow.core.model.TextStyle
 import app.orcinus.shadow.core.model.TextStylesOutcome
 import app.orcinus.shadow.core.model.TextVerticalAlign
+import app.orcinus.shadow.core.model.TextureBlend
+import app.orcinus.shadow.core.model.TextureDisplacementOutcome
+import app.orcinus.shadow.core.model.TextureDisplacementPreviewOutcome
+import app.orcinus.shadow.core.model.TextureDisplacementState
 import app.orcinus.shadow.core.model.TextureFilamentEntry
 import app.orcinus.shadow.core.model.TextureFilamentKind
 import app.orcinus.shadow.core.model.TextureImportChoice
+import app.orcinus.shadow.core.model.TextureImportOutcome
 import app.orcinus.shadow.core.model.TextureImportQuestion
+import app.orcinus.shadow.core.model.TextureLayerEdit
+import app.orcinus.shadow.core.model.TextureLayerSettings
+import app.orcinus.shadow.core.model.TextureLayerState
+import app.orcinus.shadow.core.model.TextureLibraryEntry
 import app.orcinus.shadow.core.model.TexturePaintingOutcome
 import app.orcinus.shadow.core.model.TexturePaintingRequest
+import app.orcinus.shadow.core.model.TextureProjection
+import app.orcinus.shadow.core.model.TextureTileMethod
 import app.orcinus.shadow.core.model.ThumbnailImage
 import app.orcinus.shadow.core.model.ThumbnailSize
 import app.orcinus.shadow.core.model.ThumbnailSizesOutcome
@@ -231,6 +242,7 @@ import app.orcinus.shadow.slicing.api.PresetSettingsEditor
 import app.orcinus.shadow.slicing.api.ProfileUpdater
 import app.orcinus.shadow.slicing.api.SliceProgressListener
 import app.orcinus.shadow.slicing.api.SlicerEngine
+import app.orcinus.shadow.slicing.api.TextureDisplacementEditor
 import app.orcinus.shadow.slicing.api.Troubleshooting
 import app.orcinus.shadow.slicing.api.profilesOverviewOf
 import java.io.File
@@ -254,6 +266,7 @@ class NativeSlicerEngine(context: Context) :
     EmbossEditor,
     PlateMeasurer,
     BrimEarsEditor,
+    TextureDisplacementEditor,
     ProfileUpdater,
     Troubleshooting {
     private val applicationContext = context.applicationContext
@@ -1077,6 +1090,146 @@ class NativeSlicerEngine(context: Context) :
 
     override suspend fun endBrimEars() = withContext(Dispatchers.IO) { NativeBindings.endBrimEars() }
 
+    override suspend fun textureDisplacement(plateObject: PlacedModel, profiles: SlicingProfileSelection, prefix: ScenePath): TextureDisplacementOutcome =
+        withContext(Dispatchers.IO) {
+            val engineStatus = status()
+            if (!engineStatus.ready) return@withContext TextureDisplacementOutcome.Failure(engineStatus.message ?: "OrcaSlicer engine is not ready")
+            NativeBindings.textureDisplacement(
+                plateObject = nativePlate(listOf(plateObject)),
+                printerProfile = profiles.printer.value,
+                filamentProfile = profiles.filament.value,
+                filamentProfiles = profiles.allFilaments.map(ProfileId::value).toTypedArray(),
+                processProfile = profiles.process.value,
+                outputPrefix = prefix.value,
+            ).toOutcome()
+        }
+
+    override suspend fun editTextureDisplacement(
+        plateObject: PlacedModel,
+        edit: TextureLayerEdit,
+        profiles: SlicingProfileSelection,
+        prefix: ScenePath,
+    ): TextureDisplacementOutcome = withContext(Dispatchers.IO) {
+        val engineStatus = status()
+        if (!engineStatus.ready) return@withContext TextureDisplacementOutcome.Failure(engineStatus.message ?: "OrcaSlicer engine is not ready")
+        NativeBindings.editTextureDisplacement(
+            plateObject = nativePlate(listOf(plateObject)),
+            edit = edit.toNative(),
+            printerProfile = profiles.printer.value,
+            filamentProfile = profiles.filament.value,
+            filamentProfiles = profiles.allFilaments.map(ProfileId::value).toTypedArray(),
+            processProfile = profiles.process.value,
+            outputPrefix = prefix.value,
+        ).toOutcome()
+    }
+
+    override suspend fun previewTextureDisplacement(
+        plateObject: PlacedModel,
+        profiles: SlicingProfileSelection,
+        prefix: ScenePath,
+        progress: (percent: Int) -> Unit,
+    ): TextureDisplacementPreviewOutcome = withContext(Dispatchers.IO) {
+        val engineStatus = status()
+        if (!engineStatus.ready) return@withContext TextureDisplacementPreviewOutcome.Failure(engineStatus.message ?: "OrcaSlicer engine is not ready")
+        val preview = NativeBindings.previewTextureDisplacement(
+            plateObject = nativePlate(listOf(plateObject)),
+            printerProfile = profiles.printer.value,
+            filamentProfile = profiles.filament.value,
+            filamentProfiles = profiles.allFilaments.map(ProfileId::value).toTypedArray(),
+            processProfile = profiles.process.value,
+            outputPrefix = prefix.value,
+            progressListener = { percent, _ ->
+                progress(percent)
+                true
+            },
+        )
+        when {
+            preview.status != NativeSceneStatus.SUCCESS ->
+                TextureDisplacementPreviewOutcome.Failure(preview.message.ifBlank { "OrcaSlicer could not preview the texture displacement" })
+            preview.cancelled -> TextureDisplacementPreviewOutcome.Cancelled
+            else -> TextureDisplacementPreviewOutcome.Success(preview.meshes.map(::ScenePath), preview.volumes.toList())
+        }
+    }
+
+    override suspend fun bakeTextureDisplacement(
+        plate: List<PlacedModel>,
+        index: Int,
+        profiles: SlicingProfileSelection,
+        prefix: ScenePath,
+        progress: (percent: Int) -> Unit,
+    ): ModelLoadOutcome = withContext(Dispatchers.IO) {
+        val engineStatus = status()
+        if (!engineStatus.ready) return@withContext ModelLoadOutcome.Failure(engineStatus.message ?: "OrcaSlicer engine is not ready")
+        NativeBindings.bakeTextureDisplacement(
+            plate = nativePlate(plate),
+            objectIndex = index,
+            printerProfile = profiles.printer.value,
+            filamentProfile = profiles.filament.value,
+            filamentProfiles = profiles.allFilaments.map(ProfileId::value).toTypedArray(),
+            processProfile = profiles.process.value,
+            outputPrefix = prefix.value,
+            progressListener = { percent, _ ->
+                progress(percent)
+                true
+            },
+        ).toOutcome()
+    }
+
+    override fun cancelTextureDisplacement() = NativeBindings.cancelTextureDisplacement()
+
+    override suspend fun textureLibrary(): List<TextureLibraryEntry> = whenReady({ emptyList() }) {
+        NativeBindings.textureLibrary().map { it.toEntry() }
+    }
+
+    override suspend fun importTexture(source: String, name: String): TextureImportOutcome = whenReady(TextureImportOutcome::Failure) {
+        val imported = NativeBindings.importTextureToLibrary(source, name)
+        if (imported.error.isNotEmpty() || imported.entry.path.isEmpty()) {
+            TextureImportOutcome.Failure(imported.error.ifBlank { "Failed to save the imported texture." })
+        } else {
+            TextureImportOutcome.Success(imported.entry.toEntry())
+        }
+    }
+
+    override suspend fun removeUserTexture(path: String): String? = whenReady({ it }) {
+        NativeBindings.removeUserTexture(path)?.ifBlank { "Could not remove the texture." }
+    }
+
+    /** TextureDisplacementState in orca_engine_adapter.hpp. */
+    private fun NativeTextureDisplacementState.toOutcome(): TextureDisplacementOutcome =
+        if (status != NativeSceneStatus.SUCCESS) {
+            TextureDisplacementOutcome.Failure(message.ifBlank { "OrcaSlicer could not read the texture displacement" })
+        } else {
+            TextureDisplacementOutcome.Success(
+                TextureDisplacementState(
+                    layers = layers.map { layer ->
+                        TextureLayerState(
+                            settings = layer.settings.toSettings(),
+                            image = layer.image.takeIf(String::isNotEmpty)?.let(::ScenePath),
+                            painted = layer.painted,
+                            hasColor = layer.hasColor,
+                        )
+                    },
+                    refineMm = refineMm,
+                    budgetK = budgetK,
+                    recommendedRefineMm = recommendedRefineMm,
+                    recommendedBudgetK = recommendedBudgetK,
+                    baseTriangles = baseTriangles,
+                    facets = PaintedFacets(facets),
+                    partFacets = partFacets.map(::PaintedFacets),
+                ),
+            )
+        }
+
+    private fun TextureLayerEdit.toNative(): NativeTextureLayerEdit = when (this) {
+        is TextureLayerEdit.Add -> NativeTextureLayerEdit(NativeTextureLayerEdit.ADD, texture = texture.orEmpty())
+        is TextureLayerEdit.Remove -> NativeTextureLayerEdit(NativeTextureLayerEdit.REMOVE, slot = slot)
+        is TextureLayerEdit.Swap -> NativeTextureLayerEdit(NativeTextureLayerEdit.SWAP, slot = slot, otherSlot = otherSlot)
+        is TextureLayerEdit.SetTexture -> NativeTextureLayerEdit(NativeTextureLayerEdit.SET_TEXTURE, slot = slot, texture = texture)
+        is TextureLayerEdit.SetSettings ->
+            NativeTextureLayerEdit(NativeTextureLayerEdit.SET_SETTINGS, slot = settings.slot, settings = settings.toNative())
+        is TextureLayerEdit.SetQuality -> NativeTextureLayerEdit(NativeTextureLayerEdit.SET_QUALITY, refineMm = refineMm, budgetK = budgetK)
+    }
+
     private suspend fun layerEditing(call: () -> NativeLayerEditing): LayerEditingOutcome = withContext(Dispatchers.IO) {
         val engineStatus = status()
         if (!engineStatus.ready) return@withContext LayerEditingOutcome.Failure(engineStatus.message ?: "OrcaSlicer engine is not ready")
@@ -1889,6 +2042,7 @@ class NativeSlicerEngine(context: Context) :
                 instance = placement.instance,
                 assemblyView = placement.assemblyView,
                 explosionRatio = placement.explosionRatio,
+                textureSlot = placement.textureSlot,
             ),
         )
     }
@@ -3528,6 +3682,43 @@ private fun List<ModelSettings>.values(): Array<Array<String>> = Array(size) { t
 private fun ObjectCut.flags() = booleanArrayOf(keepUpper, keepLower, keepAsParts, placeOnCutUpper, placeOnCutLower, flipUpper, flipLower)
 
 private fun DoubleArray.toVector() = Vector3(this[0], this[1], this[2])
+
+/** TextureLayerSettings as the bridge takes it: the enums by their order, which is the engine's. */
+private fun TextureLayerSettings.toNative() = NativeTextureLayerSettings(
+    slot = slot,
+    name = name,
+    depth = depth,
+    tileSize = tileSize,
+    rotation = rotation,
+    midlevel = midlevel,
+    smoothing = smoothing,
+    edgeFade = edgeFade,
+    edgeFadeAmount = edgeFadeAmount,
+    invert = invert,
+    tile = tile,
+    tileMethod = tileMethod.ordinal,
+    projection = projection.ordinal,
+    blend = blend.ordinal,
+)
+
+private fun NativeTextureLayerSettings.toSettings() = TextureLayerSettings(
+    slot = slot,
+    name = name,
+    depth = depth,
+    tileSize = tileSize,
+    rotation = rotation,
+    midlevel = midlevel,
+    smoothing = smoothing,
+    edgeFade = edgeFade,
+    edgeFadeAmount = edgeFadeAmount,
+    invert = invert,
+    tile = tile,
+    tileMethod = TextureTileMethod.entries.getOrElse(tileMethod) { TextureTileMethod.REPEAT },
+    projection = TextureProjection.entries.getOrElse(projection) { TextureProjection.TRIPLANAR },
+    blend = TextureBlend.entries.getOrElse(blend) { TextureBlend.ADD },
+)
+
+private fun NativeTextureLibraryEntry.toEntry() = TextureLibraryEntry(name, path, user)
 
 /** OrcaSlicer's messages are written in English, which has no catalogue. */
 private const val ENGLISH_CATALOG = "en"

@@ -1179,6 +1179,96 @@ internal class NativeTexturePainting(
 )
 
 /**
+ * Constructed by the native bridge and read by it; see TextureLayerSettings
+ * in orca_engine_adapter.hpp. The tile method, projection and blend are
+ * TextureTileMethod, TextureProjectionMethod and TextureBlendMode by their order.
+ */
+internal class NativeTextureLayerSettings(
+    @JvmField val slot: Int,
+    @JvmField val name: String,
+    @JvmField val depth: Double,
+    @JvmField val tileSize: Double,
+    @JvmField val rotation: Double,
+    @JvmField val midlevel: Double,
+    @JvmField val smoothing: Double,
+    @JvmField val edgeFade: Boolean,
+    @JvmField val edgeFadeAmount: Double,
+    @JvmField val invert: Boolean,
+    @JvmField val tile: Boolean,
+    @JvmField val tileMethod: Int,
+    @JvmField val projection: Int,
+    @JvmField val blend: Int,
+)
+
+/** Constructed by the native bridge; see TextureLayerState in orca_engine_adapter.hpp. The image is empty for none. */
+internal class NativeTextureLayerState(
+    @JvmField val settings: NativeTextureLayerSettings,
+    @JvmField val image: String,
+    @JvmField val painted: Boolean,
+    @JvmField val hasColor: Boolean,
+)
+
+/** Constructed by the native bridge; see TextureDisplacementState in orca_engine_adapter.hpp. */
+internal class NativeTextureDisplacementState(
+    @JvmField val status: Long,
+    @JvmField val message: String,
+    @JvmField val layers: Array<NativeTextureLayerState>,
+    @JvmField val refineMm: Double,
+    @JvmField val budgetK: Int,
+    @JvmField val recommendedRefineMm: Double,
+    @JvmField val recommendedBudgetK: Int,
+    @JvmField val baseTriangles: Int,
+    @JvmField val facets: String,
+    @JvmField val partFacets: Array<String>,
+)
+
+/**
+ * Read by the native bridge; see TextureLayerEdit in orca_engine_adapter.hpp.
+ * [kind] is TextureLayerEditKind; the settings are those of a set_settings edit.
+ */
+internal class NativeTextureLayerEdit(
+    @JvmField val kind: Long,
+    @JvmField val slot: Int = -1,
+    @JvmField val otherSlot: Int = -1,
+    @JvmField val texture: String = "",
+    @JvmField val settings: NativeTextureLayerSettings? = null,
+    @JvmField val refineMm: Double = 0.0,
+    @JvmField val budgetK: Int = -1,
+) {
+    /** TextureLayerEditKind in orca_engine_adapter.hpp. */
+    companion object {
+        const val ADD = 0L
+        const val REMOVE = 1L
+        const val SWAP = 2L
+        const val SET_TEXTURE = 3L
+        const val SET_SETTINGS = 4L
+        const val SET_QUALITY = 5L
+    }
+}
+
+/** Constructed by the native bridge; see TextureDisplacementPreview in orca_engine_adapter.hpp. */
+internal class NativeTextureDisplacementPreview(
+    @JvmField val status: Long,
+    @JvmField val message: String,
+    @JvmField val cancelled: Boolean,
+    @JvmField val meshes: Array<String>,
+    @JvmField val volumes: IntArray,
+)
+
+/** Constructed by the native bridge; see TextureLibraryEntry in orca_engine_adapter.hpp. */
+internal class NativeTextureLibraryEntry(
+    @JvmField val name: String,
+    @JvmField val path: String,
+    @JvmField val user: Boolean,
+)
+
+/** Constructed by the native bridge: import_texture_to_library()'s entry, or its error when the entry has no path. */
+internal class NativeTextureImport(
+    @JvmField val entry: NativeTextureLibraryEntry,
+    @JvmField val error: String,
+)
+
+/**
  * Constructed by the native bridge and read by it; see ProjectPlate in
  * orca_engine_adapter.hpp. The codes on the layers are parallel arrays, their
  * types by LayerGcodeType's order; the picture has no path when there is none.
@@ -1534,10 +1624,11 @@ internal object NativeBindings {
         filamentProfiles: Array<String>,
         processProfile: String,
         meshPrefix: String,
-        /** PaintPlacement: the copy painted, and the assembly view with its explosion ratio. */
+        /** PaintPlacement: the copy painted, the assembly view with its explosion ratio, and the texture layer painted. */
         instance: Int,
         assemblyView: Boolean,
         explosionRatio: Double,
+        textureSlot: Int,
     ): NativePainting
 
     /** GLGizmoFuzzySkin's warning: fuzzy skin is disabled for the object, by its settings or the process preset. */
@@ -1903,6 +1994,65 @@ internal object NativeBindings {
     external fun cancelTexturePainting()
 
     external fun releaseTextures()
+
+    /** texture_displacement_state(): the layer stack of the object, a plate of one. */
+    external fun textureDisplacement(
+        plateObject: NativePlate,
+        printerProfile: String,
+        filamentProfile: String,
+        filamentProfiles: Array<String>,
+        processProfile: String,
+        outputPrefix: String,
+    ): NativeTextureDisplacementState
+
+    /** edit_texture_displacement(): the edit applied to the stack of the object, a plate of one. */
+    external fun editTextureDisplacement(
+        plateObject: NativePlate,
+        edit: NativeTextureLayerEdit,
+        printerProfile: String,
+        filamentProfile: String,
+        filamentProfiles: Array<String>,
+        processProfile: String,
+        outputPrefix: String,
+    ): NativeTextureDisplacementState
+
+    /**
+     * preview_texture_displacement() of the object, a plate of one. The
+     * listener is told the percentage done and its false cancels it.
+     */
+    external fun previewTextureDisplacement(
+        plateObject: NativePlate,
+        printerProfile: String,
+        filamentProfile: String,
+        filamentProfiles: Array<String>,
+        processProfile: String,
+        outputPrefix: String,
+        progressListener: NativeLoadProgressListener,
+    ): NativeTextureDisplacementPreview
+
+    /**
+     * bake_texture_displacement() of the object at [objectIndex] of [plate]. The
+     * listener is told the percentage done and its false cancels it.
+     */
+    external fun bakeTextureDisplacement(
+        plate: NativePlate,
+        objectIndex: Int,
+        printerProfile: String,
+        filamentProfile: String,
+        filamentProfiles: Array<String>,
+        processProfile: String,
+        outputPrefix: String,
+        progressListener: NativeLoadProgressListener,
+    ): NativeImportedModels
+
+    external fun cancelTextureDisplacement()
+
+    external fun textureLibrary(): Array<NativeTextureLibraryEntry>
+
+    external fun importTextureToLibrary(source: String, name: String): NativeTextureImport
+
+    /** remove_user_texture(): null once removed, else why not. */
+    external fun removeUserTexture(path: String): String?
 
     /** add_primitive(): a shape of create_mesh() joins [plate] as an object named [name]. */
     external fun addPrimitive(

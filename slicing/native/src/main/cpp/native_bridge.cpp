@@ -1847,7 +1847,8 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_beginPainting(
     jstring mesh_prefix,
     jint instance,
     jboolean assembly_view,
-    jdouble explosion_ratio
+    jdouble explosion_ratio,
+    jint texture_slot
 )
 {
     const std::vector<orcinus::orca::PlateObject> plate = to_plate(env, object);
@@ -1855,6 +1856,7 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_beginPainting(
     placement.instance = static_cast<int>(instance);
     placement.assembly_view = assembly_view == JNI_TRUE;
     placement.explosion_ratio = static_cast<double>(explosion_ratio);
+    placement.texture_slot = static_cast<int>(texture_slot);
     const orcinus::orca::PaintingState state = orcinus::orca::begin_painting(
         plate.empty() ? orcinus::orca::PlateObject{} : plate.front(),
         static_cast<orcinus::orca::PaintKind>(kind),
@@ -4291,6 +4293,327 @@ extern "C" JNIEXPORT void JNICALL
 Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_releaseTextures(JNIEnv* /* env */, jobject /* this */)
 {
     orcinus::orca::release_textures();
+}
+
+// NativeTextureLayerSettings
+static jobject to_java(JNIEnv* env, const orcinus::orca::TextureLayerSettings& settings)
+{
+    const jclass settings_class = env->FindClass("app/orcinus/shadow/slicing/nativebridge/NativeTextureLayerSettings");
+    const jmethodID constructor = env->GetMethodID(settings_class, "<init>", "(ILjava/lang/String;DDDDDZDZZIII)V");
+    const jobject result = env->NewObject(
+        settings_class,
+        constructor,
+        static_cast<jint>(settings.slot),
+        to_java(env, settings.name),
+        static_cast<jdouble>(settings.depth),
+        static_cast<jdouble>(settings.tile_size),
+        static_cast<jdouble>(settings.rotation),
+        static_cast<jdouble>(settings.midlevel),
+        static_cast<jdouble>(settings.smoothing),
+        settings.edge_fade ? JNI_TRUE : JNI_FALSE,
+        static_cast<jdouble>(settings.edge_fade_amount),
+        settings.invert ? JNI_TRUE : JNI_FALSE,
+        settings.tile ? JNI_TRUE : JNI_FALSE,
+        static_cast<jint>(settings.tile_method),
+        static_cast<jint>(settings.projection),
+        static_cast<jint>(settings.blend)
+    );
+    env->DeleteLocalRef(settings_class);
+    return result;
+}
+
+// A NativeTextureLayerSettings read back; null gives the defaults.
+static orcinus::orca::TextureLayerSettings to_texture_layer_settings(JNIEnv* env, jobject native)
+{
+    orcinus::orca::TextureLayerSettings settings;
+    if (native == nullptr) {
+        return settings;
+    }
+    const jclass settings_class = env->GetObjectClass(native);
+    const auto number = [env, native, settings_class](const char* name) {
+        return static_cast<double>(env->GetDoubleField(native, env->GetFieldID(settings_class, name, "D")));
+    };
+    const auto flag = [env, native, settings_class](const char* name) {
+        return env->GetBooleanField(native, env->GetFieldID(settings_class, name, "Z")) != JNI_FALSE;
+    };
+    const auto integer = [env, native, settings_class](const char* name) {
+        return static_cast<int>(env->GetIntField(native, env->GetFieldID(settings_class, name, "I")));
+    };
+    settings.slot = integer("slot");
+    const auto name = static_cast<jstring>(env->GetObjectField(native, env->GetFieldID(settings_class, "name", "Ljava/lang/String;")));
+    settings.name = to_utf8(env, name);
+    env->DeleteLocalRef(name);
+    settings.depth = number("depth");
+    settings.tile_size = number("tileSize");
+    settings.rotation = number("rotation");
+    settings.midlevel = number("midlevel");
+    settings.smoothing = number("smoothing");
+    settings.edge_fade = flag("edgeFade");
+    settings.edge_fade_amount = number("edgeFadeAmount");
+    settings.invert = flag("invert");
+    settings.tile = flag("tile");
+    settings.tile_method = integer("tileMethod");
+    settings.projection = integer("projection");
+    settings.blend = integer("blend");
+    env->DeleteLocalRef(settings_class);
+    return settings;
+}
+
+// A NativeTextureLayerEdit read back.
+static orcinus::orca::TextureLayerEdit to_texture_layer_edit(JNIEnv* env, jobject native)
+{
+    orcinus::orca::TextureLayerEdit edit;
+    const jclass edit_class = env->GetObjectClass(native);
+    edit.kind = static_cast<orcinus::orca::TextureLayerEditKind>(env->GetLongField(native, env->GetFieldID(edit_class, "kind", "J")));
+    edit.slot = static_cast<int>(env->GetIntField(native, env->GetFieldID(edit_class, "slot", "I")));
+    edit.other_slot = static_cast<int>(env->GetIntField(native, env->GetFieldID(edit_class, "otherSlot", "I")));
+    const auto texture = static_cast<jstring>(env->GetObjectField(native, env->GetFieldID(edit_class, "texture", "Ljava/lang/String;")));
+    edit.texture = to_utf8(env, texture);
+    env->DeleteLocalRef(texture);
+    const jobject settings = env->GetObjectField(
+        native, env->GetFieldID(edit_class, "settings", "Lapp/orcinus/shadow/slicing/nativebridge/NativeTextureLayerSettings;"));
+    edit.settings = to_texture_layer_settings(env, settings);
+    env->DeleteLocalRef(settings);
+    edit.refine_mm = static_cast<double>(env->GetDoubleField(native, env->GetFieldID(edit_class, "refineMm", "D")));
+    edit.budget_k = static_cast<int>(env->GetIntField(native, env->GetFieldID(edit_class, "budgetK", "I")));
+    env->DeleteLocalRef(edit_class);
+    return edit;
+}
+
+// NativeTextureDisplacementState and its NativeTextureLayerState entries.
+static jobject to_java(JNIEnv* env, const orcinus::orca::TextureDisplacementState& state)
+{
+    const jobjectArray layers = to_java_objects(
+        env,
+        "app/orcinus/shadow/slicing/nativebridge/NativeTextureLayerState",
+        state.layers,
+        [](JNIEnv* layer_env, const orcinus::orca::TextureLayerState& layer) {
+            const jclass layer_class = layer_env->FindClass("app/orcinus/shadow/slicing/nativebridge/NativeTextureLayerState");
+            const jmethodID layer_constructor = layer_env->GetMethodID(
+                layer_class, "<init>", "(Lapp/orcinus/shadow/slicing/nativebridge/NativeTextureLayerSettings;Ljava/lang/String;ZZ)V");
+            const jobject result = layer_env->NewObject(
+                layer_class,
+                layer_constructor,
+                to_java(layer_env, layer.settings),
+                to_java(layer_env, layer.image),
+                layer.painted ? JNI_TRUE : JNI_FALSE,
+                layer.has_color ? JNI_TRUE : JNI_FALSE
+            );
+            layer_env->DeleteLocalRef(layer_class);
+            return result;
+        }
+    );
+    const jclass state_class = env->FindClass("app/orcinus/shadow/slicing/nativebridge/NativeTextureDisplacementState");
+    const jmethodID constructor = env->GetMethodID(
+        state_class,
+        "<init>",
+        "(JLjava/lang/String;[Lapp/orcinus/shadow/slicing/nativebridge/NativeTextureLayerState;DIDIILjava/lang/String;[Ljava/lang/String;)V"
+    );
+    const jobject result = env->NewObject(
+        state_class,
+        constructor,
+        static_cast<jlong>(state.status),
+        to_java(env, state.message),
+        layers,
+        static_cast<jdouble>(state.refine_mm),
+        static_cast<jint>(state.budget_k),
+        static_cast<jdouble>(state.recommended_refine_mm),
+        static_cast<jint>(state.recommended_budget_k),
+        static_cast<jint>(state.base_triangles),
+        to_java(env, state.facets),
+        to_java(env, state.part_facets)
+    );
+    env->DeleteLocalRef(state_class);
+    return result;
+}
+
+// NativeTextureLibraryEntry
+static jobject to_java(JNIEnv* env, const orcinus::orca::TextureLibraryEntry& entry)
+{
+    const jclass entry_class = env->FindClass("app/orcinus/shadow/slicing/nativebridge/NativeTextureLibraryEntry");
+    const jmethodID constructor = env->GetMethodID(entry_class, "<init>", "(Ljava/lang/String;Ljava/lang/String;Z)V");
+    const jobject result =
+        env->NewObject(entry_class, constructor, to_java(env, entry.name), to_java(env, entry.path), entry.user ? JNI_TRUE : JNI_FALSE);
+    env->DeleteLocalRef(entry_class);
+    return result;
+}
+
+// GLGizmoTextureDisplacement's preview and TextureDisplacementBakeJob: run()
+// runs on a thread of its own, told where to report the percentage done and
+// what says it was cancelled, while the calling thread tells the listener its
+// progress, as texturePainting does; the listener's false cancels it.
+template<typename Run>
+static auto run_texture_displacement(JNIEnv* env, jobject progress_listener, Run run)
+{
+    std::atomic<int> percent{0};
+    std::atomic<bool> stopped{false};
+    auto computation = std::async(std::launch::async, [&]() {
+        return run([&percent](const int done) { percent = done; }, [&stopped]() { return stopped.load(); });
+    });
+    const orcinus::orca::LoadProgressFn progress = to_load_progress(env, progress_listener);
+    int told = -1;
+    while (computation.wait_for(std::chrono::milliseconds(100)) != std::future_status::ready) {
+        const int done = percent.load();
+        if (progress && done != told) {
+            told = done;
+            if (!progress(done, std::string())) {
+                stopped = true;
+                orcinus::orca::cancel_texture_displacement();
+            }
+        }
+    }
+    return computation.get();
+}
+
+extern "C" JNIEXPORT jobject JNICALL
+Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_textureDisplacement(
+    JNIEnv* env,
+    jobject /* this */,
+    jobject object,
+    jstring printer_profile,
+    jstring filament_profile,
+    jobjectArray filament_profiles,
+    jstring process_profile,
+    jstring output_prefix
+)
+{
+    const std::vector<orcinus::orca::PlateObject> plate = to_plate(env, object);
+    return to_java(
+        env,
+        orcinus::orca::texture_displacement_state(
+            plate.empty() ? orcinus::orca::PlateObject{} : plate.front(),
+            to_profiles(env, printer_profile, filament_profile, process_profile, filament_profiles),
+            to_utf8(env, output_prefix)
+        )
+    );
+}
+
+extern "C" JNIEXPORT jobject JNICALL
+Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_editTextureDisplacement(
+    JNIEnv* env,
+    jobject /* this */,
+    jobject object,
+    jobject edit,
+    jstring printer_profile,
+    jstring filament_profile,
+    jobjectArray filament_profiles,
+    jstring process_profile,
+    jstring output_prefix
+)
+{
+    const std::vector<orcinus::orca::PlateObject> plate = to_plate(env, object);
+    return to_java(
+        env,
+        orcinus::orca::edit_texture_displacement(
+            plate.empty() ? orcinus::orca::PlateObject{} : plate.front(),
+            to_texture_layer_edit(env, edit),
+            to_profiles(env, printer_profile, filament_profile, process_profile, filament_profiles),
+            to_utf8(env, output_prefix)
+        )
+    );
+}
+
+// NativeTextureDisplacementPreview
+extern "C" JNIEXPORT jobject JNICALL
+Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_previewTextureDisplacement(
+    JNIEnv* env,
+    jobject /* this */,
+    jobject object,
+    jstring printer_profile,
+    jstring filament_profile,
+    jobjectArray filament_profiles,
+    jstring process_profile,
+    jstring output_prefix,
+    jobject progress_listener
+)
+{
+    const std::vector<orcinus::orca::PlateObject> plate = to_plate(env, object);
+    const orcinus::orca::PlateObject previewed = plate.empty() ? orcinus::orca::PlateObject{} : plate.front();
+    const orcinus::orca::ProfileSelection profiles = to_profiles(env, printer_profile, filament_profile, process_profile, filament_profiles);
+    const std::string prefix = to_utf8(env, output_prefix);
+    const orcinus::orca::TextureDisplacementPreview preview =
+        run_texture_displacement(env, progress_listener, [&](const auto& progress, const auto& cancel) {
+            return orcinus::orca::preview_texture_displacement(previewed, profiles, prefix, progress, cancel);
+        });
+    const jclass preview_class = env->FindClass("app/orcinus/shadow/slicing/nativebridge/NativeTextureDisplacementPreview");
+    const jmethodID constructor = env->GetMethodID(preview_class, "<init>", "(JLjava/lang/String;Z[Ljava/lang/String;[I)V");
+    const jobject result = env->NewObject(
+        preview_class,
+        constructor,
+        static_cast<jlong>(preview.status),
+        to_java(env, preview.message),
+        preview.cancelled ? JNI_TRUE : JNI_FALSE,
+        to_java(env, preview.meshes),
+        to_java_ints(env, preview.volumes)
+    );
+    env->DeleteLocalRef(preview_class);
+    return result;
+}
+
+// NativeImportedModels: the baked object written as a load writes objects.
+extern "C" JNIEXPORT jobject JNICALL
+Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_bakeTextureDisplacement(
+    JNIEnv* env,
+    jobject /* this */,
+    jobject plate,
+    jint object_index,
+    jstring printer_profile,
+    jstring filament_profile,
+    jobjectArray filament_profiles,
+    jstring process_profile,
+    jstring output_prefix,
+    jobject progress_listener
+)
+{
+    const std::vector<orcinus::orca::PlateObject> objects = to_plate(env, plate);
+    const orcinus::orca::ProfileSelection profiles = to_profiles(env, printer_profile, filament_profile, process_profile, filament_profiles);
+    const std::string prefix = to_utf8(env, output_prefix);
+    // A negative index lies past the plate, which the bake reports.
+    const std::size_t index = object_index < 0 ? objects.size() : static_cast<std::size_t>(object_index);
+    const orcinus::orca::ImportedModels baked =
+        run_texture_displacement(env, progress_listener, [&](const auto& progress, const auto& cancel) {
+            return orcinus::orca::bake_texture_displacement(objects, index, profiles, prefix, progress, cancel);
+        });
+    return to_java(env, baked);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_cancelTextureDisplacement(JNIEnv* /* env */, jobject /* this */)
+{
+    orcinus::orca::cancel_texture_displacement();
+}
+
+extern "C" JNIEXPORT jobjectArray JNICALL
+Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_textureLibrary(JNIEnv* env, jobject /* this */)
+{
+    return to_java_objects(
+        env,
+        "app/orcinus/shadow/slicing/nativebridge/NativeTextureLibraryEntry",
+        orcinus::orca::texture_library(),
+        [](JNIEnv* entry_env, const orcinus::orca::TextureLibraryEntry& entry) { return to_java(entry_env, entry); }
+    );
+}
+
+// NativeTextureImport: the entry saved, or why it was not.
+extern "C" JNIEXPORT jobject JNICALL
+Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_importTextureToLibrary(JNIEnv* env, jobject /* this */, jstring source, jstring name)
+{
+    std::string error;
+    const orcinus::orca::TextureLibraryEntry entry = orcinus::orca::import_texture_to_library(to_utf8(env, source), to_utf8(env, name), error);
+    const jclass import_class = env->FindClass("app/orcinus/shadow/slicing/nativebridge/NativeTextureImport");
+    const jmethodID constructor =
+        env->GetMethodID(import_class, "<init>", "(Lapp/orcinus/shadow/slicing/nativebridge/NativeTextureLibraryEntry;Ljava/lang/String;)V");
+    const jobject result = env->NewObject(import_class, constructor, to_java(env, entry), to_java(env, error));
+    env->DeleteLocalRef(import_class);
+    return result;
+}
+
+// remove_user_texture(): null once removed, else why not.
+extern "C" JNIEXPORT jstring JNICALL
+Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_removeUserTexture(JNIEnv* env, jobject /* this */, jstring path)
+{
+    std::string error;
+    return orcinus::orca::remove_user_texture(to_utf8(env, path), error) ? nullptr : to_java(env, error);
 }
 
 // StepMeshDialog's answer as the bridge passes it.

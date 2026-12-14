@@ -79,6 +79,7 @@ import app.orcinus.shadow.slicing.api.PresetManager
 import app.orcinus.shadow.slicing.api.PresetSettingsEditor
 import app.orcinus.shadow.slicing.api.ProfileUpdater
 import app.orcinus.shadow.slicing.api.SlicerEngine
+import app.orcinus.shadow.slicing.api.TextureDisplacementEditor
 import app.orcinus.shadow.slicing.api.Troubleshooting
 import app.orcinus.shadow.slicing.api.bridgeValues
 import kotlinx.coroutines.CancellationException
@@ -100,7 +101,7 @@ import kotlinx.coroutines.runBlocking
  * itself when the job ends.
  */
 abstract class SlicerService<E> : Service()
-    where E : SlicerEngine, E : PlateInspector, E : PresetManager, E : PresetSettingsEditor, E : AppConfigStore, E : LayerHeightEditor, E : EmbossEditor, E : PlateMeasurer, E : BrimEarsEditor, E : ProfileUpdater, E : Troubleshooting {
+    where E : SlicerEngine, E : PlateInspector, E : PresetManager, E : PresetSettingsEditor, E : AppConfigStore, E : LayerHeightEditor, E : EmbossEditor, E : PlateMeasurer, E : BrimEarsEditor, E : TextureDisplacementEditor, E : ProfileUpdater, E : Troubleshooting {
     private val engine: E by lazy { createEngine() }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val jobLock = Any()
@@ -752,6 +753,58 @@ abstract class SlicerService<E> : Service()
 
         override fun releaseTextures() = runBlocking { engine.releaseTextures() }
 
+        override fun textureDisplacement(plateObject: PlacedModelParcel, profiles: ProfilesParcel, prefix: String): TextureDisplacementStateParcel =
+            runBlocking { engine.textureDisplacement(arrayOf(plateObject).toPlacedModels().first(), profiles.toProfiles(), ScenePath(prefix)) }.toParcel()
+
+        override fun editTextureDisplacement(
+            plateObject: PlacedModelParcel,
+            edit: TextureLayerEditParcel,
+            profiles: ProfilesParcel,
+            prefix: String,
+        ): TextureDisplacementStateParcel = runBlocking {
+            engine.editTextureDisplacement(arrayOf(plateObject).toPlacedModels().first(), edit.toEdit(), profiles.toProfiles(), ScenePath(prefix))
+        }.toParcel()
+
+        override fun previewTextureDisplacement(
+            plateObject: PlacedModelParcel,
+            profiles: ProfilesParcel,
+            prefix: String,
+            progress: IModelLoadProgress?,
+        ): TextureDisplacementPreviewParcel = runBlocking {
+            engine.previewTextureDisplacement(arrayOf(plateObject).toPlacedModels().first(), profiles.toProfiles(), ScenePath(prefix)) { percent ->
+                try {
+                    progress?.onProgress(percent, "")
+                } catch (_: RemoteException) {
+                    // The app is gone, and its tool with it.
+                }
+            }
+        }.toParcel()
+
+        override fun bakeTextureDisplacement(
+            plate: Array<PlacedModelParcel>,
+            index: Int,
+            profiles: ProfilesParcel,
+            prefix: String,
+            progress: IModelLoadProgress?,
+        ): ModelLoadParcel = runBlocking {
+            engine.bakeTextureDisplacement(plate.toPlacedModels(), index, profiles.toProfiles(), ScenePath(prefix)) { percent ->
+                try {
+                    progress?.onProgress(percent, "")
+                } catch (_: RemoteException) {
+                    // The app is gone, and its tool with it.
+                }
+            }
+        }.toParcel()
+
+        override fun cancelTextureDisplacement() = engine.cancelTextureDisplacement()
+
+        override fun textureLibrary(): Array<TextureLibraryEntryParcel> =
+            runBlocking { engine.textureLibrary() }.map { it.toParcel() }.toTypedArray()
+
+        override fun importTexture(source: String, name: String): TextureImportParcel = runBlocking { engine.importTexture(source, name) }.toParcel()
+
+        override fun removeUserTexture(path: String): String? = runBlocking { engine.removeUserTexture(path) }
+
         override fun addPrimitive(
             plate: Array<PlacedModelParcel>,
             shape: String,
@@ -934,13 +987,14 @@ abstract class SlicerService<E> : Service()
             instance: Int,
             assemblyView: Boolean,
             explosionRatio: Double,
+            textureSlot: Int,
         ): PaintingParcel = runBlocking {
             engine.beginPainting(
                 plateObject = arrayOf(plateObject).toPlacedModels().first(),
                 kind = PaintKind.valueOf(kind),
                 profiles = profiles.toProfiles(),
                 meshPrefix = ScenePath(meshPrefix),
-                placement = PaintPlacement(instance, assemblyView, explosionRatio),
+                placement = PaintPlacement(instance, assemblyView, explosionRatio, textureSlot),
             )
         }.toParcel()
 

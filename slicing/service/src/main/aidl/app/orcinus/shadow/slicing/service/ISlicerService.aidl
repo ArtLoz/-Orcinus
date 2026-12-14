@@ -28,6 +28,11 @@ import app.orcinus.shadow.slicing.service.GcodeLoadParcel;
 import app.orcinus.shadow.slicing.service.GcodePlaceholderInfoParcel;
 import app.orcinus.shadow.slicing.service.GcodePlaceholdersParcel;
 import app.orcinus.shadow.slicing.service.IModelLoadProgress;
+import app.orcinus.shadow.slicing.service.TextureDisplacementPreviewParcel;
+import app.orcinus.shadow.slicing.service.TextureDisplacementStateParcel;
+import app.orcinus.shadow.slicing.service.TextureImportParcel;
+import app.orcinus.shadow.slicing.service.TextureLayerEditParcel;
+import app.orcinus.shadow.slicing.service.TextureLibraryEntryParcel;
 import app.orcinus.shadow.slicing.service.TexturePaintingParcel;
 import app.orcinus.shadow.slicing.service.IPlacementProgress;
 import app.orcinus.shadow.slicing.service.ISliceCallback;
@@ -321,6 +326,24 @@ interface ISlicerService {
     TexturePaintingParcel texturePainting(String source, int colorCount, int smooth, String repair, String prefix, @nullable IModelLoadProgress progress);
     oneway void cancelTexturePainting();
     void releaseTextures();
+    /**
+     * GLGizmoTextureDisplacement: the layer stack of the object and its edits,
+     * the layers' images and the painted files written into files whose names
+     * start with prefix.
+     */
+    TextureDisplacementStateParcel textureDisplacement(in PlacedModelParcel plateObject, in ProfilesParcel profiles, String prefix);
+    TextureDisplacementStateParcel editTextureDisplacement(in PlacedModelParcel plateObject, in TextureLayerEditParcel edit, in ProfilesParcel profiles, String prefix);
+    /**
+     * The tool's "Normal" view and its Bake of the object at index, whose
+     * progress is told as the load's is; cancelling runs beside them.
+     */
+    TextureDisplacementPreviewParcel previewTextureDisplacement(in PlacedModelParcel plateObject, in ProfilesParcel profiles, String prefix, @nullable IModelLoadProgress progress);
+    ModelLoadParcel bakeTextureDisplacement(in PlacedModelParcel[] plate, int index, in ProfilesParcel profiles, String prefix, @nullable IModelLoadProgress progress);
+    oneway void cancelTextureDisplacement();
+    /** TextureLibrary, and the user's own textures added and removed; removing answers null once removed, else why not. */
+    TextureLibraryEntryParcel[] textureLibrary();
+    TextureImportParcel importTexture(String source, String name);
+    @nullable String removeUserTexture(String path);
     /** add_primitive(): a shape of create_mesh() as an object of its own. */
     ModelLoadParcel addPrimitive(
         in PlacedModelParcel[] plate,
@@ -431,7 +454,7 @@ interface ISlicerService {
         in ProfilesParcel profiles,
         String outputPrefix
     );
-    /** GLGizmoPainterBase: the painting tools of the 3D view; kind is the PaintKind's name. */
+    /** GLGizmoPainterBase: the painting tools of the 3D view; kind is the PaintKind's name, textureSlot the texture layer painted. */
     PaintingParcel beginPainting(
         in PlacedModelParcel plateObject,
         String kind,
@@ -439,7 +462,8 @@ interface ISlicerService {
         String meshPrefix,
         int instance,
         boolean assemblyView,
-        double explosionRatio
+        double explosionRatio,
+        int textureSlot
     );
     /** GLGizmoFuzzySkin's warning: fuzzy skin is disabled for the object. */
     boolean fuzzySkinDisabled(in PlacedModelParcel plateObject, in ProfilesParcel profiles);

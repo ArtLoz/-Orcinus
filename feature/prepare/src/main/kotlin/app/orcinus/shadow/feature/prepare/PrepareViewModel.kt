@@ -81,6 +81,12 @@ import app.orcinus.shadow.core.model.SvgPreviewOutcome
 import app.orcinus.shadow.core.model.TextFontFamily
 import app.orcinus.shadow.core.model.TextStyle
 import app.orcinus.shadow.core.model.EmbossTransform
+import app.orcinus.shadow.core.model.TextureDisplacementOutcome
+import app.orcinus.shadow.core.model.TextureDisplacementPreviewOutcome
+import app.orcinus.shadow.core.model.TextureDisplacementState
+import app.orcinus.shadow.core.model.TextureImportOutcome
+import app.orcinus.shadow.core.model.TextureLayerEdit
+import app.orcinus.shadow.core.model.TextureLayerSettings
 import app.orcinus.shadow.core.model.Transform3
 import app.orcinus.shadow.core.model.Vector3
 import app.orcinus.shadow.core.model.VolumeDescriptionOutcome
@@ -178,6 +184,7 @@ import app.orcinus.shadow.domain.plate.TakePlateSnapshotUseCase
 import app.orcinus.shadow.domain.plate.TextFontsUseCase
 import app.orcinus.shadow.domain.plate.TextStyleList
 import app.orcinus.shadow.domain.plate.TextStylesUseCase
+import app.orcinus.shadow.domain.plate.TextureDisplacementUseCase
 import app.orcinus.shadow.domain.plate.UndoRedoPlateUseCase
 import app.orcinus.shadow.domain.plate.VolumeMenuUseCase
 import app.orcinus.shadow.domain.plate.embossKindOf
@@ -321,6 +328,7 @@ class PrepareViewModel(
     /** MenuFactory::multi_selection_menu()'s items over the selected objects. */
     private val selectionMenu: SelectionMenuUseCase? = null,
     private val exportPlateMeshes: ExportPlateMeshesUseCase? = null,
+    private val textureDisplacement: TextureDisplacementUseCase? = null,
 ) : ViewModel() {
     private val plate = observePlate()
 
@@ -1011,12 +1019,14 @@ class PrepareViewModel(
         // GLGizmoFdmSupports::on_render_input_window() of a tool just opened (m_support_threshold_angle
         // is -1): the highlight starts from the auto supports' threshold angle; the others' stays at 0.
         val highlight = if (kind == PaintKind.SUPPORTS) plate.value.supportThresholdAngle(copy.plateObject).toDouble() else 0.0
-        val mode = paintingTools[kind]?.copy(mesh = mesh, painted = false, canUndo = false, canRedo = false, highlightAngle = highlight)
-            ?: PaintingMode(mesh = mesh, kind = kind, highlightAngle = highlight)
+        val texture = if (kind == PaintKind.TEXTURE_DISPLACEMENT) TextureToolMode() else null
+        val mode = paintingTools[kind]?.copy(mesh = mesh, painted = false, canUndo = false, canRedo = false, highlightAngle = highlight, texture = texture)
+            ?: PaintingMode(mesh = mesh, kind = kind, highlightAngle = highlight, texture = texture)
         view.update { it.copy(painting = mode, gizmo = null) }
         val closing = closingPainting
         viewModelScope.launch {
             closing?.join()
+            if (kind == PaintKind.TEXTURE_DISPLACEMENT) return@launch openTexture(mesh, placement)
             paintObject.begin(mesh, kind, placement = placement).also(::showStrokes)
             if (mode.tool == PaintTool.GAP_FILL) paintObject.setGapFill(mode.gapArea).also(::showStrokes)
         }
@@ -1111,7 +1121,13 @@ class PrepareViewModel(
         paintingSectionJob?.cancel()
         paintingSection.clear()
         view.update { it.copy(painting = null) }
-        closingPainting = viewModelScope.launch { paintObject.end() }
+        // The texture tool's view or bake stops with it.
+        if (open.kind == PaintKind.TEXTURE_DISPLACEMENT) textureDisplacement?.cancel()
+        val textureJob = textureJob
+        closingPainting = viewModelScope.launch {
+            textureJob?.join()
+            paintObject.end()
+        }
     }
 
     private var paintingSectionJob: Job? = null
@@ -1767,6 +1783,12 @@ class PrepareViewModel(
         val mode = view.value.painting ?: return
         // The gap fill paints no strokes.
         if (mode.tool == PaintTool.GAP_FILL) return
+        // The texture tool paints its active layer's mask, while nothing else has the painting closed;
+        // a stroke puts the "Normal" view away, as it no longer shows the paint.
+        mode.texture?.let { texture ->
+            if (texture.busy || texture.active == null) return
+            if (texture.preview != null) updateTexture { it.copy(preview = null) }
+        }
         val touch = rays.firstOrNull() ?: return
         if (starts) {
             strokeStarts = true
@@ -1808,6 +1830,215 @@ class PrepareViewModel(
     }
 
     /** What the painting tool carries and can undo and redo after [outcome]. */
+    // GLGizmoTextureDisplacement ------------------------------------------------------------
+
+    /** The texture tool's edit, view or bake, which closes the mask's painting while it runs. */
+    private var textureJob: Job? = null
+
+    private fun updateTexture(change: (TextureToolMode) -> TextureToolMode) = view.update { state ->
+        val open = state.painting?.takeIf { it.kind == PaintKind.TEXTURE_DISPLACEMENT } ?: return@update state
+        state.copy(painting = open.copy(texture = change(open.texture ?: TextureToolMode())))
+    }
+
+    private fun textureOpen(): PaintingMode? = view.value.painting?.takeIf { it.kind == PaintKind.TEXTURE_DISPLACEMENT && it.texture != null }
+
+    /** The stack the engine answered with; the active layer stays when it is still there, else [active], else the first. */
+    private fun showTexture(state: TextureDisplacementState, active: Int? = null) = updateTexture { mode ->
+        val slots = state.layers.map { it.settings.slot }
+        val slot = active?.takeIf { it in slots } ?: mode.activeSlot.takeIf { it in slots } ?: slots.firstOrNull() ?: -1
+        mode.copy(
+            layers = state.layers,
+            activeSlot = slot,
+            refineMm = state.refineMm,
+            budgetK = state.budgetK,
+            recommendedRefineMm = state.recommendedRefineMm,
+            recommendedBudgetK = state.recommendedBudgetK,
+            baseTriangles = state.baseTriangles,
+        )
+    }
+
+    private fun textureFailed(message: String) {
+        textureDisplacement?.report(message)
+    }
+
+    /** The tool opens: the object's stack and the library are read, and the active layer's mask painted. */
+    private suspend fun openTexture(mesh: ScenePath, placement: PaintPlacement) {
+        val tool = textureDisplacement ?: return
+        when (val outcome = tool.state(mesh)) {
+            is TextureDisplacementOutcome.Success -> showTexture(outcome.state)
+            is TextureDisplacementOutcome.Failure -> textureFailed(outcome.message)
+        }
+        val library = tool.library()
+        updateTexture { it.copy(library = library) }
+        reopenTexturePainting(mesh, placement)
+    }
+
+    /** The painting of the active layer's mask opens anew, while the tool is still open and has a layer. */
+    private suspend fun reopenTexturePainting(mesh: ScenePath, placement: PaintPlacement = texturePlacement()) {
+        val open = textureOpen()
+        val slot = open?.texture?.activeSlot ?: -1
+        if (open != null && open.mesh == mesh && slot >= 0) {
+            paintObject.begin(mesh, PaintKind.TEXTURE_DISPLACEMENT, placement = placement.copy(textureSlot = slot)).also(::showStrokes)
+        }
+        updateTexture { it.copy(busy = false) }
+    }
+
+    private fun texturePlacement(): PaintPlacement {
+        val copy = state.value.selectedCopy
+        return PaintPlacement(copy?.id?.instance ?: 0, view.value.assemblyView, view.value.explosionRatio)
+    }
+
+    /**
+     * Runs [action] with the mask's painting closed, its strokes kept with the
+     * object first (update_model_object()), and opens it again on the active
+     * layer after, on the object [action] answers (a bake writes it anew).
+     */
+    private fun withTexturePaintingClosed(action: suspend (mesh: ScenePath) -> ScenePath?) {
+        val open = textureOpen() ?: return
+        if (open.texture?.busy == true) return
+        updateTexture { it.copy(busy = true) }
+        val closing = closingPainting
+        textureJob = viewModelScope.launch {
+            closing?.join()
+            paintObject.end()
+            val mesh = action(open.mesh) ?: open.mesh
+            view.update { state -> state.painting?.takeIf { it.kind == PaintKind.TEXTURE_DISPLACEMENT }?.let { state.copy(painting = it.copy(mesh = mesh)) } ?: state }
+            reopenTexturePainting(mesh)
+        }
+    }
+
+    private suspend fun editTexture(mesh: ScenePath, edit: TextureLayerEdit, active: (TextureDisplacementState) -> Int? = { null }): ScenePath? {
+        val tool = textureDisplacement ?: return null
+        when (val outcome = tool.edit(mesh, edit)) {
+            is TextureDisplacementOutcome.Success -> showTexture(outcome.state, active(outcome.state))
+            is TextureDisplacementOutcome.Failure -> textureFailed(outcome.message)
+        }
+        return null
+    }
+
+    /** add_texture_layer() on [texture], or the library's first; the new layer is the active one. */
+    fun addTextureLayer(texture: String? = null) {
+        val before = textureOpen()?.texture?.layers?.map { it.settings.slot }.orEmpty()
+        updateTexture { it.copy(picking = null) }
+        withTexturePaintingClosed { mesh ->
+            editTexture(mesh, TextureLayerEdit.Add(texture)) { state -> state.layers.map { it.settings.slot }.firstOrNull { it !in before } }
+        }
+    }
+
+    /** remove_texture_layer() */
+    fun removeTextureLayer(slot: Int) = withTexturePaintingClosed { mesh -> editTexture(mesh, TextureLayerEdit.Remove(slot)) }
+
+    /** "Move up" (applied earlier) and "Move down": the layer changes places with its neighbour, and stays the active one. */
+    fun moveTextureLayer(slot: Int, up: Boolean) {
+        val slots = textureOpen()?.texture?.layers?.map { it.settings.slot } ?: return
+        val at = slots.indexOf(slot)
+        val other = slots.getOrNull(if (up) at - 1 else at + 1) ?: return
+        withTexturePaintingClosed { mesh -> editTexture(mesh, TextureLayerEdit.Swap(slot, other)) { other } }
+    }
+
+    /** The layer whose mask the finger paints. */
+    fun selectTextureLayer(slot: Int) {
+        val open = textureOpen() ?: return
+        if (open.texture?.activeSlot == slot || open.texture?.busy == true) return
+        // The painting still open on the layer before keeps its strokes for it as it closes.
+        updateTexture { it.copy(activeSlot = slot) }
+        withTexturePaintingClosed { null }
+    }
+
+    /** The library sheet opens for the layer at [slot], or for a new layer (-1); null closes it. */
+    fun pickTexture(slot: Int?) = updateTexture { it.copy(picking = slot) }
+
+    /** set_layer_texture() of the layer the sheet was opened for, or a new layer on it. */
+    fun textureChosen(path: String) {
+        val slot = textureOpen()?.texture?.picking ?: return
+        if (slot < 0) return addTextureLayer(path)
+        updateTexture { it.copy(picking = null) }
+        withTexturePaintingClosed { mesh -> editTexture(mesh, TextureLayerEdit.SetTexture(slot, path)) }
+    }
+
+    /** "Import" of the library sheet: the picked image joins the user's own textures. */
+    fun importTexture(document: String?) {
+        val tool = textureDisplacement ?: return
+        document ?: return
+        viewModelScope.launch {
+            when (val outcome = tool.import(ExternalDocumentReference(document))) {
+                is TextureImportOutcome.Success -> {
+                    val library = tool.library()
+                    updateTexture { it.copy(library = library) }
+                    textureChosen(outcome.entry.path)
+                }
+                is TextureImportOutcome.Failure -> textureFailed(outcome.message)
+            }
+        }
+    }
+
+    /** "Remove from My textures" */
+    fun removeUserTexture(path: String) {
+        val tool = textureDisplacement ?: return
+        viewModelScope.launch {
+            tool.remove(path)?.let(::textureFailed)
+            val library = tool.library()
+            updateTexture { it.copy(library = library) }
+        }
+    }
+
+    /**
+     * A layer's settings: shown at once, and kept with the object once [commit]
+     * (a slider let go, a switch flipped), as the gizmo applies them.
+     */
+    fun setTextureLayer(settings: TextureLayerSettings, commit: Boolean = true) {
+        updateTexture { mode -> mode.copy(layers = mode.layers.map { if (it.settings.slot == settings.slot) it.copy(settings = settings) else it }, preview = null) }
+        if (!commit) return
+        withTexturePaintingClosed { mesh -> editTexture(mesh, TextureLayerEdit.SetSettings(settings)) }
+    }
+
+    /** "Quality": the resolution (0 automatic) and the budget (-1 automatic). */
+    fun setTextureQuality(refineMm: Double, budgetK: Int, commit: Boolean = true) {
+        updateTexture { it.copy(refineMm = refineMm, budgetK = budgetK) }
+        if (!commit) return
+        withTexturePaintingClosed { mesh -> editTexture(mesh, TextureLayerEdit.SetQuality(refineMm, budgetK)) }
+    }
+
+    /** The "Normal" view, shown or put away. */
+    fun toggleTexturePreview() {
+        val open = textureOpen() ?: return
+        if (open.texture?.preview != null) return updateTexture { it.copy(preview = null) }
+        val tool = textureDisplacement ?: return
+        withTexturePaintingClosed { mesh ->
+            updateTexture { it.copy(progress = 0) }
+            when (val outcome = tool.preview(mesh) { percent -> updateTexture { it.copy(progress = percent) } }) {
+                is TextureDisplacementPreviewOutcome.Success -> updateTexture { it.copy(preview = outcome.volumes.zip(outcome.meshes).toMap(), progress = null) }
+                TextureDisplacementPreviewOutcome.Cancelled -> updateTexture { it.copy(progress = null) }
+                is TextureDisplacementPreviewOutcome.Failure -> {
+                    updateTexture { it.copy(progress = null) }
+                    textureFailed(outcome.message)
+                }
+            }
+            null
+        }
+    }
+
+    /** Bake: the relief becomes the object's geometry, and the tool goes on on the baked object. */
+    fun bakeTexture() {
+        val tool = textureDisplacement ?: return
+        if (textureOpen()?.texture?.painted != true) return
+        withTexturePaintingClosed { mesh ->
+            updateTexture { it.copy(baking = true, progress = 0, preview = null) }
+            val baked = tool.bake(mesh) { percent -> updateTexture { it.copy(progress = percent) } }
+            updateTexture { it.copy(baking = false, progress = null) }
+            when (val outcome = tool.state(baked ?: mesh)) {
+                is TextureDisplacementOutcome.Success -> showTexture(outcome.state)
+                is TextureDisplacementOutcome.Failure -> textureFailed(outcome.message)
+            }
+            baked
+        }
+    }
+
+    /** "Stop" of the view or the bake. */
+    fun stopTexture() {
+        textureDisplacement?.cancel()
+    }
+
     private fun showStrokes(outcome: PaintingOutcome) {
         val surface = (outcome as? PaintingOutcome.Success)?.surface ?: return
         view.update { state ->

@@ -141,7 +141,18 @@ import app.orcinus.shadow.core.model.TextureFilamentKind
 import app.orcinus.shadow.core.model.TextureImportAnswer
 import app.orcinus.shadow.core.model.TextureImportChoice
 import app.orcinus.shadow.core.model.TextureImportQuestion
+import app.orcinus.shadow.core.model.TextureBlend
+import app.orcinus.shadow.core.model.TextureDisplacementOutcome
+import app.orcinus.shadow.core.model.TextureDisplacementPreviewOutcome
+import app.orcinus.shadow.core.model.TextureDisplacementState
+import app.orcinus.shadow.core.model.TextureImportOutcome
+import app.orcinus.shadow.core.model.TextureLayerEdit
+import app.orcinus.shadow.core.model.TextureLayerSettings
+import app.orcinus.shadow.core.model.TextureLayerState
+import app.orcinus.shadow.core.model.TextureLibraryEntry
 import app.orcinus.shadow.core.model.TexturePaintingOutcome
+import app.orcinus.shadow.core.model.TextureProjection
+import app.orcinus.shadow.core.model.TextureTileMethod
 import app.orcinus.shadow.core.model.ThumbnailImage
 import app.orcinus.shadow.core.model.ThumbnailSize
 import app.orcinus.shadow.core.model.ThumbnailSizesOutcome
@@ -559,6 +570,164 @@ internal fun TexturePaintingParcel.toOutcome(): TexturePaintingOutcome = when (o
     "CANCELLED" -> TexturePaintingOutcome.Cancelled
     else -> TexturePaintingOutcome.Failed
 }
+
+internal fun TextureLayerSettings.toParcel() = TextureLayerSettingsParcel().also {
+    it.slot = slot
+    it.name = name
+    it.depth = depth
+    it.tileSize = tileSize
+    it.rotation = rotation
+    it.midlevel = midlevel
+    it.smoothing = smoothing
+    it.edgeFade = edgeFade
+    it.edgeFadeAmount = edgeFadeAmount
+    it.invert = invert
+    it.tile = tile
+    it.tileMethod = tileMethod.name
+    it.projection = projection.name
+    it.blend = blend.name
+}
+
+internal fun TextureLayerSettingsParcel.toSettings() = TextureLayerSettings(
+    slot = slot,
+    name = name.orEmpty(),
+    depth = depth,
+    tileSize = tileSize,
+    rotation = rotation,
+    midlevel = midlevel,
+    smoothing = smoothing,
+    edgeFade = edgeFade,
+    edgeFadeAmount = edgeFadeAmount,
+    invert = invert,
+    tile = tile,
+    tileMethod = TextureTileMethod.valueOf(tileMethod),
+    projection = TextureProjection.valueOf(projection),
+    blend = TextureBlend.valueOf(blend),
+)
+
+internal fun TextureDisplacementOutcome.toParcel() = TextureDisplacementStateParcel().also {
+    when (this) {
+        is TextureDisplacementOutcome.Failure -> it.error = message
+        is TextureDisplacementOutcome.Success -> with(state) {
+            it.layers = layers.map { layer ->
+                TextureLayerStateParcel().also { parcel ->
+                    parcel.settings = layer.settings.toParcel()
+                    parcel.image = layer.image?.value
+                    parcel.painted = layer.painted
+                    parcel.hasColor = layer.hasColor
+                }
+            }.toTypedArray()
+            it.refineMm = refineMm
+            it.budgetK = budgetK
+            it.recommendedRefineMm = recommendedRefineMm
+            it.recommendedBudgetK = recommendedBudgetK
+            it.baseTriangles = baseTriangles
+            it.facets = facets.value
+            it.partFacets = partFacets.map(PaintedFacets::value).toTypedArray()
+        }
+    }
+}
+
+internal fun TextureDisplacementStateParcel.toTextureDisplacementOutcome(): TextureDisplacementOutcome =
+    error?.let(TextureDisplacementOutcome::Failure)
+        ?: TextureDisplacementOutcome.Success(
+            TextureDisplacementState(
+                layers = layers.orEmpty().map { parcel ->
+                    TextureLayerState(
+                        settings = parcel.settings.toSettings(),
+                        image = parcel.image?.let(::ScenePath),
+                        painted = parcel.painted,
+                        hasColor = parcel.hasColor,
+                    )
+                },
+                refineMm = refineMm,
+                budgetK = budgetK,
+                recommendedRefineMm = recommendedRefineMm,
+                recommendedBudgetK = recommendedBudgetK,
+                baseTriangles = baseTriangles,
+                facets = PaintedFacets(facets.orEmpty()),
+                partFacets = partFacets?.map(::PaintedFacets).orEmpty(),
+            ),
+        )
+
+internal fun TextureLayerEdit.toParcel() = TextureLayerEditParcel().also {
+    when (this) {
+        is TextureLayerEdit.Add -> {
+            it.kind = "ADD"
+            it.texture = texture
+        }
+        is TextureLayerEdit.Remove -> {
+            it.kind = "REMOVE"
+            it.slot = slot
+        }
+        is TextureLayerEdit.Swap -> {
+            it.kind = "SWAP"
+            it.slot = slot
+            it.otherSlot = otherSlot
+        }
+        is TextureLayerEdit.SetTexture -> {
+            it.kind = "SET_TEXTURE"
+            it.slot = slot
+            it.texture = texture
+        }
+        is TextureLayerEdit.SetSettings -> {
+            it.kind = "SET_SETTINGS"
+            it.settings = settings.toParcel()
+        }
+        is TextureLayerEdit.SetQuality -> {
+            it.kind = "SET_QUALITY"
+            it.refineMm = refineMm
+            it.budgetK = budgetK
+        }
+    }
+}
+
+internal fun TextureLayerEditParcel.toEdit(): TextureLayerEdit = when (kind) {
+    "ADD" -> TextureLayerEdit.Add(texture)
+    "REMOVE" -> TextureLayerEdit.Remove(slot)
+    "SWAP" -> TextureLayerEdit.Swap(slot, otherSlot)
+    "SET_TEXTURE" -> TextureLayerEdit.SetTexture(slot, texture.orEmpty())
+    "SET_SETTINGS" -> TextureLayerEdit.SetSettings(requireNotNull(settings) { "A SET_SETTINGS edit carries its settings" }.toSettings())
+    "SET_QUALITY" -> TextureLayerEdit.SetQuality(refineMm, budgetK)
+    else -> throw IllegalArgumentException("Unknown texture layer edit $kind")
+}
+
+internal fun TextureDisplacementPreviewOutcome.toParcel() = TextureDisplacementPreviewParcel().also {
+    when (this) {
+        is TextureDisplacementPreviewOutcome.Failure -> it.error = message
+        TextureDisplacementPreviewOutcome.Cancelled -> it.cancelled = true
+        is TextureDisplacementPreviewOutcome.Success -> {
+            it.meshes = meshes.map(ScenePath::value).toTypedArray()
+            it.volumes = volumes.toIntArray()
+        }
+    }
+}
+
+internal fun TextureDisplacementPreviewParcel.toTextureDisplacementPreviewOutcome(): TextureDisplacementPreviewOutcome =
+    error?.let(TextureDisplacementPreviewOutcome::Failure) ?: when {
+        cancelled -> TextureDisplacementPreviewOutcome.Cancelled
+        else -> TextureDisplacementPreviewOutcome.Success(meshes?.map(::ScenePath).orEmpty(), volumes?.toList().orEmpty())
+    }
+
+internal fun TextureLibraryEntry.toParcel() = TextureLibraryEntryParcel().also {
+    it.name = name
+    it.path = path
+    it.user = user
+}
+
+internal fun TextureLibraryEntryParcel.toEntry() = TextureLibraryEntry(name.orEmpty(), path.orEmpty(), user)
+
+internal fun TextureImportOutcome.toParcel() = TextureImportParcel().also {
+    when (this) {
+        is TextureImportOutcome.Failure -> it.error = message
+        is TextureImportOutcome.Success -> it.entry = entry.toParcel()
+    }
+}
+
+internal fun TextureImportParcel.toTextureImportOutcome(): TextureImportOutcome =
+    error?.let(TextureImportOutcome::Failure)
+        ?: entry?.let { TextureImportOutcome.Success(it.toEntry()) }
+        ?: TextureImportOutcome.Failure("Failed to save the imported texture.")
 
 internal fun ModelLoadOutcome.toParcel() = ModelLoadParcel().also {
     it.notices = notices.map { dialog -> dialog.toParcel() }.toTypedArray()

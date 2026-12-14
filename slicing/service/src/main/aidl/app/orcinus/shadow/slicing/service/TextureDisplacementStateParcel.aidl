@@ -1,0 +1,17 @@
+package app.orcinus.shadow.slicing.service;
+
+import app.orcinus.shadow.slicing.service.TextureLayerStateParcel;
+
+/** TextureDisplacementOutcome flattened; a non-null error means failure. */
+parcelable TextureDisplacementStateParcel {
+    @nullable String error;
+    @nullable TextureLayerStateParcel[] layers;
+    double refineMm;
+    int budgetK = -1;
+    double recommendedRefineMm;
+    int recommendedBudgetK;
+    int baseTriangles;
+    /** The painted facets of the object's own mesh and of each part, written anew by an edit. */
+    @nullable String facets;
+    @nullable String[] partFacets;
+}

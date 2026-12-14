@@ -89,7 +89,9 @@ private fun PrepareUiState.openTool(): CanvasTool? = when {
         PaintKind.SUPPORTS -> CanvasTool.SUPPORTS
         PaintKind.SEAM -> CanvasTool.SEAM
         PaintKind.FUZZY_SKIN -> CanvasTool.FUZZY_SKIN
-        else -> CanvasTool.COLOR
+        // GLGizmoTextureDisplacement has no shortcut of its own.
+        PaintKind.TEXTURE_DISPLACEMENT -> null
+        PaintKind.COLOR -> CanvasTool.COLOR
     }
     text != null -> CanvasTool.TEXT
     svg != null -> CanvasTool.SVG

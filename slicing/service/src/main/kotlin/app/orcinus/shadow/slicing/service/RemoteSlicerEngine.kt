@@ -133,7 +133,12 @@ import app.orcinus.shadow.core.model.SvgFileEdit
 import app.orcinus.shadow.core.model.SvgPreviewOutcome
 import app.orcinus.shadow.core.model.TextStyle
 import app.orcinus.shadow.core.model.TextStylesOutcome
+import app.orcinus.shadow.core.model.TextureDisplacementOutcome
+import app.orcinus.shadow.core.model.TextureDisplacementPreviewOutcome
 import app.orcinus.shadow.core.model.TextureImportChoice
+import app.orcinus.shadow.core.model.TextureImportOutcome
+import app.orcinus.shadow.core.model.TextureLayerEdit
+import app.orcinus.shadow.core.model.TextureLibraryEntry
 import app.orcinus.shadow.core.model.TexturePaintingOutcome
 import app.orcinus.shadow.core.model.TexturePaintingRequest
 import app.orcinus.shadow.core.model.ThumbnailImage
@@ -160,6 +165,7 @@ import app.orcinus.shadow.slicing.api.PresetSettingsEditor
 import app.orcinus.shadow.slicing.api.ProfileUpdater
 import app.orcinus.shadow.slicing.api.SliceProgressListener
 import app.orcinus.shadow.slicing.api.SlicerEngine
+import app.orcinus.shadow.slicing.api.TextureDisplacementEditor
 import app.orcinus.shadow.slicing.api.Troubleshooting
 import app.orcinus.shadow.slicing.api.profilesOverviewOf
 import kotlinx.coroutines.CancellationException
@@ -182,7 +188,7 @@ import kotlinx.coroutines.withContext
 class RemoteSlicerEngine(
     context: Context,
     private val serviceClass: Class<out SlicerService<*>>,
-) : SlicerEngine, PlateInspector, PresetManager, PresetSettingsEditor, AppConfigStore, LayerHeightEditor, EmbossEditor, PlateMeasurer, BrimEarsEditor, ProfileUpdater, Troubleshooting {
+) : SlicerEngine, PlateInspector, PresetManager, PresetSettingsEditor, AppConfigStore, LayerHeightEditor, EmbossEditor, PlateMeasurer, BrimEarsEditor, TextureDisplacementEditor, ProfileUpdater, Troubleshooting {
     private val applicationContext = context.applicationContext
     private val lock = Any()
 
@@ -872,6 +878,87 @@ class RemoteSlicerEngine(
 
     override suspend fun releaseTextures() = remote({}) { releaseTextures() }
 
+    override suspend fun textureDisplacement(plateObject: PlacedModel, profiles: SlicingProfileSelection, prefix: ScenePath): TextureDisplacementOutcome =
+        remote({ TextureDisplacementOutcome.Failure(it) }) {
+            textureDisplacement(listOf(plateObject).toParcels().first(), profiles.toParcel(), prefix.value).toTextureDisplacementOutcome()
+        }
+
+    override suspend fun editTextureDisplacement(
+        plateObject: PlacedModel,
+        edit: TextureLayerEdit,
+        profiles: SlicingProfileSelection,
+        prefix: ScenePath,
+    ): TextureDisplacementOutcome = remote({ TextureDisplacementOutcome.Failure(it) }) {
+        editTextureDisplacement(listOf(plateObject).toParcels().first(), edit.toParcel(), profiles.toParcel(), prefix.value).toTextureDisplacementOutcome()
+    }
+
+    override suspend fun previewTextureDisplacement(
+        plateObject: PlacedModel,
+        profiles: SlicingProfileSelection,
+        prefix: ScenePath,
+        progress: (percent: Int) -> Unit,
+    ): TextureDisplacementPreviewOutcome {
+        // One-way calls may arrive after the preview answered; those are dropped.
+        val running = Any()
+        var open = true
+        val listener = object : IModelLoadProgress.Stub() {
+            override fun onProgress(percent: Int, file: String) = synchronized(running) {
+                if (open) progress(percent)
+            }
+        }
+        return try {
+            remote({ TextureDisplacementPreviewOutcome.Failure(it) }) {
+                previewTextureDisplacement(listOf(plateObject).toParcels().first(), profiles.toParcel(), prefix.value, listener)
+                    .toTextureDisplacementPreviewOutcome()
+            }
+        } finally {
+            synchronized(running) { open = false }
+        }
+    }
+
+    override suspend fun bakeTextureDisplacement(
+        plate: List<PlacedModel>,
+        index: Int,
+        profiles: SlicingProfileSelection,
+        prefix: ScenePath,
+        progress: (percent: Int) -> Unit,
+    ): ModelLoadOutcome {
+        // One-way calls may arrive after the bake answered; those are dropped.
+        val running = Any()
+        var open = true
+        val listener = object : IModelLoadProgress.Stub() {
+            override fun onProgress(percent: Int, file: String) = synchronized(running) {
+                if (open) progress(percent)
+            }
+        }
+        return try {
+            remote({ ModelLoadOutcome.Failure(it) }) {
+                bakeTextureDisplacement(plate.toParcels(), index, profiles.toParcel(), prefix.value, listener).toModelLoadOutcome()
+            }
+        } finally {
+            synchronized(running) { open = false }
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    override fun cancelTextureDisplacement() {
+        // As cancelLoad(): never starts the engine process, and does not wait.
+        val current = synchronized(lock) { connected?.takeIf { it.isCompleted } } ?: return
+        try {
+            current.getCompleted().cancelTextureDisplacement()
+        } catch (_: RemoteException) {
+            // The engine process is gone, and the preview or bake with it.
+        }
+    }
+
+    override suspend fun textureLibrary(): List<TextureLibraryEntry> =
+        remote({ emptyList() }) { textureLibrary()?.map { it.toEntry() }.orEmpty() }
+
+    override suspend fun importTexture(source: String, name: String): TextureImportOutcome =
+        remote({ TextureImportOutcome.Failure(it) }) { importTexture(source, name).toTextureImportOutcome() }
+
+    override suspend fun removeUserTexture(path: String): String? = remote({ it }) { removeUserTexture(path) }
+
     override suspend fun addPrimitive(
         plate: List<PlacedModel>,
         shape: String,
@@ -1117,6 +1204,7 @@ class RemoteSlicerEngine(
                 placement.instance,
                 placement.assemblyView,
                 placement.explosionRatio,
+                placement.textureSlot,
             ).toOutcome()
         } catch (_: RemoteException) {
             PaintingOutcome.Failure(PROCESS_DIED)

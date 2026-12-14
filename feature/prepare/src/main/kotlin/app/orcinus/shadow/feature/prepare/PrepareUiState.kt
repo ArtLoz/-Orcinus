@@ -62,6 +62,8 @@ import app.orcinus.shadow.core.model.SliceMode
 import app.orcinus.shadow.core.model.SliceNotice
 import app.orcinus.shadow.core.model.SvgPreview
 import app.orcinus.shadow.core.model.TextStyle
+import app.orcinus.shadow.core.model.TextureLayerState
+import app.orcinus.shadow.core.model.TextureLibraryEntry
 import app.orcinus.shadow.core.model.Transform3
 import app.orcinus.shadow.core.model.Vector3
 import app.orcinus.shadow.core.model.VolumeDescription
@@ -89,6 +91,7 @@ import app.orcinus.shadow.core.model.volumeMeshErrors
 import app.orcinus.shadow.core.model.withInstance
 import app.orcinus.shadow.core.model.withPainted
 import app.orcinus.shadow.core.model.withPartAt
+import app.orcinus.shadow.core.model.withParts
 import app.orcinus.shadow.core.ui.plate.SelectionMenuState
 import app.orcinus.shadow.core.ui.plate.selectionMenuState
 import app.orcinus.shadow.core.ui.plate.selectsSeveralObjects
@@ -566,6 +569,8 @@ data class PaintingMode(
     val sectionResets: Int = 0,
     val sectionPlane: ClippingPlane? = null,
     val section: ScenePath? = null,
+    /** The texture displacement tool's own state, while it is the tool (PaintKind.TEXTURE_DISPLACEMENT). */
+    val texture: TextureToolMode? = null,
 ) {
     /**
      * ToolType::BRUSH: the strokes "Vertical" and "Horizontal" keep to a
@@ -598,11 +603,42 @@ data class PaintingMode(
             }
             val rightButton = when (kind) {
                 PaintKind.SUPPORTS, PaintKind.SEAM -> state == PaintState.BLOCKER
-                PaintKind.FUZZY_SKIN -> state == PaintState.NONE
+                PaintKind.FUZZY_SKIN, PaintKind.TEXTURE_DISPLACEMENT -> state == PaintState.NONE
                 PaintKind.COLOR -> false
             }
             return PaintCursor(shape, radius, cursorHeight, rightButton)
         }
+}
+
+/**
+ * GLGizmoTextureDisplacement while it is open, over the painting tool that
+ * paints the [activeSlot]'s mask: the object's layer stack, the texture
+ * library, the default pipeline's quality, and the "Normal" view ([preview],
+ * the painted parts as Bake would leave them, by volume; null while not
+ * shown). [progress] is the view's or the bake's percentage while one runs;
+ * [busy] while an edit, the view or the bake has the painting closed.
+ * [picking] is the slot whose texture the library sheet picks, -1 for a new
+ * layer, null while it is closed.
+ */
+data class TextureToolMode(
+    val layers: List<TextureLayerState> = emptyList(),
+    val activeSlot: Int = -1,
+    val library: List<TextureLibraryEntry> = emptyList(),
+    val refineMm: Double = 0.0,
+    val budgetK: Int = -1,
+    val recommendedRefineMm: Double = 0.0,
+    val recommendedBudgetK: Int = 0,
+    val baseTriangles: Int = 0,
+    val preview: Map<Int, ScenePath>? = null,
+    val progress: Int? = null,
+    val baking: Boolean = false,
+    val busy: Boolean = true,
+    val picking: Int? = null,
+) {
+    val active: TextureLayerState? get() = layers.firstOrNull { it.settings.slot == activeSlot }
+
+    /** any_part_painted(): Bake has something to bake. */
+    val painted: Boolean get() = layers.any(TextureLayerState::painted)
 }
 
 /**
@@ -1256,7 +1292,7 @@ internal fun PlateState.toPrepareUiState(view: PrepareViewState): PrepareUiState
         plate = plate,
         importing = importing && loadProgress == null,
         // GLGizmoSimplify::init_model(): the decimated mesh is drawn in the volume's place.
-        sceneObjects = view.simplify?.let { mode -> objects.withSimplified(mode, selectedInstance) } ?: objects,
+        sceneObjects = (view.simplify?.let { mode -> objects.withSimplified(mode, selectedInstance) } ?: objects).withTexturePreview(view.painting),
         sceneCopies = copies,
         selectedObject = selectedObject,
         selectedObjects = selectedIndexes,
@@ -1534,6 +1570,25 @@ private fun List<PlateObject>.withSimplified(mode: SimplifyMode, selected: Plate
             plateObject.withPartAt(mode.volume.index - 1, plateObject.parts[mode.volume.index - 1].copy(mesh = preview))
         }
         shown.withPainted(PaintedFacets(), emptyList())
+    }
+}
+
+/**
+ * GLGizmoTextureDisplacement::render_preview_mesh(): the painted parts of the
+ * object drawn as Bake would leave them, in every copy, without the paint.
+ */
+private fun List<PlateObject>.withTexturePreview(painting: PaintingMode?): List<PlateObject> {
+    val preview = painting?.texture?.preview?.takeIf { it.isNotEmpty() } ?: return this
+    return map { plateObject ->
+        if (plateObject.mesh != painting.mesh) return@map plateObject
+        var shown = plateObject
+        preview[0]?.let { own ->
+            plateObject.instances.indices.forEach { copy ->
+                shown = shown.withInstance(copy, shown.instances[copy].let { it.copy(inspection = it.inspection.copy(mesh = own)) })
+            }
+        }
+        val parts = shown.parts.mapIndexed { index, part -> preview[index + 1]?.let { part.copy(mesh = it) } ?: part }
+        shown.withParts(parts).withPainted(shown.painted, emptyList())
     }
 }
 

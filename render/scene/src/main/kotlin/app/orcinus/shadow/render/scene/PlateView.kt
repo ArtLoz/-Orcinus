@@ -540,6 +540,7 @@ fun PlateView(
                         val painted = plateObject.paintedMeshes.mapNotNull { mesh ->
                             val paint = when (mesh.kind) {
                                 PaintKind.COLOR -> filamentColors.getOrNull(mesh.state - 1) ?: color
+                                PaintKind.TEXTURE_DISPLACEMENT -> GizmoColors.TEXTURE_DISPLACEMENT
                                 else -> if (mesh.state == PaintState.BLOCKER) GizmoColors.BLOCKERS else GizmoColors.ENFORCERS
                             }
                             // The paint of a part lies on the part, where it stands in the object.

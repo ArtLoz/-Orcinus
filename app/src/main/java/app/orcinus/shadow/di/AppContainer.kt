@@ -193,6 +193,7 @@ import app.orcinus.shadow.domain.plate.TakePlateSnapshotUseCase
 import app.orcinus.shadow.domain.plate.TestPhysicalPrinterUseCase
 import app.orcinus.shadow.domain.plate.TextFontsUseCase
 import app.orcinus.shadow.domain.plate.TextStylesUseCase
+import app.orcinus.shadow.domain.plate.TextureDisplacementUseCase
 import app.orcinus.shadow.domain.plate.TextureImportPrompt
 import app.orcinus.shadow.domain.plate.UndoRedoPlateUseCase
 import app.orcinus.shadow.domain.plate.UndoStackMemoryLimit
@@ -795,6 +796,7 @@ class AppContainer(context: Context) : AboutViewModelFactory {
                 AppDocumentFolders(applicationContext),
                 plateRepository,
             ),
+            textureDisplacement = TextureDisplacementUseCase(engine, sceneFiles, plateRepository, ImportModelUseCase(modelFiles)),
             replaceObjectVolume = replaceObjectVolume,
             openSimplify = openSimplify,
             previewSimplify = PreviewSimplifyUseCase(engine, sceneFiles, plateRepository),

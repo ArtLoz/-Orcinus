@@ -503,6 +503,9 @@ enum class PaintKind {
 
     /** GLGizmoFuzzySkin: where the walls get fuzzy skin. */
     FUZZY_SKIN,
+
+    /** GLGizmoTextureDisplacement: where a texture layer displaces the surface ([PaintPlacement.textureSlot]'s mask). */
+    TEXTURE_DISPLACEMENT,
 }
 
 /** The tools the painting gizmos paint with (GLGizmoPainterBase's ToolType and CursorType). */
@@ -607,7 +610,13 @@ fun clippingPlaneOf(values: DoubleArray): ClippingPlane? =
  * trafo matrices): the selected [instance] in the 3D view, or in the assembly
  * view at its assemble transformation, spread by the [explosionRatio].
  */
-data class PaintPlacement(val instance: Int = 0, val assemblyView: Boolean = false, val explosionRatio: Double = 1.0)
+data class PaintPlacement(
+    val instance: Int = 0,
+    val assemblyView: Boolean = false,
+    val explosionRatio: Double = 1.0,
+    /** The texture layer whose mask PaintKind.TEXTURE_DISPLACEMENT paints (TextureLayerSettings.slot). */
+    val textureSlot: Int = 0,
+)
 
 /** What the painting tool shows after a stroke. */
 data class PaintedSurface(

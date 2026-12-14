@@ -349,6 +349,8 @@ internal fun PrepareRoute(
     }
     // choose_svg_file() and "Save as" of the SVG tool.
     val svgPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> viewModel.svgPicked(uri?.toString()) }
+    // import_custom_texture(): "Images (*.png;*.jpg;*.jpeg;*.bmp)".
+    val texturePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> viewModel.importTexture(uri?.toString()) }
     val svgSaver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(SVG_MIME_TYPE)) { uri ->
         if (uri != null) viewModel.saveSvgAs(uri.toString())
     }
@@ -739,6 +741,20 @@ internal fun PrepareRoute(
             setDeleteInput = viewModel::setMeshBooleanDeleteInput,
             apply = viewModel::applyMeshBoolean,
         ),
+        textureActions = TextureActions(
+            pick = viewModel::pickTexture,
+            choose = viewModel::textureChosen,
+            import = { texturePicker.launch(arrayOf("image/png", "image/jpeg", "image/bmp")) },
+            removeUserTexture = viewModel::removeUserTexture,
+            select = viewModel::selectTextureLayer,
+            remove = viewModel::removeTextureLayer,
+            move = viewModel::moveTextureLayer,
+            setLayer = viewModel::setTextureLayer,
+            setQuality = viewModel::setTextureQuality,
+            togglePreview = viewModel::toggleTexturePreview,
+            bake = viewModel::bakeTexture,
+            stop = viewModel::stopTexture,
+        ),
         brimEarsActions = BrimEarsActions(
             toggle = viewModel::toggleBrimEars,
             close = viewModel::closeBrimEars,
@@ -869,6 +885,7 @@ internal fun PrepareScreen(
     svgActions: SvgActions = SvgActions.NONE,
     measureActions: MeasureActions = MeasureActions.NONE,
     brimEarsActions: BrimEarsActions = BrimEarsActions.NONE,
+    textureActions: TextureActions = TextureActions.NONE,
     meshBooleanActions: MeshBooleanActions = MeshBooleanActions.NONE,
     assemblyActions: AssemblyActions = AssemblyActions.NONE,
     assemblyViewActions: AssemblyViewActions = AssemblyViewActions.NONE,
@@ -1545,6 +1562,7 @@ internal fun PrepareScreen(
                         state.painting?.kind == PaintKind.SUPPORTS -> SupportPaintingPanel(state.painting, paintingActions)
                         state.painting?.kind == PaintKind.SEAM -> SeamPaintingPanel(state.painting, paintingActions)
                         state.painting?.kind == PaintKind.FUZZY_SKIN -> FuzzySkinPaintingPanel(state.painting, paintingActions)
+                        state.painting?.kind == PaintKind.TEXTURE_DISPLACEMENT -> TextureDisplacementPanel(state.painting, textureActions, paintingActions)
                         state.text != null -> TextPanel(state.text, textFamilies, textActions, canvas.imperialUnits, eye = viewCamera::eye, modifiersOffered = state.modifiersOffered)
                         state.svg != null -> SvgPanel(state.svg, svgActions, canvas.imperialUnits, eye = viewCamera::eye, modifiersOffered = state.modifiersOffered)
                         state.measure?.assembly != null ->
@@ -2581,6 +2599,14 @@ private fun GizmoTools(
         onClick = { onTogglePainting(PaintKind.FUZZY_SKIN) },
         enabled = state.canPaintFacets,
         selected = state.painting?.kind == PaintKind.FUZZY_SKIN,
+    )
+    // GLGizmoTextureDisplacement: painted texture layers baked into relief.
+    OrcaCanvasTool(
+        icon = DesignR.drawable.orca_toolbar_texture_displacement,
+        contentDescription = orcaString("Texture displacement"),
+        onClick = { onTogglePainting(PaintKind.TEXTURE_DISPLACEMENT) },
+        enabled = state.canPaintFacets,
+        selected = state.painting?.kind == PaintKind.TEXTURE_DISPLACEMENT,
     )
     // GLGizmoMmuSegmentation: the object is painted with the filaments of the plate;
     // on_is_selectable(): the toolbar has it with more than one filament.

@@ -117,6 +117,10 @@ val orcaIconNames = listOf(
     "menu_obj_text", "menu_obj_svg",
     // GLGizmoMeasure: the reset buttons of its selections and the copy buttons of its measurements.
     "revert_btn", "copy_menu",
+    // GLGizmoTextureDisplacement: its paint tools, layer buttons and views.
+    "texture_displacement_add", "texture_displacement_add_negative", "texture_displacement_brush", "texture_displacement_face",
+    "texture_displacement_connected_area", "texture_displacement_erase_all", "texture_displacement_select_all",
+    "texture_displacement_move_up", "texture_displacement_move_down", "texture_displacement_real_preview",
     // GLCanvas3D::_render_return_toolbar(): the assembly view's "Return".
     "assemble_return",
     // GCodeViewer::render_legend(): the button of the G-code window; Marker::render_position_window()'s fold button.
@@ -149,7 +153,7 @@ val orcaIconNames = listOf(
     "toolbar_assembly", "toolbar_brimears", "toolbar_cut", "toolbar_flatten",
     "toolbar_fuzzy_skin_paint", "toolbar_measure", "toolbar_meshboolean", "toolbar_move",
     "toolbar_open", "toolbar_orient", "toolbar_reset", "toolbar_reset_zero", "toolbar_rotate", "toolbar_scale", "toolbar_seam",
-    "toolbar_support", "toolbar_text", "toolbar_variable_layer_height", "undo",
+    "toolbar_support", "toolbar_text", "toolbar_texture_displacement", "toolbar_variable_layer_height", "undo",
     // BBLTopbar: Undo and Redo.
     "topbar_undo", "topbar_redo",
     // ObjectDataViewModel: the lock of a part of a cut (LockIcon) and its connectors' info item.

@@ -134,6 +134,10 @@ internal object GizmoColors {
     val ENFORCERS = ColorRgba(0.5f, 1f, 0.5f)
     val BLOCKERS = ColorRgba(1f, 0.5f, 0.5f)
 
+    // GLGizmoTextureDisplacement::m_paint_overlay_glmodel's green, over the
+    // object's neutral grey as the overlay's 0.38 alpha blends it.
+    val TEXTURE_DISPLACEMENT = ColorRgba(0.16f * 0.38f + 0.5f * 0.62f, 0.79f * 0.38f + 0.5f * 0.62f, 0.35f * 0.38f + 0.5f * 0.62f)
+
     private fun ColorRgba.scaled(r: Float, g: Float, b: Float) = ColorRgba(red * r, green * g, blue * b, alpha)
 }
 
