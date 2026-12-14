@@ -226,7 +226,7 @@ TEST_CASE("The Setup Wizard offers every bundled printer model and the filaments
     CHECK(k2_plus->nozzle_diameters == std::vector<std::string>{"0.2", "0.4", "0.6", "0.8"});
     // The wizard installs a model with all its nozzle diameters.
     CHECK(k2_plus->installed_nozzles == k2_plus->nozzle_diameters);
-    CHECK(std::count(k2_plus->default_materials.begin(), k2_plus->default_materials.end(), "Creality Generic PLA @K2-all") == 1);
+    CHECK(std::count(k2_plus->default_materials.begin(), k2_plus->default_materials.end(), "Generic PLA @Creality K2-all") == 1);
     CHECK(fs::exists(k2_plus->cover));
     const auto klipper = std::find_if(printers.models.begin(), printers.models.end(), [](const orca::SetupPrinterModel& model) {
         return model.model == "Generic Klipper Printer";
@@ -251,7 +251,7 @@ TEST_CASE("The Setup Wizard offers every bundled printer model and the filaments
     CHECK(installed->selected);
     CHECK(installed->type == "PLA");
     // A default material of the K2 Plus.
-    const orca::SetupFilament* default_material = find_filament("Creality Generic PLA @K2-all");
+    const orca::SetupFilament* default_material = find_filament("Generic PLA @Creality K2-all");
     REQUIRE(default_material != nullptr);
     CHECK(default_material->selected);
     CHECK(default_material->models == std::vector<std::int32_t>{0});
@@ -630,7 +630,8 @@ TEST_CASE("The process tab edits the print preset as the desktop app does", "[Ad
         CHECK(setting(zero, "layer_height").value == "0.08");
 
         // Not a number.
-        const orca::PresetSettings letters = orca::change_setting(print, speed, "outer_wall_speed", "fast", {});
+        // A speed has a value per extruder variant, its field the first one's.
+        const orca::PresetSettings letters = orca::change_setting(print, speed, "outer_wall_speed#0", "fast", {});
         CHECK(has_notice(letters, "invalid_numeric"));
 
         // The same value changes nothing.
@@ -1607,7 +1608,7 @@ TEST_CASE("The G-code is named after the process's filename_format", "[Adapter]"
                                                  [](int, const std::string&) {});
     REQUIRE(failed.status == orca::SliceStatus::success);
     CHECK(failed.output_name.empty());
-    CHECK(failed.output_name_error.find("Failed processing of the filename_format template.") != std::string::npos);
+    CHECK(failed.output_name_error.find("Processing of the filename_format template failed.") != std::string::npos);
 }
 
 TEST_CASE("Bundled K2 Plus profiles slice the calibration cube into Orca G-code", "[Adapter]")
@@ -4574,8 +4575,8 @@ TEST_CASE("The filament tab offers the extruder variants of a printer that has s
     INFO("variants: " + std::to_string(filament.variants.size()));
     REQUIRE(filament.variants.size() > 1);
     CHECK(filament.variant == 0);
-    // generate_extruder_options(): "<drive>: <nozzle>".
-    CHECK(filament.variants.front().find(": ") != std::string::npos);
+    // generate_extruder_options(): "<drive> <nozzle flow tag>".
+    CHECK(filament.variants.front() == "Direct Drive SF");
 
     const orca::PresetSettings switched =
         orca::set_settings_variant(orca::PresetKind::filament, filament.active_page, 1, {});
@@ -5473,7 +5474,7 @@ TEST_CASE("Fix model closes an open mesh with CGAL", "[Adapter][Edit]")
     // The CgalFinished notification names what it repaired.
     REQUIRE(fixed.notices.size() == 1);
     CHECK(fixed.notices.front().id == "fix_finished");
-    CHECK(fixed.notices.front().text.front().msgid == "Following model object has been repaired");
+    CHECK(fixed.notices.front().text.front().msgid == "The following model object has been repaired");
 }
 
 TEST_CASE("Split to parts drops a flat shell, even the one the volume keeps", "[Adapter][Edit]")
@@ -5507,43 +5508,22 @@ TEST_CASE("Split to parts drops a flat shell, even the one the volume keeps", "[
     CHECK(split.objects.front().instances.front().size_x == Catch::Approx(20.0));
 }
 
-TEST_CASE("Fix model of a flat mesh fails and leaves the object as it was", "[Adapter][Edit]")
+TEST_CASE("A flat mesh is removed on import as an object with zero volume", "[Adapter][Import]")
 {
     require_engine();
-    // A 10 mm square 10 mm above the origin: a surface without thickness,
-    // whose signed volume still passes the zero-volume check of the import.
+    // A 10 mm square 10 mm above the origin: a surface without thickness. Up to
+    // OrcaSlicer 2.4.2 its signed volume passed the zero-volume check, and Fix
+    // model left the object without a volume, which crashed writing it
+    // (Crashlytics a0afdc96); 2.5.3 removes it on import, as load_files() does.
     const std::string obj = device_dir + "/tmp/import/flat-square.obj";
     write_text(obj, "v 0 0 10\nv 10 0 10\nv 10 10 10\nv 0 10 10\nf 1 2 3\nf 1 3 4\n");
     const orca::ImportedModels flat = orca::import_model(obj, k2_plus_profiles(), {}, import_prefix("flat-square"), {});
     INFO(flat.message);
-    REQUIRE(flat.objects.size() == 1);
-
-    // The repair drops the square as not a solid; the object would be left
-    // without a volume, which crashed writing it (Crashlytics a0afdc96).
-    const orca::ImportedModels fixed = orca::edit_object({plate_object_of(flat.objects.front())}, 0, orca::ObjectEdit::fix, -1,
-                                                         k2_plus_profiles(), import_prefix("flat-square-fixed"), {});
-    INFO(fixed.message);
-    REQUIRE(fixed.status == orca::SceneStatus::success);
-    CHECK(fixed.objects.empty());
-    REQUIRE(fixed.notices.size() == 1);
-    REQUIRE(fixed.notices.front().text.size() == 2);
-    CHECK(fixed.notices.front().text.front().msgid == "Failed to repair following model object");
-    CHECK(fixed.notices.front().text[1].args.back() == "The volume of the object is zero");
-
-    // Of several objects, the flat one is written as the plate has it, in its place.
-    const std::string cube = device_dir + "/tmp/import/fix-cube.obj";
-    write_text(cube, cube_obj(20.0));
-    const orca::ImportedModels solid = orca::import_model(cube, k2_plus_profiles(), {}, import_prefix("fix-cube"), {});
-    REQUIRE(solid.objects.size() == 1);
-    const orca::ImportedModels pair = orca::edit_objects({plate_object_of(solid.objects.front()), plate_object_of(flat.objects.front())}, {0, 1},
-                                                         orca::ObjectEdit::fix, k2_plus_profiles(), import_prefix("fix-pair"), {});
-    INFO(pair.message);
-    REQUIRE(pair.status == orca::SceneStatus::success);
-    REQUIRE(pair.objects.size() == 2);
-    CHECK(pair.objects[0].instances.front().facet_count == 12);
-    CHECK(pair.objects[1].instances.front().facet_count == 2);
-    REQUIRE(pair.notices.size() == 1);
-    CHECK(pair.notices.front().text.back().args.back() == "The volume of the object is zero");
+    CHECK(flat.objects.empty());
+    // Then load_files() finds nothing left of the file.
+    REQUIRE(flat.notices.size() == 2);
+    CHECK(flat.notices[0].id == "zero_volume");
+    CHECK(flat.notices[1].id == "no_geometry");
 }
 
 // A generated cylinder, a tenth of the bed wide, made 7 mm wide and moved into
@@ -5645,8 +5625,10 @@ TEST_CASE("Painting that does not fit the mesh is dropped instead of read past i
     profiles.filaments = {profiles.filament, profiles.filament};
     REQUIRE(orca::begin_painting(fine, orca::PaintKind::color, profiles, output_path("unfit-paint")).status == orca::SceneStatus::success);
     orca::PaintStroke stroke;
-    stroke.origin[0] = smoothed.objects.front().instances.front().instance_matrix[12];
-    stroke.origin[1] = smoothed.objects.front().instances.front().instance_matrix[13];
+    // Beside the middle of the top, where the subdivided triangles meet in an
+    // edge a ray straight down may pass between.
+    stroke.origin[0] = smoothed.objects.front().instances.front().instance_matrix[12] + 1.3;
+    stroke.origin[1] = smoothed.objects.front().instances.front().instance_matrix[13] + 0.7;
     stroke.origin[2] = 100.0;
     stroke.direction[2] = -1.0;
     stroke.state = 2;
@@ -5882,14 +5864,14 @@ TEST_CASE("Assemble makes one object of the selected objects and their copies, a
         INFO(fixed.message);
         REQUIRE(fixed.status == orca::SceneStatus::success);
         CHECK_FALSE(fixed.appended);
-        CHECK(fixed.objects.size() == 2);
+        // Closed cubes: ModelVolume::repair() modifies neither, so the plate keeps them.
+        CHECK(fixed.objects.empty());
         // One CgalFinished notification over both.
         REQUIRE(fixed.notices.size() == 1);
         CHECK(fixed.notices.front().id == "fix_finished");
-        REQUIRE(fixed.notices.front().text.size() == 5);
-        CHECK(fixed.notices.front().text.front().msgid_plural == "Following model objects have been repaired");
+        REQUIRE(fixed.notices.front().text.size() == 1);
+        CHECK(fixed.notices.front().text.front().msgid_plural == "%1$d model objects needed no repair.");
         CHECK(fixed.notices.front().text.front().count == 2);
-        CHECK(fixed.notices.front().text[2].msgid == "\n   - %s");
     }
     SECTION("the volumes of one object")
     {
@@ -5916,7 +5898,7 @@ TEST_CASE("Assemble makes one object of the selected objects and their copies, a
                                                               import_prefix("assembly-fixed"), {}, {0, 2});
         INFO(fixed.message);
         REQUIRE(fixed.status == orca::SceneStatus::success);
-        CHECK(fixed.objects.size() == 1);
+        CHECK(fixed.objects.empty());
         REQUIRE(fixed.notices.size() == 1);
         CHECK(fixed.notices.front().text.front().count == 2);
     }
@@ -9538,6 +9520,8 @@ TEST_CASE("A newer system bundle is cached, offered, installed and loaded as the
             fs::remove_all(system / "Creality");
             copy_tree(backup / "Creality", system / "Creality");
             fs::copy_file(backup / "Creality.json", system / "Creality.json", fs::copy_options::overwrite_existing);
+            // The preset cache the update was loaded into would shadow the profile put back.
+            fs::remove(system / "Creality.opc");
             fs::remove_all(ota);
             fs::remove_all(backup);
             orca::reload_system_presets();
@@ -9883,3 +9867,4 @@ TEST_CASE("A G-code file and a sliced plate's .gcode.3mf open in the preview, as
     REQUIRE_FALSE(modelled.plates.empty());
     CHECK(modelled.plates.front().gcode_path.empty());
 }
+

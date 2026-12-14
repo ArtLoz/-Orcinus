@@ -1844,65 +1844,39 @@ SceneStatus scene_status(const SliceStatus status)
     return status == SliceStatus::profile_not_found ? SceneStatus::profile_not_found : SceneStatus::engine_not_ready;
 }
 
-// Whether the bundle installed in the data directory is the one the resources
-// hold (PresetUpdater::priv::check_installed_vendor_profiles()'s version rule).
-bool bundle_is_current(const fs::path& path_in_resources, const fs::path& path_in_vendor)
-{
-    if (!fs::exists(path_in_vendor)) {
-        return false;
-    }
-    const Slic3r::Semver resource_version = Slic3r::get_version_from_json(path_in_resources.string());
-    const Slic3r::Semver vendor_version = Slic3r::get_version_from_json(path_in_vendor.string());
-    const bool version_match = resource_version.maj() == vendor_version.maj() && resource_version.min() == vendor_version.min();
-    return version_match && !(vendor_version < resource_version);
-}
-
 // PresetUpdater::priv::check_installed_vendor_profiles() with profile updates
-// enabled: the filament library and the default bundle are always installed,
-// the bundle of an enabled vendor when it is missing or older than the one in
-// the resources, and the bundle of a vendor no longer enabled is removed.
+// enabled: the filament library and the default bundle are always wanted, the
+// bundle of an enabled vendor is installed when it is missing or older than the
+// one in the resources, and the bundle of a vendor no longer enabled is removed.
+// A vendor is installed as its profile or as its preset cache (<vendor>.opc),
+// and its versions are read from whichever form a load would serve.
 // Returns the number of printer vendor bundles in the resources.
 //
-// The desktop app installs the filament library on every start, from a
-// background thread of its updater. Here the app waits for this before it can
-// show anything, and the library is 482 files, so it is installed by the same
-// rule as a vendor bundle: when it is missing or older than the resources. A
-// new app version brings a new library version with it.
+// The desktop app does this on every start, from a background thread of its
+// updater. Here the app waits for this before it can show anything, so the
+// filament library, 482 files, is installed by the same version rule.
 std::size_t install_vendor_bundles(const Slic3r::AppConfig& config)
 {
     std::size_t vendor_bundles = 0;
     const fs::path rsrc_path = fs::path(Slic3r::resources_dir()) / "profiles";
-    const fs::path vendor_path = fs::path(Slic3r::data_dir()) / PRESET_SYSTEM_DIR;
     const Slic3r::AppConfig::VendorMap& enabled_vendors = config.vendors();
 
-    const std::string library = Slic3r::PresetBundle::ORCA_FILAMENT_LIBRARY;
     std::set<std::string> bundles;
-    if (!bundle_is_current(rsrc_path / (library + ".json"), vendor_path / (library + ".json"))) {
-        bundles.insert(library);
-    }
-    for (const fs::directory_entry& entry : fs::directory_iterator(rsrc_path)) {
-        const fs::path& path = entry.path();
-        if (!Slic3r::is_json_file(path.string())) {
-            continue;
+    for (const std::string& vendor_name : Slic3r::vendor_names_in(rsrc_path)) {
+        if (vendor_name != Slic3r::PresetBundle::ORCA_FILAMENT_LIBRARY) {
+            ++vendor_bundles;
         }
-        const fs::path path_in_vendor = vendor_path / path.filename();
-        std::string vendor_name = path.filename().string();
-        vendor_name.erase(vendor_name.size() - 5);
-        if (vendor_name == library) {
-            continue;
-        }
-        ++vendor_bundles;
-        const bool is_vendor_enabled = vendor_name == Slic3r::PresetBundle::ORCA_DEFAULT_BUNDLE || enabled_vendors.count(vendor_name) > 0;
-        if (fs::exists(path_in_vendor)) {
+        // is_vendor_wanted() of PresetUpdater.cpp
+        const bool is_vendor_enabled = vendor_name == Slic3r::PresetBundle::ORCA_DEFAULT_BUNDLE ||
+                                       vendor_name == Slic3r::PresetBundle::ORCA_FILAMENT_LIBRARY ||
+                                       enabled_vendors.find(vendor_name) != enabled_vendors.end();
+        if (Slic3r::is_vendor_installed(vendor_name)) {
             if (is_vendor_enabled) {
-                if (!bundle_is_current(path, path_in_vendor)) {
+                if (Slic3r::installed_vendor_version(vendor_name) < Slic3r::resource_vendor_version(vendor_name)) {
                     bundles.insert(vendor_name);
                 }
             } else {
-                fs::remove(path_in_vendor);
-                if (fs::exists(vendor_path / vendor_name)) {
-                    fs::remove_all(vendor_path / vendor_name);
-                }
+                Slic3r::remove_installed_vendor(vendor_name);
             }
         } else if (is_vendor_enabled) {
             bundles.insert(vendor_name);
@@ -6929,6 +6903,12 @@ ImportedModels edit_objects(
                 summary.push_back(detail::ui_text("Repairing was canceled"));
             }
             dialogs.inform("fix_finished", summary, {}, DialogIcon::info);
+            // The app puts the objects back in the order it gave them; with one of
+            // them repaired, the others go back as they were. With none, the plate
+            // keeps them, as the desktop app updates only what was modified.
+            if (!edited.empty()) {
+                edited.assign(objects.begin(), volumes.empty() ? objects.end() : objects.begin() + 1);
+            }
             break;
         }
         case ObjectEdit::convert_from_inches:

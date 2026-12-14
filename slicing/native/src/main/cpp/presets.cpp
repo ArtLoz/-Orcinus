@@ -448,6 +448,20 @@ void update_bed_type(Slic3r::PresetBundle& bundle)
     }
 }
 
+// PresetBundle::export_selections(), after what the sidebar does first: a
+// printer it shows anew takes its plate type (update_all_preset_comboboxes()
+// runs from on_presets_changed()), so that the entry exported for the printer
+// keeps the plate type remembered for it instead of the last printer's.
+void export_selections(Slic3r::PresetBundle& bundle)
+{
+    const std::string printer = bundle.printers.get_selected_preset_name();
+    if (engine().bed_type_printer != printer) {
+        engine().bed_type_printer = printer;
+        update_bed_type(bundle);
+    }
+    bundle.export_selections(*engine().config);
+}
+
 PresetState preset_state(Slic3r::PresetBundle& bundle)
 {
     PresetState state;
@@ -982,7 +996,7 @@ PresetState select_preset(const PresetChoice choice, const std::string& value, c
         for (const PresetKind dependent : dependent_tabs) {
             detail::reload_tab_after_selection(dependent);
         }
-        bundle.export_selections(*engine().config);
+        export_selections(bundle);
         save_config(engine());
         return preset_state(bundle);
     } catch (const std::exception& error) {
@@ -1090,7 +1104,7 @@ PresetState reset_project_presets()
         for (const PresetKind kind : {PresetKind::print, PresetKind::filament, PresetKind::printer}) {
             detail::reload_tab(kind);
         }
-        bundle.export_selections(*engine().config);
+        export_selections(bundle);
         save_config(engine());
         return preset_state(bundle);
     } catch (const std::exception& error) {
@@ -1188,7 +1202,7 @@ PresetState add_filament(const std::string& custom_color)
             custom_color.empty() ? filament_palette()[engine().next_filament_color++ % filament_palette().size()] : custom_color;
         bundle.set_num_filaments(unsigned(count), color);
         detail::reload_tab_after_selection(PresetKind::print);
-        bundle.export_selections(*engine().config);
+        export_selections(bundle);
         save_config(engine());
         return preset_state(bundle);
     } catch (const std::exception& error) {
@@ -1219,7 +1233,7 @@ PresetState remove_filament(const std::int64_t index)
         }
         bundle.update_num_filaments(unsigned(index));
         detail::reload_tab_after_selection(PresetKind::print);
-        bundle.export_selections(*engine().config);
+        export_selections(bundle);
         save_config(engine());
         return preset_state(bundle);
     } catch (const std::exception& error) {
@@ -1258,7 +1272,7 @@ PresetState select_filament(const std::int64_t index, const std::string& name, c
         take_default_colour(bundle, std::size_t(index), name);
         bundle.set_filament_preset(std::size_t(index), name);
         bundle.update_multi_material_filament_presets();
-        bundle.export_selections(*engine().config);
+        export_selections(bundle);
         save_config(engine());
         return preset_state(bundle);
     } catch (const std::exception& error) {
@@ -1301,7 +1315,7 @@ PresetState set_filament_color(const std::int64_t index, const std::string& colo
         }
         multi_colour->values[std::size_t(index)] = color;
         colour_type->values[std::size_t(index)] = "1";
-        bundle.export_selections(*engine().config);
+        export_selections(bundle);
         save_config(engine());
         return preset_state(bundle);
     } catch (const std::exception& error) {
@@ -1553,7 +1567,7 @@ PresetState apply_default_setup()
             engine().config->clear_section(Slic3r::AppConfig::SECTION_FILAMENTS);
             bundle.load_selections(*engine().config, {model, variant, Slic3r::PresetBundle::ORCA_DEFAULT_FILAMENT, std::string()});
         }
-        bundle.export_selections(*engine().config);
+        export_selections(bundle);
         save_config(engine());
         engine().config_existed = true;
         return preset_state(bundle);
