@@ -96,6 +96,8 @@ object AppConfigKeys {
     const val REMEMBER_PRINTER_CONFIG = "remember_printer_config"
     const val AUTO_CALCULATE_FLUSH = "auto_calculate_flush"
     const val AUTO_ARRANGE = "auto_arrange"
+    /** "Show options when adding a primitive": PrimitiveSizeDialog asks for the size of a shape before it is added. */
+    const val ENABLE_PRIMITIVE_SIZE_DIALOG = "enable_primitive_size_dialog"
     const val ENABLE_HIGH_LOW_TEMP_MIXED_PRINTING = "enable_high_low_temp_mixed_printing"
     const val AUTO_SLICE_AFTER_CHANGE = "auto_slice_after_change"
     const val AUTO_SLICE_CHANGE_DELAY_SECONDS = "auto_slice_change_delay_seconds"
@@ -188,6 +190,7 @@ object AppConfigKeys {
         REMEMBER_PRINTER_CONFIG,
         AUTO_CALCULATE_FLUSH,
         AUTO_ARRANGE,
+        ENABLE_PRIMITIVE_SIZE_DIALOG,
         ENABLE_HIGH_LOW_TEMP_MIXED_PRINTING,
         AUTO_SLICE_AFTER_CHANGE,
         AUTO_SLICE_CHANGE_DELAY_SECONDS,

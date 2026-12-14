@@ -427,9 +427,8 @@ Slic3r::ModelVolumeType volume_type_of(const VolumeType type)
 }
 
 // primitive_size_fields() of GUI_ObjectList.cpp: the default size of a shape
-// the desktop app adds, from side, a tenth of the bed's largest size. The
-// desktop app's PrimitiveSizeDialog starts from these values; the app does not
-// have that dialog yet, so its shapes take them as they are.
+// the desktop app adds, from side, a tenth of the bed's largest size, which
+// PrimitiveSizeDialog starts from.
 std::vector<double> primitive_size(const std::string& type_name, const double side)
 {
     if (type_name == "Cube")
@@ -454,11 +453,22 @@ double primitive_angle_step(const double radius)
 }
 
 // create_mesh() of GUI_ObjectList.cpp: the shapes the desktop app adds to an
-// object, of primitive_size(type_name, side), or sized from the object they
-// join (a slab).
-Slic3r::TriangleMesh create_mesh(const std::string& type_name, const Slic3r::BoundingBoxf3& bb, const double side)
+// object, of the size chosen in PrimitiveSizeDialog (in primitive_size_fields()
+// order) or else of primitive_size(type_name, side), or sized from the object
+// they join (a slab).
+Slic3r::TriangleMesh create_mesh(
+    const std::string& type_name,
+    const Slic3r::BoundingBoxf3& bb,
+    const double side,
+    const std::vector<double>& chosen_size = {}
+)
 {
-    const std::vector<double> size = primitive_size(type_name, side);
+    std::vector<double> size = primitive_size(type_name, side);
+    // apply_saved_primitive_size(): a value for every field, each finite and above zero.
+    if (chosen_size.size() == size.size()
+        && std::all_of(chosen_size.begin(), chosen_size.end(), [](const double value) { return std::isfinite(value) && value > 0.; })) {
+        size = chosen_size;
+    }
     Slic3r::TriangleMesh mesh;
     if (type_name == "Cube")
         // Sitting on the print bed, left front front corner at (0, 0).
@@ -911,7 +921,7 @@ Slic3r::ModelObject* load_object(const PlateObject& object, const Slic3r::Dynami
             volume->name = part.name;
         } else {
             const Slic3r::BoundingBoxf3 instance_bb = loaded->instance_bounding_box(0);
-            Slic3r::TriangleMesh mesh = create_mesh(part.shape, instance_bb, size_proportional_to_max_bed_size(config, 0.1));
+            Slic3r::TriangleMesh mesh = create_mesh(part.shape, instance_bb, size_proportional_to_max_bed_size(config, 0.1), part.size);
             if (mesh.empty()) {
                 message = "Unknown part shape " + part.shape;
                 return nullptr;
@@ -4867,7 +4877,8 @@ ModelInspection add_object_part(
     const std::string& shape,
     const VolumeType type,
     const ProfileSelection& profiles,
-    const std::string& mesh_path
+    const std::string& mesh_path,
+    const std::vector<double>& shape_size
 )
 {
     ModelInspection result;
@@ -4891,10 +4902,11 @@ ModelInspection add_object_part(
         }
         Slic3r::ModelObject& loaded = *model.objects.front();
 
-        // ObjectList::load_generic_subobject(): the shape is sized from the bed
-        // and placed beside the first copy of the object, on the plate.
+        // ObjectList::load_generic_subobject(): the shape takes the size chosen
+        // for it or one from the bed, and is placed beside the first copy of
+        // the object, on the plate.
         const Slic3r::BoundingBoxf3 instance_bb = loaded.instance_bounding_box(0);
-        Slic3r::TriangleMesh mesh = create_mesh(shape, instance_bb, size_proportional_to_max_bed_size(config, 0.1));
+        Slic3r::TriangleMesh mesh = create_mesh(shape, instance_bb, size_proportional_to_max_bed_size(config, 0.1), shape_size);
         if (mesh.empty()) {
             result.message = "Unknown part shape " + shape;
             return result;
@@ -7974,7 +7986,8 @@ ImportedModels add_primitive(
     const std::string& shape,
     const std::string& name,
     const ProfileSelection& profiles,
-    const std::string& output_prefix
+    const std::string& output_prefix,
+    const std::vector<double>& size
 )
 {
     using namespace Slic3r;
@@ -7996,7 +8009,7 @@ ImportedModels add_primitive(
         if (!load_plate(plate, config, model, result.message)) {
             return result;
         }
-        ModelObject* new_object = detail::add_shape_object(model, shape, name, config);
+        ModelObject* new_object = detail::add_shape_object(model, shape, name, config, size);
         if (new_object == nullptr) {
             result.message = "Unknown shape " + shape;
             return result;
@@ -8203,15 +8216,28 @@ Slic3r::BuildVolume build_volume_of(const Slic3r::DynamicPrintConfig& config)
     return orcinus::orca::build_volume_of(config);
 }
 
-Slic3r::ModelObject* add_shape_object(Slic3r::Model& model, const std::string& shape, const std::string& name, const Slic3r::DynamicPrintConfig& config)
+Slic3r::ModelObject* add_shape_object(
+    Slic3r::Model& model,
+    const std::string& shape,
+    const std::string& name,
+    const Slic3r::DynamicPrintConfig& config,
+    const std::vector<double>& size
+)
 {
     using namespace Slic3r;
     const BoundingBoxf bed = build_volume_of(config).bounding_volume2d();
     // GLCanvas3D::get_size_proportional_to_max_bed_size(0.1)
     const double side = 0.1 * std::max(bed.size().x(), bed.size().y());
-    const TriangleMesh mesh = create_mesh(shape, BoundingBoxf3(), side);
+    TriangleMesh mesh = create_mesh(shape, BoundingBoxf3(), side, size);
     if (mesh.empty()) {
         return nullptr;
+    }
+    // load_shape_object(): the largest overhang turns towards the part cooling
+    // fan; the cube, which the pressure advance pattern calibration scales by
+    // its bounding box, keeps its orientation.
+    if (shape != "Cube" && config.has("fan_direction") && config.has("auxiliary_fan")) {
+        const FanDirection config_dir = config.option<ConfigOptionEnum<FanDirection>>("fan_direction")->value;
+        orientation::orient_for_cooling(mesh, config_dir);
     }
 
     // load_mesh_object(mesh, _(type_name))

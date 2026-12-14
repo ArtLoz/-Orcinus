@@ -3,6 +3,8 @@
 #include <memory>
 #include <mutex>
 #include <set>
+#include <string>
+#include <vector>
 
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/BuildVolume.hpp"
@@ -104,10 +106,17 @@ Slic3r::Vec2d plate_origin(const Slic3r::DynamicPrintConfig& config, int index, 
 // Model::update_print_volume_state() judges the copies by.
 Slic3r::BuildVolume build_volume_of(const Slic3r::DynamicPrintConfig& config);
 
-// ObjectList::load_shape_object(): a shape of create_mesh() as an object of
+// ObjectList::load_shape_object(): a shape of create_mesh() of size (in
+// primitive_size_fields() order; empty for the default size) as an object of
 // its own named name, in the empty cell nearest to the plate's centre; null
 // for an unknown shape.
-Slic3r::ModelObject* add_shape_object(Slic3r::Model& model, const std::string& shape, const std::string& name, const Slic3r::DynamicPrintConfig& config);
+Slic3r::ModelObject* add_shape_object(
+    Slic3r::Model& model,
+    const std::string& shape,
+    const std::string& name,
+    const Slic3r::DynamicPrintConfig& config,
+    const std::vector<double>& size = {}
+);
 
 // The objects written as import_model() writes them into result.
 bool write_objects(const std::vector<Slic3r::ModelObject*>& objects, const std::string& output_prefix, ImportedModels& result);

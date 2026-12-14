@@ -51,13 +51,13 @@ import app.orcinus.shadow.core.designsystem.component.OrcaRadioButton
 import app.orcinus.shadow.core.designsystem.component.OrcaSwitch
 import app.orcinus.shadow.core.designsystem.component.orcaPickerAnchor
 import app.orcinus.shadow.core.designsystem.component.rememberOrcaPickerAnchor
+import app.orcinus.shadow.core.designsystem.component.textLocale
 import app.orcinus.shadow.core.designsystem.theme.OrcaTheme
 import app.orcinus.shadow.core.model.AppConfigKeys
 import app.orcinus.shadow.core.model.CameraView
 import app.orcinus.shadow.core.model.CanvasPreferences
 import app.orcinus.shadow.core.model.SectionView
 import app.orcinus.shadow.core.ui.orca.orcaString
-import java.util.Locale
 
 /**
  * GLCanvas3D::_render_canvas_toolbar(): the menu button and, while "Zoom
@@ -167,7 +167,7 @@ private fun SectionViewPanel(section: SectionView, actions: SectionViewActions) 
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(orcaString("Section view"), color = colors.onCanvasPanel, style = OrcaTheme.typography.body14, modifier = Modifier.weight(1f))
-            Text(String.format(Locale.ROOT, "%.2f", section.ratio), color = colors.onCanvasPanel, style = OrcaTheme.typography.body14)
+            Text(String.format(textLocale(), "%.2f", section.ratio), color = colors.onCanvasPanel, style = OrcaTheme.typography.body14)
             OrcaIconButton(
                 icon = DesignR.drawable.orca_revert_btn,
                 contentDescription = orcaString("Reset"),

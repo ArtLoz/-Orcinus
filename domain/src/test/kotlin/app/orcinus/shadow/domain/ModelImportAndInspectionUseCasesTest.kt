@@ -303,6 +303,7 @@ class ModelImportAndInspectionUseCasesTest {
             name: String,
             profiles: SlicingProfileSelection,
             prefix: ScenePath,
+            size: List<Double>,
         ) = ModelLoadOutcome.Failure("not used")
 
         override suspend fun handyModel(file: String): ModelPath? = null
@@ -415,6 +416,7 @@ class ModelImportAndInspectionUseCasesTest {
             type: VolumeType,
             profiles: SlicingProfileSelection,
             mesh: ScenePath,
+            size: List<Double>,
         ) = ModelInspectionOutcome.Failure("not used")
 
         override suspend fun flatteningPlanes(

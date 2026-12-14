@@ -945,6 +945,21 @@ std::vector<orcinus::orca::PlateObject> to_plate(JNIEnv* env, jobject native_pla
             ++embossed;
         }
     }
+    // The dimensions of every generated part, in the plate's order (ObjectPart::size).
+    if (const auto shape_sizes = static_cast<jobjectArray>(field("partShapeSizes", "[[D"))) {
+        const std::size_t count = static_cast<std::size_t>(env->GetArrayLength(shape_sizes));
+        std::size_t sized = 0;
+        for (orcinus::orca::PlateObject& object : plate) {
+            for (orcinus::orca::ObjectPart& added : object.parts) {
+                if (sized < count) {
+                    const auto values = static_cast<jdoubleArray>(env->GetObjectArrayElement(shape_sizes, static_cast<jsize>(sized)));
+                    added.size = to_doubles(env, values);
+                    env->DeleteLocalRef(values);
+                }
+                ++sized;
+            }
+        }
+    }
     // The variable layer height of every object.
     if (const auto profiles = static_cast<jobjectArray>(field("layerHeightProfiles", "[[D"))) {
         for (std::size_t index = 0; index < plate.size() && static_cast<std::size_t>(env->GetArrayLength(profiles)) > index; ++index) {
@@ -2225,6 +2240,7 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_addObjectPart(
     jobject /* this */,
     jobject object,
     jstring shape,
+    jdoubleArray size,
     jlong type,
     jstring printer_profile,
     jstring filament_profile,
@@ -2239,7 +2255,8 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_addObjectPart(
         to_utf8(env, shape),
         static_cast<orcinus::orca::VolumeType>(type),
         to_profiles(env, printer_profile, filament_profile, process_profile, filament_profiles),
-        to_utf8(env, mesh_path)
+        to_utf8(env, mesh_path),
+        to_doubles(env, size)
     );
     return to_java(env, inspection);
 }
@@ -5051,6 +5068,7 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_addPrimitive(
     jobject /* this */,
     jobject plate,
     jstring shape,
+    jdoubleArray size,
     jstring name,
     jstring printer_profile,
     jstring filament_profile,
@@ -5066,7 +5084,8 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_addPrimitive(
             to_utf8(env, shape),
             to_utf8(env, name),
             to_profiles(env, printer_profile, filament_profile, process_profile, filament_profiles),
-            to_utf8(env, output_prefix)
+            to_utf8(env, output_prefix),
+            to_doubles(env, size)
         )
     );
 }

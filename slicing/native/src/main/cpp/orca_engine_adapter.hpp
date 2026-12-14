@@ -327,6 +327,9 @@ struct ObjectPart {
     // create_mesh() of GUI_ObjectList.cpp names them; empty for a part read
     // from model_path.
     std::string shape;
+    // The dimensions of the generated shape in primitive_size_fields() order
+    // (PrimitiveSizeDialog); empty for its default size.
+    std::vector<double> size;
     // The mesh of a part a model file brought, in its own coordinates, as
     // import_model() wrote it; empty for a generated shape.
     std::string model_path;
@@ -875,16 +878,19 @@ struct PlateInspection {
 };
 
 // ObjectList::load_generic_subobject(): a shape added to the object as a part,
-// a negative volume, a modifier, or a support blocker or enforcer. The shape is
-// the size the desktop app gives it (5% of the largest side of the bed, a slab
-// from the object's bounding box), it is placed beside the object as the
-// desktop app places it, and its mesh is written to mesh_path for the 3D view.
+// a negative volume, a modifier, or a support blocker or enforcer. The shape
+// takes shape_size, its dimensions in primitive_size_fields() order as
+// PrimitiveSizeDialog asks for them, or else the size the desktop app gives it
+// (a tenth of the largest side of the bed, a slab from the object's bounding
+// box); it is placed beside the object as the desktop app places it, and its
+// mesh is written to mesh_path for the 3D view.
 ModelInspection add_object_part(
     const PlateObject& object,
     const std::string& shape,
     VolumeType type,
     const ProfileSelection& profiles,
-    const std::string& mesh_path
+    const std::string& mesh_path,
+    const std::vector<double>& shape_size = {}
 );
 
 // Commits a manipulation of the objects of plate as the desktop app's job does.
@@ -3735,16 +3741,19 @@ ImportedModels reload_volumes(
 );
 
 // ObjectList::load_shape_object() and load_mesh_object(): a shape of
-// create_mesh() ("Cube", "Cylinder", "Sphere", "Cone", "Disc" or "Torus"), a
-// tenth of the largest side of the bed, joins the plate as an object named
-// name, printing with filament 1, in the empty cell nearest to the centre of
-// the plate. It is written as import_model() writes objects.
+// create_mesh() ("Cube", "Cylinder", "Sphere", "Cone", "Disc" or "Torus"), of
+// size, its dimensions in primitive_size_fields() order, or else a tenth of the
+// largest side of the bed, its overhangs turned towards the part cooling fan
+// (but for the cube), joins the plate as an object named name, printing with
+// filament 1, in the empty cell nearest to the centre of the plate. It is
+// written as import_model() writes objects.
 ImportedModels add_primitive(
     const std::vector<PlateObject>& plate,
     const std::string& shape,
     const std::string& name,
     const ProfileSelection& profiles,
-    const std::string& output_prefix
+    const std::string& output_prefix,
+    const std::vector<double>& size = {}
 );
 
 // Selection::paste_volumes_from_clipboard(): the volumes at the indices

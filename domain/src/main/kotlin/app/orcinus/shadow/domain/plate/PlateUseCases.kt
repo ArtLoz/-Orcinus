@@ -1616,7 +1616,9 @@ class AddModelToPlateUseCase(
 /**
  * MenuFactory's "Add Primitive" over empty space (ObjectList::load_shape_object):
  * a shape of create_mesh() joins the plate as an object named [name], in the
- * empty cell nearest to its centre, and is selected ("Add Primitive").
+ * empty cell nearest to its centre, and is selected ("Add Primitive"). Its
+ * size is the one PrimitiveSizeDialog asks for, in primitive_size_fields()
+ * order; empty for the default size.
  */
 class AddPrimitiveUseCase(
     private val inspector: PlateInspector,
@@ -1624,7 +1626,7 @@ class AddPrimitiveUseCase(
     private val repository: PlateRepository,
     private val applicationScope: CoroutineScope,
 ) {
-    operator fun invoke(shape: String, name: String) {
+    operator fun invoke(shape: String, name: String, size: List<Double> = emptyList()) {
         var request: Pair<List<PlateObject>, SlicingProfileSelection>? = null
         repository.update { state ->
             request = null
@@ -1637,7 +1639,7 @@ class AddPrimitiveUseCase(
         applicationScope.launch {
             val prefix = sceneFiles.newImportPrefix()
             val outcome = try {
-                inspector.addPrimitive(plate.map { it.placed() }, shape, name, profiles, prefix)
+                inspector.addPrimitive(plate.map { it.placed() }, shape, name, profiles, prefix, size)
             } catch (cancellation: CancellationException) {
                 sceneFiles.deleteImport(prefix)
                 repository.update { it.copy(importing = false) }
@@ -2373,7 +2375,9 @@ internal val OBJECT_PROCESS_TIP = SettingsDialog(
  * object as a part, a negative volume, a modifier, or a support blocker or
  * enforcer. The engine places it beside the object and writes its mesh for the
  * 3D view; every copy of the object gets it, and G-code sliced before no
- * longer applies. Nothing is added while the plate is busy.
+ * longer applies. Nothing is added while the plate is busy. Its size is the
+ * one PrimitiveSizeDialog asks for, in primitive_size_fields() order; empty
+ * for the default size.
  */
 class AddObjectPartUseCase(
     private val inspector: PlateInspector,
@@ -2389,7 +2393,7 @@ class AddObjectPartUseCase(
      */
     private val placePlateObjects: PlacePlateObjectsUseCase? = null,
 ) {
-    operator fun invoke(mesh: ScenePath, shape: String, type: VolumeType, name: String = "") {
+    operator fun invoke(mesh: ScenePath, shape: String, type: VolumeType, name: String = "", size: List<Double> = emptyList()) {
         var request: Pair<PlateObject, SlicingProfileSelection>? = null
         repository.update { state ->
             request = null
@@ -2403,7 +2407,7 @@ class AddObjectPartUseCase(
         applicationScope.launch {
             val partMesh = sceneFiles.newObjectMesh()
             val outcome = try {
-                inspector.addPart(target.placed(), shape, type, profiles, partMesh)
+                inspector.addPart(target.placed(), shape, type, profiles, partMesh, size)
             } catch (cancellation: CancellationException) {
                 sceneFiles.deleteObjectMesh(partMesh)
                 throw cancellation
@@ -2422,6 +2426,7 @@ class AddObjectPartUseCase(
                             placement = outcome.inspection.placement,
                             settings = newVolumeSettings(current, type),
                             name = name,
+                            shapeSize = size,
                         )
                         // reorder_volumes_and_get_selection(): ModelObject::sort_volumes(true)
                         // orders the volumes by type (parts, negative volumes,

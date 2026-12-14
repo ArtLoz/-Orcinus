@@ -6267,6 +6267,37 @@ TEST_CASE("A primitive joins the plate as an object of its own", "[Adapter][Copy
     }
 }
 
+TEST_CASE("A primitive takes the size PrimitiveSizeDialog asks for", "[Adapter][PrimitiveSize]")
+{
+    require_engine();
+    SECTION("a cube of 10 x 20 x 30 mm")
+    {
+        const orca::ImportedModels added = orca::add_primitive({}, "Cube", "Cube", k2_plus_profiles(), output_path("sized-cube"), {10.0, 20.0, 30.0});
+
+        INFO(added.message);
+        REQUIRE(added.status == orca::SceneStatus::success);
+        REQUIRE(added.objects.size() == 1);
+        REQUIRE(added.objects.front().instances.size() == 1);
+        const orca::ModelInspection& cube = added.objects.front().instances.front();
+        CHECK(cube.size_x == Catch::Approx(10.0).margin(0.01));
+        CHECK(cube.size_y == Catch::Approx(20.0).margin(0.01));
+        CHECK(cube.size_z == Catch::Approx(30.0).margin(0.01));
+    }
+    SECTION("a size of other count, or not above zero, leaves the default")
+    {
+        for (const std::vector<double>& size : {std::vector<double>{10.0, 20.0}, std::vector<double>{10.0, 0.0, 30.0}}) {
+            const orca::ImportedModels added = orca::add_primitive({}, "Cube", "Cube", k2_plus_profiles(), output_path("unsized-cube"), size);
+
+            INFO(added.message);
+            REQUIRE(added.status == orca::SceneStatus::success);
+            REQUIRE(added.objects.size() == 1);
+            REQUIRE(added.objects.front().instances.size() == 1);
+            // 10% of the K2 Plus's 350 mm bed.
+            CHECK(added.objects.front().instances.front().size_x == Catch::Approx(35.0).margin(0.01));
+        }
+    }
+}
+
 // The triangles of a binary STL file, as their corners.
 std::vector<std::array<float, 9>> stl_triangles(const std::string& path)
 {

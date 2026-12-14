@@ -71,6 +71,11 @@ data class ObjectPart(
     val origin: VolumeOrigin = VolumeOrigin(),
     /** What the mesh's stats say of its errors, which the object list reports. */
     val meshErrors: MeshErrors = MeshErrors(),
+    /**
+     * The dimensions of the generated [shape] in primitive_size_fields() order
+     * (PrimitiveSizeDialog); empty for its default size.
+     */
+    val shapeSize: List<Double> = emptyList(),
 )
 
 /**

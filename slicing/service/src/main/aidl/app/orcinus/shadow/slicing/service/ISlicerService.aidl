@@ -344,13 +344,14 @@ interface ISlicerService {
     TextureLibraryEntryParcel[] textureLibrary();
     TextureImportParcel importTexture(String source, String name);
     @nullable String removeUserTexture(String path);
-    /** add_primitive(): a shape of create_mesh() as an object of its own. */
+    /** add_primitive(): a shape of create_mesh() as an object of its own; size in primitive_size_fields() order, empty for the default. */
     ModelLoadParcel addPrimitive(
         in PlacedModelParcel[] plate,
         String shape,
         String name,
         in ProfilesParcel profiles,
-        String prefix
+        String prefix,
+        in double[] size
     );
     /** The path of a handy model under resources/handy_models; null when it is not there. */
     @nullable String handyModel(String file);
@@ -497,8 +498,8 @@ interface ISlicerService {
     PaintingParcel endPainting();
     FlatteningPlanesParcel flatteningPlanes(in PlacedModelParcel plateObject, in ProfilesParcel profiles, in double[] placement);
     VolumeDescriptionParcel describeVolume(in PlacedModelParcel plateObject, in ProfilesParcel profiles, in double[] placement, int volume);
-    /** ObjectList::load_generic_subobject(); type is the VolumeType's name. */
-    InspectionParcel addObjectPart(in PlacedModelParcel object, String shape, String type, in ProfilesParcel profiles, String meshPath);
+    /** ObjectList::load_generic_subobject(); type is the VolumeType's name, size as addPrimitive() takes it. */
+    InspectionParcel addObjectPart(in PlacedModelParcel object, String shape, String type, in ProfilesParcel profiles, String meshPath, in double[] size);
 
     PresetsParcel presets();
     /**

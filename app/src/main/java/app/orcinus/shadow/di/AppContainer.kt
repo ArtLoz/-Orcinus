@@ -136,6 +136,7 @@ import app.orcinus.shadow.domain.plate.PlatePresets
 import app.orcinus.shadow.domain.plate.PlateThumbnailRenderer
 import app.orcinus.shadow.domain.plate.PresetBundlesUseCase
 import app.orcinus.shadow.domain.plate.PresetSettingsTabs
+import app.orcinus.shadow.domain.plate.PrimitiveSizePrompt
 import app.orcinus.shadow.domain.plate.PrintHostCertificateUseCase
 import app.orcinus.shadow.domain.plate.PrintHostDiscovery
 import app.orcinus.shadow.domain.plate.PrintHostJobQueue
@@ -447,6 +448,9 @@ class AppContainer(context: Context) : AboutViewModelFactory {
     // StepMeshDialog, which a load or a replacement of a STEP file waits for.
     val stepMeshPrompt = StepMeshPrompt(engine, appPreferences, plateRepository)
     // TextureImportDialog, which a load of a file with a texture or colours waits for.
+    /** PrimitiveSizeDialog, which the Prepare page and the object list both open. */
+    val primitiveSizePrompt by lazy { PrimitiveSizePrompt(appPreferences, engine, plateRepository) }
+
     val texturePrompt = TextureImportPrompt(
         engine,
         { physical, mixed -> plateFilaments.addForImport(physical, mixed) },
@@ -801,6 +805,7 @@ class AppContainer(context: Context) : AboutViewModelFactory {
             textureDisplacement = TextureDisplacementUseCase(engine, sceneFiles, plateRepository, ImportModelUseCase(modelFiles)),
             sectionView = sectionViewStore,
             sectionViewCut = SectionViewCutUseCase(engine, sceneFiles, plateRepository),
+            primitiveSize = primitiveSizePrompt,
             replaceObjectVolume = replaceObjectVolume,
             openSimplify = openSimplify,
             previewSimplify = PreviewSimplifyUseCase(engine, sceneFiles, plateRepository),
@@ -984,6 +989,7 @@ class AppContainer(context: Context) : AboutViewModelFactory {
         objectColumns = ObjectListColumnsUseCase(sceneFiles, plateRepository, placePlateObject),
         canvasRequests = canvasRequests,
         preferences = appPreferences,
+        primitiveSize = primitiveSizePrompt,
     )
 
     fun presetSettingsViewModel(kind: PresetKind) = PresetSettingsViewModel(

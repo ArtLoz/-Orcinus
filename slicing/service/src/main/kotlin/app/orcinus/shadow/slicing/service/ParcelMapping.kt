@@ -408,6 +408,7 @@ private fun DoubleArray?.toOriginTranslation(): Vector3 =
 
 private fun ObjectPart.toParcel() = ObjectPartParcel().also {
     it.shape = shape
+    it.shapeSize = shapeSize.toDoubleArray()
     it.type = type.name
     it.meshPath = mesh.value
     it.placement = placement.columns.toDoubleArray()
@@ -428,6 +429,7 @@ private fun ObjectPart.toParcel() = ObjectPartParcel().also {
 
 private fun ObjectPartParcel.toObjectPart() = ObjectPart(
     shape = shape,
+    shapeSize = shapeSize?.toList().orEmpty(),
     type = VolumeType.valueOf(type),
     mesh = ScenePath(meshPath),
     placement = Transform3(placement.toList()),

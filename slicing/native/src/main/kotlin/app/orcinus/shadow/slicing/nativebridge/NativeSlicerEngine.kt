@@ -1644,6 +1644,7 @@ class NativeSlicerEngine(context: Context) :
         name: String,
         profiles: SlicingProfileSelection,
         prefix: ScenePath,
+        size: List<Double>,
     ): ModelLoadOutcome = withContext(Dispatchers.IO) {
         val engineStatus = status()
         if (!engineStatus.ready) {
@@ -1652,6 +1653,7 @@ class NativeSlicerEngine(context: Context) :
         NativeBindings.addPrimitive(
             plate = nativePlate(plate),
             shape = shape,
+            size = size.toDoubleArray(),
             name = name,
             printerProfile = profiles.printer.value,
             filamentProfile = profiles.filament.value,
@@ -2269,6 +2271,7 @@ class NativeSlicerEngine(context: Context) :
         type: VolumeType,
         profiles: SlicingProfileSelection,
         mesh: ScenePath,
+        size: List<Double>,
     ): ModelInspectionOutcome = withContext(Dispatchers.IO) {
         val engineStatus = status()
         if (!engineStatus.ready) {
@@ -2277,6 +2280,7 @@ class NativeSlicerEngine(context: Context) :
         NativeBindings.addObjectPart(
             plateObject = nativePlate(listOf(plateObject)),
             shape = shape,
+            size = size.toDoubleArray(),
             type = type.ordinal.toLong(),
             printerProfile = profiles.printer.value,
             filamentProfile = profiles.filament.value,
@@ -3609,6 +3613,7 @@ private fun nativePlate(objects: List<PlacedModel>): NativePlate {
         cutIds = objects.flatMap { (it.cutId?.values() ?: LongArray(CutId.SIZE)).asList() }.toLongArray(),
         volumeCutInfo = objects.flatMap { it.volume.cutInfo.values().asList() }.toDoubleArray(),
         partCutInfo = parts.flatMap { it.cutInfo.values().asList() }.toDoubleArray(),
+        partShapeSizes = Array(parts.size) { parts[it].shapeSize.toDoubleArray() },
         layerHeightProfiles = Array(objects.size) { objects[it].layerHeightProfile.toDoubleArray() },
         brimPoints = Array(objects.size) { with(BrimPoint) { objects[it].brimPoints.values() } },
         assembleMatrices = instances.flatMap { it.assemble?.columns ?: List(16) { 0.0 } }.toDoubleArray(),

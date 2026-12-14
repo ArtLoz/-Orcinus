@@ -279,6 +279,7 @@ import app.orcinus.shadow.domain.plate.PlateJobsUseCase
 import app.orcinus.shadow.domain.plate.PlateObjectsUseCase
 import app.orcinus.shadow.domain.plate.PresetBundlesUseCase
 import app.orcinus.shadow.domain.plate.PresetSettingsTabs
+import app.orcinus.shadow.domain.plate.PrimitiveSizePrompt
 import app.orcinus.shadow.domain.plate.PrintHostCertificateUseCase
 import app.orcinus.shadow.domain.plate.ProjectLifecycleUseCase
 import app.orcinus.shadow.domain.plate.ReloadFromDiskUseCase
@@ -513,6 +514,8 @@ class SidebarViewModel(
     private val objectColumns: ObjectListColumnsUseCase,
     private val canvasRequests: CanvasRequestsUseCase,
     private val preferences: AppPreferences,
+    /** PrimitiveSizeDialog before a shape is added. */
+    private val primitiveSize: PrimitiveSizePrompt? = null,
 ) : ViewModel() {
     /** What the Preferences change on the clone dialog. */
     val canvas: StateFlow<CanvasPreferences> = preferences.canvas
@@ -602,7 +605,13 @@ class SidebarViewModel(
     fun setPlateName(index: Int, name: String) = renamePlate(index, name)
 
     /** The menu's Add Primitive, Add Handy models and Add Models. */
-    fun addShape(shape: String, name: String) = addPrimitive(shape, name)
+    /** ObjectList::load_shape_object(): the shape at the size asked for, none when the dialog is cancelled. */
+    fun addShape(shape: String, name: String) {
+        viewModelScope.launch {
+            val size = primitiveSize?.let { it.size(shape) ?: return@launch }.orEmpty()
+            addPrimitive(shape, name, size = size)
+        }
+    }
 
     fun addHandyModel(model: HandyModel) = addModelToPlate.handy(model)
 
@@ -1035,7 +1044,13 @@ class SidebarViewModel(
     /** The object menu's commands that change meshes. */
     fun editObject(mesh: ScenePath, edit: ObjectEdit, volume: Int?) = editPlateObject(mesh, edit, volume)
 
-    fun addPart(mesh: ScenePath, shape: String, type: VolumeType, name: String) = addObjectPart(mesh, shape, type, name)
+    /** ObjectList::load_generic_subobject(): the shape at the size asked for, none when the dialog is cancelled. */
+    fun addPart(mesh: ScenePath, shape: String, type: VolumeType, name: String) {
+        viewModelScope.launch {
+            val size = primitiveSize?.let { it.size(shape) ?: return@launch }.orEmpty()
+            addObjectPart(mesh, shape, type, name, size = size)
+        }
+    }
 
     /** ObjectList::load_subobject() of the documents the file picker gave. */
     fun loadPart(mesh: ScenePath, type: VolumeType, documents: List<ExternalDocumentReference>) = loadObjectVolumes(mesh, type, documents)

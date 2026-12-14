@@ -965,8 +965,9 @@ class RemoteSlicerEngine(
         name: String,
         profiles: SlicingProfileSelection,
         prefix: ScenePath,
+        size: List<Double>,
     ): ModelLoadOutcome = remote({ ModelLoadOutcome.Failure(it) }) {
-        addPrimitive(plate.toParcels(), shape, name, profiles.toParcel(), prefix.value).toModelLoadOutcome()
+        addPrimitive(plate.toParcels(), shape, name, profiles.toParcel(), prefix.value, size.toDoubleArray()).toModelLoadOutcome()
     }
 
     override suspend fun prepareCalibration(
@@ -1346,8 +1347,10 @@ class RemoteSlicerEngine(
         type: VolumeType,
         profiles: SlicingProfileSelection,
         mesh: ScenePath,
+        size: List<Double>,
     ): ModelInspectionOutcome = remote(ModelInspectionOutcome::Failure) {
-        addObjectPart(listOf(plateObject).toParcels().first(), shape, type.name, profiles.toParcel(), mesh.value).toInspectionOutcome()
+        addObjectPart(listOf(plateObject).toParcels().first(), shape, type.name, profiles.toParcel(), mesh.value, size.toDoubleArray())
+            .toInspectionOutcome()
     }
 
     override suspend fun presets(): PresetsOutcome = remote(PresetsOutcome::Failure) { presets().toPresetsOutcome() }

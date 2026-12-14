@@ -465,7 +465,10 @@ interface PlateInspector {
     /**
      * ObjectList::load_shape_object(): a [shape] of create_mesh() joins [plate]
      * as an object named [name], in the empty cell nearest to the centre of
-     * the plate. The engine writes its meshes named after [prefix].
+     * the plate. The engine writes its meshes named after [prefix]. [size] holds
+     * the dimensions PrimitiveSizeDialog asks for, in primitive_size_fields()
+     * order; empty, or not one finite value above zero per field, gives the
+     * default size.
      */
     suspend fun addPrimitive(
         plate: List<PlacedModel>,
@@ -473,6 +476,7 @@ interface PlateInspector {
         name: String,
         profiles: SlicingProfileSelection,
         prefix: ScenePath,
+        size: List<Double> = emptyList(),
     ): ModelLoadOutcome
 
     /** One of OrcaSlicer's handy models, the [file] under resources/handy_models; null when it is not there. */
@@ -835,7 +839,7 @@ interface PlateInspector {
      * ObjectList::load_generic_subobject(): one of OrcaSlicer's shapes joins
      * [plateObject] as a part, a negative volume, a modifier, or a support
      * blocker or enforcer. The engine writes the part's mesh to [mesh] and
-     * reports where it stands in the object.
+     * reports where it stands in the object. [size] is as addPrimitive() takes it.
      */
     suspend fun addPart(
         plateObject: PlacedModel,
@@ -843,6 +847,7 @@ interface PlateInspector {
         type: VolumeType,
         profiles: SlicingProfileSelection,
         mesh: ScenePath,
+        size: List<Double> = emptyList(),
     ): ModelInspectionOutcome
 
     /** The faces [plateObject], with its parts, can lie on with the instance transformation [placement]. */

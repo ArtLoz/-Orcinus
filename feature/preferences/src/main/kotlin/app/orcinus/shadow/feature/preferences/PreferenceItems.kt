@@ -220,6 +220,11 @@ internal val PREFERENCE_PAGES = listOf(
                         values = listOf("all", "color change", "disabled"),
                     ),
                     PreferenceItem.Check(AppConfigKeys.AUTO_ARRANGE, "Auto arrange plate after cloning"),
+                    PreferenceItem.Check(
+                        AppConfigKeys.ENABLE_PRIMITIVE_SIZE_DIALOG,
+                        "Show options when adding a primitive",
+                        "If enabled, a dialog asks for the dimensions of a primitive shape before it is added.",
+                    ),
                 ),
             ),
             PreferenceSection(

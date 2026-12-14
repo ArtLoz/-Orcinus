@@ -811,8 +811,9 @@ abstract class SlicerService<E> : Service()
             name: String,
             profiles: ProfilesParcel,
             prefix: String,
+            size: DoubleArray,
         ): ModelLoadParcel = runBlocking {
-            engine.addPrimitive(plate.toPlacedModels(), shape, name, profiles.toProfiles(), ScenePath(prefix))
+            engine.addPrimitive(plate.toPlacedModels(), shape, name, profiles.toProfiles(), ScenePath(prefix), size.toList())
         }.toParcel()
 
         override fun handyModel(file: String): String? = runBlocking { engine.handyModel(file) }?.value
@@ -1116,6 +1117,7 @@ abstract class SlicerService<E> : Service()
             type: String,
             profiles: ProfilesParcel,
             meshPath: String,
+            size: DoubleArray,
         ): InspectionParcel = runBlocking {
             engine.addPart(
                 arrayOf(plateObject).toPlacedModels().first(),
@@ -1123,6 +1125,7 @@ abstract class SlicerService<E> : Service()
                 VolumeType.valueOf(type),
                 profiles.toProfiles(),
                 ScenePath(meshPath),
+                size.toList(),
             )
         }.toParcel()
 

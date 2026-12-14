@@ -6,6 +6,8 @@ import app.orcinus.shadow.slicing.service.ModelSettingsParcel;
 parcelable ObjectPartParcel {
     /** One of OrcaSlicer's shapes: "Cube", "Cylinder", ...; empty for a volume of a model file. */
     String shape;
+    /** ObjectPart.shapeSize: the dimensions of the generated shape; null or empty for its default size. */
+    @nullable double[] shapeSize;
     /** The VolumeType's name. */
     String type;
     String meshPath;

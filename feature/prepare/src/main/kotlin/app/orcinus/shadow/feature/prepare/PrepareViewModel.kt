@@ -152,6 +152,7 @@ import app.orcinus.shadow.domain.plate.PlacePlateObjectsUseCase
 import app.orcinus.shadow.domain.plate.PlateJobsUseCase
 import app.orcinus.shadow.domain.plate.PlateObjectsUseCase
 import app.orcinus.shadow.domain.plate.PreviewSimplifyUseCase
+import app.orcinus.shadow.domain.plate.PrimitiveSizePrompt
 import app.orcinus.shadow.domain.plate.ReloadFromDiskUseCase
 import app.orcinus.shadow.domain.plate.RemoveLastPlateInstancesUseCase
 import app.orcinus.shadow.domain.plate.RemoveObjectPartUseCase
@@ -336,6 +337,8 @@ class PrepareViewModel(
     sectionView: SectionViewStore? = null,
     /** _render_section_view_caps(): the cut faces of the plate's objects. */
     private val sectionViewCut: SectionViewCutUseCase? = null,
+    /** PrimitiveSizeDialog before a shape is added. */
+    private val primitiveSize: PrimitiveSizePrompt? = null,
 ) : ViewModel() {
     private val plate = observePlate()
 
@@ -3640,7 +3643,14 @@ class PrepareViewModel(
     /** Center, Drop and Mirror of the copy where it stands. */
     fun manipulate(index: Int, manipulation: Manipulation) = copyAt(index)?.let { placePlateObject(it, manipulation) }
 
-    fun addPartTo(index: Int, shape: String, type: VolumeType, name: String) = copyAt(index)?.let { addObjectPart(it.mesh, shape, type, name) }
+    /** ObjectList::load_generic_subobject(): the shape at the size asked for, none when the dialog is cancelled. */
+    fun addPartTo(index: Int, shape: String, type: VolumeType, name: String) {
+        val id = copyAt(index) ?: return
+        viewModelScope.launch {
+            val size = primitiveSize?.let { it.size(shape) ?: return@launch }.orEmpty()
+            addObjectPart(id.mesh, shape, type, name, size = size)
+        }
+    }
 
     /** ObjectList::load_subobject() of the documents the file picker gave. */
     fun loadVolumes(mesh: ScenePath, type: VolumeType, documents: List<String>) =
@@ -3744,7 +3754,13 @@ class PrepareViewModel(
         exportPlateMeshes?.suggestedName(format, untitled) ?: "$untitled.${format.extension}"
 
     /** The canvas menu's "Add Primitive" and "Add Handy models". */
-    fun addPrimitiveShape(shape: String, name: String) = addPrimitive(shape, name)
+    /** ObjectList::load_shape_object(): the shape at the size asked for, none when the dialog is cancelled. */
+    fun addPrimitiveShape(shape: String, name: String) {
+        viewModelScope.launch {
+            val size = primitiveSize?.let { it.size(shape) ?: return@launch }.orEmpty()
+            addPrimitive(shape, name, size = size)
+        }
+    }
 
     fun addHandyModel(model: HandyModel) = addModelToPlate.handy(model)
 

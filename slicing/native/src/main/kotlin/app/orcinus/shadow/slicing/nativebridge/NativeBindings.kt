@@ -849,6 +849,8 @@ internal class NativePlate(
     @JvmField val cutIds: LongArray,
     @JvmField val volumeCutInfo: DoubleArray,
     @JvmField val partCutInfo: DoubleArray,
+    /** The dimensions of every generated part (ObjectPart.shapeSize); empty for its default size. */
+    @JvmField val partShapeSizes: Array<DoubleArray>,
     /** The variable layer height of every object (ModelObject::layer_height_profile); empty for none. */
     @JvmField val layerHeightProfiles: Array<DoubleArray>,
     /** The brim ears of every object (ModelObject::brim_points): x, y, z and the radius of each. */
@@ -2065,10 +2067,14 @@ internal object NativeBindings {
     /** remove_user_texture(): null once removed, else why not. */
     external fun removeUserTexture(path: String): String?
 
-    /** add_primitive(): a shape of create_mesh() joins [plate] as an object named [name]. */
+    /**
+     * add_primitive(): a shape of create_mesh() of [size] (primitive_size_fields()
+     * order; empty for the default size) joins [plate] as an object named [name].
+     */
     external fun addPrimitive(
         plate: NativePlate,
         shape: String,
+        size: DoubleArray,
         name: String,
         printerProfile: String,
         filamentProfile: String,
@@ -2518,10 +2524,14 @@ internal object NativeBindings {
     /** Worker::cancel() of the placing job numbered [job], which may not have started yet; returns at once. */
     external fun cancelPlacement(job: Long)
 
-    /** ObjectList::load_generic_subobject(): a shape added to the object as a part. */
+    /**
+     * ObjectList::load_generic_subobject(): a shape of [size] (primitive_size_fields()
+     * order; empty for the default size) added to the object as a part.
+     */
     external fun addObjectPart(
         plateObject: NativePlate,
         shape: String,
+        size: DoubleArray,
         type: Long,
         printerProfile: String,
         filamentProfile: String,

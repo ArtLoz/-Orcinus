@@ -2649,6 +2649,20 @@ class PlateUseCasesTest {
     }
 
     @Test
+    fun `a primitive and a part take the size chosen for them, which the part keeps`() {
+        val repository = FakeRepository(readyState(CUBE))
+        val inspector = FakeInspector()
+        inspector.addedPart = ModelInspectionOutcome.Success(INSPECTION)
+
+        AddPrimitiveUseCase(inspector, FakeSceneFiles(), repository, scope)("Cube", "Cube", listOf(10.0, 20.0, 30.0))
+        AddObjectPartUseCase(inspector, FakeSceneFiles(), repository, scope)(INSPECTION.mesh, "Torus", VolumeType.MODIFIER, size = listOf(15.0, 5.0))
+
+        assertEquals(listOf(listOf(10.0, 20.0, 30.0)), inspector.primitiveSizes)
+        assertEquals(listOf(listOf(15.0, 5.0)), inspector.partSizes)
+        assertEquals(listOf(15.0, 5.0), repository.state.value.objects.first().parts.single().shapeSize)
+    }
+
+    @Test
     fun `the calibration cube is loaded by the engine`() {
         val repository = FakeRepository(readyState())
         val inspector = FakeInspector()
@@ -4697,6 +4711,7 @@ class PlateUseCasesTest {
         }
 
         val primitives = mutableListOf<Pair<String, String>>()
+        val primitiveSizes = mutableListOf<List<Double>>()
 
         override suspend fun addPrimitive(
             plate: List<PlacedModel>,
@@ -4704,8 +4719,10 @@ class PlateUseCasesTest {
             name: String,
             profiles: SlicingProfileSelection,
             prefix: ScenePath,
+            size: List<Double>,
         ): ModelLoadOutcome {
             primitives += shape to name
+            primitiveSizes += size
             return ModelLoadOutcome.Success(listOf(LOADED.copy(name = name)), emptyList())
         }
 
@@ -4958,13 +4975,21 @@ class PlateUseCasesTest {
             return PlateInspectionOutcome.Success(place(plate))
         }
 
+        /** What adding a part answers, and the sizes the parts were asked for. */
+        var addedPart: ModelInspectionOutcome = ModelInspectionOutcome.Failure("not used")
+        val partSizes = mutableListOf<List<Double>>()
+
         override suspend fun addPart(
             plateObject: PlacedModel,
             shape: String,
             type: VolumeType,
             profiles: SlicingProfileSelection,
             mesh: ScenePath,
-        ) = ModelInspectionOutcome.Failure("not used")
+            size: List<Double>,
+        ): ModelInspectionOutcome {
+            partSizes += size
+            return addedPart
+        }
 
         override suspend fun flatteningPlanes(
             plateObject: PlacedModel,
