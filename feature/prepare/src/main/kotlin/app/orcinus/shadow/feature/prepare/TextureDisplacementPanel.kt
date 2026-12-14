@@ -66,13 +66,17 @@ internal class TextureActions(
     val move: (slot: Int, up: Boolean) -> Unit,
     /** A layer's settings, kept with the object once committed. */
     val setLayer: (TextureLayerSettings, commit: Boolean) -> Unit,
+    /** A slider let go: the layer's settings as they are now, kept with the object. */
+    val commitLayer: (slot: Int) -> Unit,
     val setQuality: (refineMm: Double, budgetK: Int, commit: Boolean) -> Unit,
+    /** A quality slider let go: the quality as it is now, kept with the object. */
+    val commitQuality: () -> Unit,
     val togglePreview: () -> Unit,
     val bake: () -> Unit,
     val stop: () -> Unit,
 ) {
     companion object {
-        val NONE = TextureActions({}, {}, {}, {}, {}, {}, { _, _ -> }, { _, _ -> }, { _, _, _ -> }, {}, {}, {})
+        val NONE = TextureActions({}, {}, {}, {}, {}, {}, { _, _ -> }, { _, _ -> }, {}, { _, _, _ -> }, {}, {}, {}, {})
     }
 }
 
@@ -275,7 +279,8 @@ private fun LayerRow(layer: TextureLayerState, active: Boolean, first: Boolean, 
 private fun LayerSettings(layer: TextureLayerState, base: Boolean, enabled: Boolean, actions: TextureActions) {
     val settings = layer.settings
     val set = { changed: TextureLayerSettings -> actions.setLayer(changed, false) }
-    val commit = { actions.setLayer(settings, true) }
+    // A tap on a slider sets and lets go in one frame: what is kept is read from the state, not from this frame.
+    val commit = { actions.commitLayer(settings.slot) }
     Heading(layerName(settings))
     LayerSlider(orcaString("Depth"), settings.depth, 0.01..10.0, "%.3f mm", enabled, { set(settings.copy(depth = it)) }, commit)
     LayerSlider(orcaString("Tile size"), settings.tileSize, 0.2..200.0, "%.2f mm", enabled, { set(settings.copy(tileSize = it)) }, commit)
@@ -363,13 +368,9 @@ private fun Quality(texture: TextureToolMode, enabled: Boolean, actions: Texture
         }
     }
     if (!auto) {
-        LayerSlider(orcaString("Resolution"), texture.refineMm, 0.05..5.0, "%.2f mm", enabled, { actions.setQuality(it, texture.budgetK, false) }) {
-            actions.setQuality(texture.refineMm, texture.budgetK, true)
-        }
+        LayerSlider(orcaString("Resolution"), texture.refineMm, 0.05..5.0, "%.2f mm", enabled, { actions.setQuality(it, texture.budgetK, false) }, actions.commitQuality)
         val budget = if (texture.budgetK < 0) texture.recommendedBudgetK else texture.budgetK
-        LayerSlider(orcaString("Budget"), budget.toDouble(), 0.0..4000.0, "%.0f k", enabled, { actions.setQuality(texture.refineMm, it.toInt(), false) }) {
-            actions.setQuality(texture.refineMm, texture.budgetK, true)
-        }
+        LayerSlider(orcaString("Budget"), budget.toDouble(), 0.0..4000.0, "%.0f k", enabled, { actions.setQuality(texture.refineMm, it.toInt(), false) }, actions.commitQuality)
     }
 }
 

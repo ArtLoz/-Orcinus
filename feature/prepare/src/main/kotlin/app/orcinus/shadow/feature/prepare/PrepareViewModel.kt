@@ -1992,6 +1992,18 @@ class PrepareViewModel(
         withTexturePaintingClosed { mesh -> editTexture(mesh, TextureLayerEdit.SetSettings(settings)) }
     }
 
+    /** A slider let go: the layer's settings as the state has them now. */
+    fun commitTextureLayer(slot: Int) {
+        val settings = textureOpen()?.texture?.layers?.firstOrNull { it.settings.slot == slot }?.settings ?: return
+        withTexturePaintingClosed { mesh -> editTexture(mesh, TextureLayerEdit.SetSettings(settings)) }
+    }
+
+    /** A quality slider let go: the quality as the state has it now. */
+    fun commitTextureQuality() {
+        val texture = textureOpen()?.texture ?: return
+        withTexturePaintingClosed { mesh -> editTexture(mesh, TextureLayerEdit.SetQuality(texture.refineMm, texture.budgetK)) }
+    }
+
     /** "Quality": the resolution (0 automatic) and the budget (-1 automatic). */
     fun setTextureQuality(refineMm: Double, budgetK: Int, commit: Boolean = true) {
         updateTexture { it.copy(refineMm = refineMm, budgetK = budgetK) }
@@ -2043,7 +2055,12 @@ class PrepareViewModel(
         val surface = (outcome as? PaintingOutcome.Success)?.surface ?: return
         view.update { state ->
             state.painting?.let {
-                state.copy(painting = it.copy(painted = surface.states.isNotEmpty(), canUndo = surface.canUndo, canRedo = surface.canRedo))
+                val painted = surface.states.isNotEmpty()
+                // The active layer's mask is the one painted: its row and Bake follow the stroke at once.
+                val texture = it.texture?.let { texture ->
+                    texture.copy(layers = texture.layers.map { layer -> if (layer.settings.slot == texture.activeSlot) layer.copy(painted = painted) else layer })
+                }
+                state.copy(painting = it.copy(painted = painted, canUndo = surface.canUndo, canRedo = surface.canRedo, texture = texture))
             } ?: state
         }
     }
