@@ -6153,7 +6153,7 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_beginBrimEars(
         static_cast<jlong>(ears.status),
         to_java(env, ears.message),
         static_cast<jdouble>(ears.detection_radius_max),
-        static_cast<jdouble>(ears.default_head_diameter),
+        static_cast<jdouble>(ears.default_head_radius),
         ears.painted ? JNI_TRUE : JNI_FALSE
     );
     env->DeleteLocalRef(ears_class);
@@ -6181,9 +6181,9 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_hitBrimEars(
 
 extern "C" JNIEXPORT jdoubleArray JNICALL
 Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_generateBrimEars(
-    JNIEnv* env, jobject /* this */, jdoubleArray points, jdouble max_angle, jdouble detection_radius, jdouble head_diameter)
+    JNIEnv* env, jobject /* this */, jdoubleArray points, jdouble max_angle, jdouble detection_radius, jdouble head_radius)
 {
-    const std::vector<double> generated = orcinus::orca::generate_brim_ears(to_doubles(env, points), max_angle, detection_radius, head_diameter);
+    const std::vector<double> generated = orcinus::orca::generate_brim_ears(to_doubles(env, points), max_angle, detection_radius, head_radius);
     return to_java(env, generated.data(), generated.size());
 }
 

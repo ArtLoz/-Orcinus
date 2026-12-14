@@ -72,7 +72,7 @@ class LoadGcodeTest {
         assertNull(state.result)
         assertNull(state.project.name)
         assertEquals("gcode_invalid", state.plateNotices.single().id)
-        assertEquals("does not contain valid G-code.", state.plateNotices.single().text.last().msgid)
+        assertEquals("The selected file:\n%1%\ndoes not contain valid G-code.", state.plateNotices.single().text.last().msgid)
     }
 
     @Test

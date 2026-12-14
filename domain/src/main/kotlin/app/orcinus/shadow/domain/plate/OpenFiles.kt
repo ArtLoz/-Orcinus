@@ -178,7 +178,7 @@ class OpenFilesUseCase(
         const val GCODE_LOADING_ID = "gcode_loading"
         const val ARCHIVE_ERROR_ID = "archive_error"
         val GCODE_LOADING = OrcaText("G-code loading")
-        val ONLY_ONE_GCODE = OrcaText("Only one G-code file can be opened at the same time.")
-        val GCODE_WITH_MODELS = OrcaText("G-code files cannot be loaded with models together!")
+        val ONLY_ONE_GCODE = OrcaText("Only one G-code file can be opened at a time.")
+        val GCODE_WITH_MODELS = OrcaText("G-code files and models cannot be loaded together!")
     }
 }

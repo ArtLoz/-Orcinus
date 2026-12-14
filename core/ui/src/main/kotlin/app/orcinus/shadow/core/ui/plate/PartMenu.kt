@@ -151,7 +151,7 @@ fun PartMenuItems(state: PartMenuState, actions: PartMenuActions, dismiss: () ->
     // ObjectList::del_subobject_item(), the object's own mesh too.
     OrcaMenuItem(text = stringResource(R.string.object_menu_delete), enabled = enabled, onClick = run(actions.delete))
     // MenuFactory::create_bbl_part_menu(), with the items the app has.
-    OrcaMenuItem(text = orcaString("Fix model"), enabled = enabled, onClick = run { actions.edit(ObjectEdit.FIX) })
+    OrcaMenuItem(text = orcaString("Fix Model"), enabled = enabled, onClick = run { actions.edit(ObjectEdit.FIX) })
     OrcaMenuItem(text = orcaString("Simplify Model"), enabled = state.canSimplify, onClick = run(actions.simplify))
     // Plater::can_smooth_mesh() goes by the object's meshes.
     if (embossed == null) SmoothMeshItem(enabled = state.canSmooth, onClick = run { actions.edit(ObjectEdit.SMOOTH_MESH) })
@@ -163,8 +163,8 @@ fun PartMenuItems(state: PartMenuState, actions: PartMenuActions, dismiss: () ->
     // can_split(true): ObjectList::is_splittable(true) refuses a volume, which turns the submenu off.
     if (embossed == null) OrcaSubmenu(text = orcaString("Split"), enabled = false) {
         // ObjectList::is_splittable(true) refuses a volume.
-        OrcaMenuItem(text = orcaString("To objects"), enabled = false, onClick = {})
-        OrcaMenuItem(text = orcaString("To parts"), enabled = state.canSplitToParts, onClick = run { actions.edit(ObjectEdit.SPLIT_TO_PARTS) })
+        OrcaMenuItem(text = orcaString("To Objects"), enabled = false, onClick = {})
+        OrcaMenuItem(text = orcaString("To Parts"), enabled = state.canSplitToParts, onClick = run { actions.edit(ObjectEdit.SPLIT_TO_PARTS) })
     }
     // MenuFactory::part_menu() appends the conversions of the volume.
     OrcaMenuSeparator()
@@ -177,7 +177,7 @@ fun PartMenuItems(state: PartMenuState, actions: PartMenuActions, dismiss: () ->
     )
     // append_menu_item_change_type(): the kinds of volume, the volume's checked;
     // a text or an SVG is no support blocker or enforcer.
-    OrcaSubmenu(text = orcaString("Change type"), enabled = enabled) {
+    OrcaSubmenu(text = orcaString("Change Type"), enabled = enabled) {
         VOLUME_TYPES.forEach { (type, label) ->
             val support = type == VolumeType.SUPPORT_BLOCKER || type == VolumeType.SUPPORT_ENFORCER
             OrcaMenuCheckItem(

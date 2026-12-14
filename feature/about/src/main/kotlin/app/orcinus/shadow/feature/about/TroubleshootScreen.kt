@@ -110,7 +110,7 @@ internal fun TroubleshootRoute(viewModel: TroubleshootViewModel, logo: @Composab
     when (val prompt = state.prompt) {
         TroubleshootPrompt.SaveChanges -> TroubleshootMessage(
             title = orcaString("Save"),
-            text = orcaString("The current project has unsaved changes, save it before continue?") + "\n\n" +
+            text = orcaString("The current project has unsaved changes. Would you like to save before continuing?") + "\n\n" +
                 stringResource(R.string.troubleshoot_review_project),
             buttons = listOf(
                 orcaString("Yes") to { viewModel.answerSaveChanges(true) },

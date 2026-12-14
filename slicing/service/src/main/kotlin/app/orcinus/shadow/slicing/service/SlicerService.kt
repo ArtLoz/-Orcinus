@@ -482,8 +482,8 @@ abstract class SlicerService<E> : Service()
                 ?: DoubleArray(0)
         }
 
-        override fun generateBrimEars(points: DoubleArray, maxAngle: Double, detectionRadius: Double, headDiameter: Double): DoubleArray =
-            runBlocking { with(BrimPoint) { engine.generateBrimEars(BrimPoint.of(points), maxAngle, detectionRadius, headDiameter).values() } }
+        override fun generateBrimEars(points: DoubleArray, maxAngle: Double, detectionRadius: Double, headRadius: Double): DoubleArray =
+            runBlocking { with(BrimPoint) { engine.generateBrimEars(BrimPoint.of(points), maxAngle, detectionRadius, headRadius).values() } }
 
         override fun checkBrimEars(points: DoubleArray): IntArray = runBlocking { engine.checkBrimEars(BrimPoint.of(points)).toIntArray() }
 

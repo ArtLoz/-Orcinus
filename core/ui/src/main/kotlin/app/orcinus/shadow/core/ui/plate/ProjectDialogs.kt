@@ -50,7 +50,7 @@ fun ProjectSaveChangesDialog(onAnswer: (save: Boolean?, remember: Boolean) -> Un
         title = { Text(orcaString("Save"), style = OrcaTheme.typography.head16) },
         text = {
             Column {
-                Text(orcaString("The current project has unsaved changes, save it before continue?"), style = OrcaTheme.typography.body14)
+                Text(orcaString("The current project has unsaved changes. Would you like to save before continuing?"), style = OrcaTheme.typography.body14)
                 RememberChoice(remember) { remember = it }
             }
         },
@@ -79,7 +79,7 @@ fun ProjectRestoreDialog(onAnswer: (restore: Boolean) -> Unit) {
         onDismissRequest = { onAnswer(false) },
         properties = DialogProperties(dismissOnClickOutside = false),
         title = { Text(orcaString("Restore"), style = OrcaTheme.typography.head16) },
-        text = { Text(orcaString("Previous unsaved project detected, do you want to restore it?"), style = OrcaTheme.typography.body14) },
+        text = { Text(orcaString("Previously unsaved items have been detected. Do you want to restore them?"), style = OrcaTheme.typography.body14) },
         confirmButton = { OrcaButton(orcaString("Yes"), onClick = { onAnswer(true) }) },
         dismissButton = { OrcaButton(orcaString("No"), onClick = { onAnswer(false) }, style = OrcaButtonStyle.Regular) },
         containerColor = colors.window,

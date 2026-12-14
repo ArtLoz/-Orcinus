@@ -407,7 +407,7 @@ private fun LanguageDialog(onContinue: () -> Unit, onCancel: () -> Unit) {
         title = { Text("Language selection", style = OrcaTheme.typography.head16) },
         text = {
             Text(
-                orcaString("Switching the language requires application restart.\n") + "\n" + orcaString("Do you want to continue?"),
+                orcaString("Switching languages requires the application to restart.\n") + "\n" + orcaString("Do you want to continue?"),
                 style = OrcaTheme.typography.body14,
             )
         },

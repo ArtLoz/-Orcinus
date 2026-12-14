@@ -1427,7 +1427,7 @@ private fun ConfigsOverwriteConfirmDialog(preset: String, onAnswer: (ConfigOverw
         title = { Text(orcaString("Overwrite config"), style = OrcaTheme.typography.head16) },
         text = {
             Text(
-                text = orcaText(OrcaText("A config exists with the same name: %s, do you want to overwrite it?", listOf(preset))),
+                text = orcaText(OrcaText("A config exists with the same name: %s. Do you want to overwrite it?", listOf(preset))),
                 color = colors.text,
                 style = OrcaTheme.typography.body14,
             )

@@ -9326,7 +9326,7 @@ TEST_CASE("The brim ears tool places, generates and checks ears on the first lay
     INFO(opened.message);
     REQUIRE(opened.status == orca::SceneStatus::success);
     CHECK_FALSE(opened.painted);
-    CHECK(opened.default_head_diameter > 0.0);
+    CHECK(opened.default_head_radius > 0.0);
     CHECK(opened.detection_radius_max > 0.0);
 
     // A press on the top of the cube places an ear on the plate under it.
@@ -9353,11 +9353,11 @@ TEST_CASE("The brim ears tool places, generates and checks ears on the first lay
     CHECK(orca::hit_brim_ears({cx + 2.0, cy + 3.0, 100.0}, {0.0, 0.0, -1.0}, {0.0, 0.0, 1.0, 25.0}).hit);
 
     // Auto-generate at 125 degrees: an ear at each of the cube's four corners, which touch its first layer.
-    const std::vector<double> generated = orca::generate_brim_ears({}, 125.0, 1.0, opened.default_head_diameter);
+    const std::vector<double> generated = orca::generate_brim_ears({}, 125.0, 1.0, opened.default_head_radius);
     REQUIRE(generated.size() == 4 * 4);
     CHECK(orca::check_brim_ears(generated).empty());
     // Again: the same ears are not added twice.
-    CHECK(orca::generate_brim_ears(generated, 125.0, 1.0, opened.default_head_diameter).size() == generated.size());
+    CHECK(orca::generate_brim_ears(generated, 125.0, 1.0, opened.default_head_radius).size() == generated.size());
 
     // An ear far off the cube touches nothing.
     std::vector<double> with_single = generated;

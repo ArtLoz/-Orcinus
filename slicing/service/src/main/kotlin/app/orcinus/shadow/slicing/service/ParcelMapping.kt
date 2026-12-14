@@ -1899,14 +1899,14 @@ internal fun BrimEarsOutcome.toParcel() = BrimEarsParcel().also {
         is BrimEarsOutcome.Failure -> it.error = message
         is BrimEarsOutcome.Success -> {
             it.detectionRadiusMax = setup.detectionRadiusMax
-            it.defaultHeadDiameter = setup.defaultHeadDiameter
+            it.defaultHeadRadius = setup.defaultHeadRadius
             it.painted = setup.painted
         }
     }
 }
 
 internal fun BrimEarsParcel.toBrimEarsOutcome(): BrimEarsOutcome = error?.let(BrimEarsOutcome::Failure)
-    ?: BrimEarsOutcome.Success(BrimEarsSetup(detectionRadiusMax, defaultHeadDiameter, painted))
+    ?: BrimEarsOutcome.Success(BrimEarsSetup(detectionRadiusMax, defaultHeadRadius, painted))
 
 /** The ray of a measuring call, as the service takes it; [assemblyMode] is the AssemblyMode's name, or empty. */
 internal fun measureRay(origin: DoubleArray, direction: DoubleArray, pointSelection: Boolean, onlySelectPlane: Boolean, sphereRadius: Double, assemblyMode: String?) =

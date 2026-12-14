@@ -32,9 +32,11 @@ import app.orcinus.shadow.core.model.FlashforgeMaterialSlot
 import app.orcinus.shadow.core.model.FlashforgeOptions
 import app.orcinus.shadow.core.model.FlashforgeSend
 import app.orcinus.shadow.core.model.FlashforgeSlotsOutcome
+import app.orcinus.shadow.core.model.OrcaText
 import app.orcinus.shadow.core.model.PhysicalPrinter
 import app.orcinus.shadow.core.model.SentFilament
 import app.orcinus.shadow.core.ui.orca.orcaString
+import app.orcinus.shadow.core.ui.orca.orcaText
 
 /**
  * FlashforgePrintHostSendDialog, for a Flashforge printer on its local API:
@@ -118,7 +120,14 @@ internal fun FlashforgeSendPage(
                 Option(orcaString("Enable IFS"), useStation, enabled = answer.supportsMaterialStation) { useStation = it }
                 Text(
                     text = if (answer.supportsMaterialStation) {
-                        orcaString("Detected %d IFS slots on printer.").replace("%d", slots.size.toString())
+                        orcaText(
+                            OrcaText(
+                                "Detected %d IFS slot on printer.",
+                                listOf(slots.size.toString()),
+                                msgidPlural = "Detected %d IFS slots on printer.",
+                                count = slots.size.toLong(),
+                            ),
+                        )
                     } else {
                         orcaString("This printer does not report a material station.")
                     },

@@ -208,7 +208,7 @@ fun PlateSettingsSheet(
             append(orcaString("Spiral mode only works when wall loops is 1, support is disabled, clumping detection by probing is disabled, top shell layers is 0, sparse infill density is 0 and timelapse type is traditional."))
             if (i3) append(orcaString(" But machines with I3 structure will not generate timelapse videos."))
             append("\n\n")
-            append(orcaString("Change these settings automatically?\nYes - Change these settings and enable spiral mode automatically\nNo  - Give up using spiral mode this time"))
+            append(orcaString("Change these settings automatically?\nYes - Change these settings and enable spiral/vase mode automatically\nNo  - Cancel enabling spiral mode"))
         }
         AlertDialog(
             onDismissRequest = { askingSpiral = null },

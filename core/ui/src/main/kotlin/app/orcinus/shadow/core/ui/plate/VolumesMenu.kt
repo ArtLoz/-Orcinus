@@ -94,7 +94,7 @@ fun VolumesMenuItems(state: VolumesMenuState, actions: VolumesMenuActions, dismi
     OrcaMenuItem(text = orcaString("Center"), enabled = enabled, onClick = run(actions.center))
     OrcaMenuItem(text = orcaString("Drop"), enabled = enabled, onClick = run(actions.drop))
     // append_menu_item_fix_through_cgal(): FIX_THROUGH_CGAL_ALWAYS.
-    OrcaMenuItem(text = orcaString("Fix model"), enabled = enabled, onClick = run { actions.edit(ObjectEdit.FIX) })
+    OrcaMenuItem(text = orcaString("Fix Model"), enabled = enabled, onClick = run { actions.edit(ObjectEdit.FIX) })
     OrcaMenuItem(text = stringResource(R.string.object_menu_delete), enabled = enabled, onClick = run(actions.delete))
     state.conversions.forEach { conversion ->
         OrcaMenuItem(text = orcaString(conversionName(conversion)), enabled = enabled, onClick = run { actions.edit(conversion) })
@@ -102,15 +102,15 @@ fun VolumesMenuItems(state: VolumesMenuState, actions: VolumesMenuActions, dismi
     OrcaMenuItem(text = orcaString("Replace all with 3D files") + DOTS, enabled = state.canReplaceAll, onClick = run(actions.replaceAll))
     // can_split(): ObjectList::is_splittable() takes a single item, so both are off.
     OrcaSubmenu(text = orcaString("Split"), enabled = false) {
-        OrcaMenuItem(text = orcaString("To objects"), enabled = false, onClick = {})
-        OrcaMenuItem(text = orcaString("To parts"), enabled = false, onClick = {})
+        OrcaMenuItem(text = orcaString("To Objects"), enabled = false, onClick = {})
+        OrcaMenuItem(text = orcaString("To Parts"), enabled = false, onClick = {})
     }
     // append_menu_item_per_object_process(): Edit takes is_multiple_volume(), Copy a single item.
     OrcaMenuItem(text = orcaString("Edit Process Settings"), enabled = enabled, onClick = run(actions.editProcessSettings))
     OrcaMenuItem(text = orcaString("Copy Process Settings"), enabled = false, onClick = {})
     OrcaMenuItem(text = orcaString("Paste Process Settings"), enabled = state.canPasteSettings, onClick = run(actions.pasteProcessSettings))
     OrcaMenuSeparator()
-    OrcaSubmenu(text = orcaString("Change type"), enabled = enabled) {
+    OrcaSubmenu(text = orcaString("Change Type"), enabled = enabled) {
         listOf(
             VolumeType.PART to "Part",
             VolumeType.NEGATIVE to "Negative Part",

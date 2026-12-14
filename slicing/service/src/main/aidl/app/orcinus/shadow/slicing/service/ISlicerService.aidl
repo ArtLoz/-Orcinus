@@ -186,7 +186,7 @@ interface ISlicerService {
     BrimEarsParcel beginBrimEars(in PlacedModelParcel[] plate, int index, int instance, in ProfilesParcel profiles);
     /** The hit's position and the ear's, one after the other; empty without a hit. The section's plane is ClippingPlane's four values. */
     double[] hitBrimEars(in double[] origin, in double[] direction, in double[] clippingPlane);
-    double[] generateBrimEars(in double[] points, double maxAngle, double detectionRadius, double headDiameter);
+    double[] generateBrimEars(in double[] points, double maxAngle, double detectionRadius, double headRadius);
     int[] checkBrimEars(in double[] points);
     void endBrimEars();
     /** save_project(): the error message, null once saved; sliced is the SlicedPlates' name. */

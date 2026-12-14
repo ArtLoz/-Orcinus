@@ -147,7 +147,7 @@ class GizmoStacksTest {
 
             override suspend fun hitBrimEars(origin: Vector3, direction: Vector3, clipping: ClippingPlane?): BrimEarHit? = null
 
-            override suspend fun generateBrimEars(points: List<BrimPoint>, maxAngle: Double, detectionRadius: Double, headDiameter: Double) = points
+            override suspend fun generateBrimEars(points: List<BrimPoint>, maxAngle: Double, detectionRadius: Double, headRadius: Double) = points
 
             override suspend fun checkBrimEars(points: List<BrimPoint>) = emptyList<Int>()
 

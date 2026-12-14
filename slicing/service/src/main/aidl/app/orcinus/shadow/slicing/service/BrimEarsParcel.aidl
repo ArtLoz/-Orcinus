@@ -4,6 +4,6 @@ package app.orcinus.shadow.slicing.service;
 parcelable BrimEarsParcel {
     @nullable String error;
     double detectionRadiusMax;
-    double defaultHeadDiameter;
+    double defaultHeadRadius;
     boolean painted;
 }

@@ -1056,7 +1056,7 @@ class NativeSlicerEngine(context: Context) :
             if (ears.status != NativeSceneStatus.SUCCESS) {
                 BrimEarsOutcome.Failure(ears.message.ifBlank { "OrcaSlicer could not open the brim ears" })
             } else {
-                BrimEarsOutcome.Success(BrimEarsSetup(ears.detectionRadiusMax, ears.defaultHeadDiameter, ears.painted))
+                BrimEarsOutcome.Success(BrimEarsSetup(ears.detectionRadiusMax, ears.defaultHeadRadius, ears.painted))
             }
         }
 
@@ -1066,9 +1066,9 @@ class NativeSlicerEngine(context: Context) :
         }
     }
 
-    override suspend fun generateBrimEars(points: List<BrimPoint>, maxAngle: Double, detectionRadius: Double, headDiameter: Double): List<BrimPoint> =
+    override suspend fun generateBrimEars(points: List<BrimPoint>, maxAngle: Double, detectionRadius: Double, headRadius: Double): List<BrimPoint> =
         withContext(Dispatchers.IO) {
-            BrimPoint.of(NativeBindings.generateBrimEars(with(BrimPoint) { points.values() }, maxAngle, detectionRadius, headDiameter))
+            BrimPoint.of(NativeBindings.generateBrimEars(with(BrimPoint) { points.values() }, maxAngle, detectionRadius, headRadius))
         }
 
     override suspend fun checkBrimEars(points: List<BrimPoint>): List<Int> = withContext(Dispatchers.IO) {

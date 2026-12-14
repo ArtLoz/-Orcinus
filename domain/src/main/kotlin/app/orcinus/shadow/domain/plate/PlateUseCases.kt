@@ -1583,7 +1583,7 @@ class AddModelToPlateUseCase(
             id = "cannot_add_models",
             icon = DialogIcon.INFO,
             title = listOf(OrcaText("Add Models")),
-            text = listOf(OrcaText("Cannot add models when in preview mode!")),
+            text = listOf(OrcaText("Unable to add models in preview mode")),
             question = false,
             yes = null,
             no = null,

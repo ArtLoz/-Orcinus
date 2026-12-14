@@ -254,10 +254,10 @@ fun conversionsOf(volumes: List<ObjectPart>): List<ObjectEdit> = listOf(
 
 /** The text MenuFactory gives a conversion of units. */
 fun conversionName(edit: ObjectEdit): String = when (edit) {
-    ObjectEdit.CONVERT_FROM_INCHES -> "Convert from inches"
-    ObjectEdit.RESTORE_TO_INCHES -> "Restore to inches"
-    ObjectEdit.CONVERT_FROM_METERS -> "Convert from meters"
-    else -> "Restore to meters"
+    ObjectEdit.CONVERT_FROM_INCHES -> "Convert from Inches"
+    ObjectEdit.RESTORE_TO_INCHES -> "Restore to Inch"
+    ObjectEdit.CONVERT_FROM_METERS -> "Convert from Meters"
+    else -> "Restore to Meter"
 }
 
 /** What the items of the object menu do, for the copy it was opened over. */
@@ -347,7 +347,7 @@ fun ObjectMenuItems(state: ObjectMenuState, actions: ObjectMenuActions, dismiss:
     OrcaMenuSeparator()
     OrcaMenuItem(text = orcaString("Clone"), enabled = state.enabled, onClick = run(actions.clone))
     // append_menu_item_fix_through_cgal(): FIX_THROUGH_CGAL_ALWAYS.
-    OrcaMenuItem(text = orcaString("Fix model"), enabled = state.enabled, onClick = run { actions.edit(ObjectEdit.FIX) })
+    OrcaMenuItem(text = orcaString("Fix Model"), enabled = state.enabled, onClick = run { actions.edit(ObjectEdit.FIX) })
     OrcaMenuItem(text = orcaString("Simplify Model"), enabled = state.canSimplify, onClick = run(actions.simplify))
     SmoothMeshItem(enabled = state.canSmooth, onClick = run { actions.edit(ObjectEdit.SMOOTH_MESH) })
     // append_menu_item_merge_parts_to_single_part()
@@ -357,13 +357,13 @@ fun ObjectMenuItems(state: ObjectMenuState, actions: ObjectMenuActions, dismiss:
     OrcaMenuItem(text = orcaString("Drop"), enabled = state.canDrop, onClick = run(actions.drop))
     OrcaSubmenu(text = orcaString("Split"), enabled = state.canSplitToObjects || state.canSplitToParts) {
         OrcaMenuItem(
-            text = orcaString("To objects"),
+            text = orcaString("To Objects"),
             enabled = state.canSplitToObjects,
             onClick = run { actions.edit(ObjectEdit.SPLIT_TO_OBJECTS) },
             leading = { MenuIcon(DesignR.drawable.orca_menu_split_objects) },
         )
         OrcaMenuItem(
-            text = orcaString("To parts"),
+            text = orcaString("To Parts"),
             enabled = state.canSplitToParts,
             onClick = run { actions.edit(ObjectEdit.SPLIT_TO_PARTS) },
             leading = { MenuIcon(DesignR.drawable.orca_menu_split_parts) },
@@ -377,7 +377,7 @@ fun ObjectMenuItems(state: ObjectMenuState, actions: ObjectMenuActions, dismiss:
     VolumeType.entries.forEach { type ->
         OrcaMenuItem(text = stringResource(addPartName(type)), enabled = state.enabled, onClick = run { actions.addPart(type) })
     }
-    OrcaMenuItem(text = orcaString("Height range Modifier"), enabled = state.enabled, onClick = run(actions.addHeightRange))
+    OrcaMenuItem(text = orcaString("Height Range Modifier"), enabled = state.enabled, onClick = run(actions.addHeightRange))
     OrcaMenuSeparator()
     // append_menu_item_printable(): the object list's check box.
     OrcaMenuCheckItem(
@@ -441,7 +441,7 @@ fun ObjectMenuItems(state: ObjectMenuState, actions: ObjectMenuActions, dismiss:
 /** append_menu_item_smooth_mesh(): the mesh subdivided, its painting lost. */
 @Composable
 fun SmoothMeshItem(enabled: Boolean, onClick: () -> Unit) {
-    OrcaMenuItem(text = orcaString("Subdivision mesh") + orcaString("(Lost color)"), enabled = enabled, onClick = onClick)
+    OrcaMenuItem(text = orcaString("Subdivision mesh (Lost color)"), enabled = enabled, onClick = onClick)
 }
 
 /**
@@ -500,7 +500,7 @@ fun ClipboardItems(enabled: Boolean, canPaste: Boolean, cut: (() -> Unit)?, copy
 @Composable
 fun SetAsIndividualItem(wholeObject: Boolean, enabled: Boolean, onClick: () -> Unit) {
     OrcaMenuItem(
-        text = orcaString(if (wholeObject) "Set as individual objects" else "Set as an individual object"),
+        text = orcaString(if (wholeObject) "Set as Individual Objects" else "Set as An Individual Object"),
         enabled = enabled,
         onClick = onClick,
     )
@@ -785,7 +785,7 @@ fun MirrorSubmenu(enabled: Boolean, onMirror: (Axis) -> Unit) {
 
 /** The submenu of append_menu_items_mirror(): the axis, its text and its icon. */
 private val MIRROR_ITEMS = listOf(
-    Triple(Axis.X, "Along X axis", DesignR.drawable.orca_menu_mirror_x),
-    Triple(Axis.Y, "Along Y axis", DesignR.drawable.orca_menu_mirror_y),
-    Triple(Axis.Z, "Along Z axis", DesignR.drawable.orca_menu_mirror_z),
+    Triple(Axis.X, "Along X Axis", DesignR.drawable.orca_menu_mirror_x),
+    Triple(Axis.Y, "Along Y Axis", DesignR.drawable.orca_menu_mirror_y),
+    Triple(Axis.Z, "Along Z Axis", DesignR.drawable.orca_menu_mirror_z),
 )

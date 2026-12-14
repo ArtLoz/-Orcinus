@@ -987,7 +987,7 @@ sealed interface ProjectPrompt {
     /** "The current project has unsaved changes, save it before continue?" */
     data object SaveChanges : ProjectPrompt
 
-    /** EVT_RESTORE_PROJECT: "Previous unsaved project detected, do you want to restore it?" */
+    /** EVT_RESTORE_PROJECT: "Previously unsaved items have been detected. Do you want to restore them?" */
     data object RestoreBackup : ProjectPrompt
 
     /** Save Project asks for a document, as its file dialog does. */
@@ -1017,7 +1017,7 @@ sealed interface ReloadPrompt {
     /** "Please select a file": the app can no longer read the file [name], and the user picks one. */
     data class PickFile(val name: String) : ReloadPrompt
 
-    /** "Do you want to replace it ?": the file picked for [name] has another name. */
+    /** "Do you want to replace it?": the file picked for [name] has another name. */
     data class Replace(val name: String) : ReloadPrompt
 }
 

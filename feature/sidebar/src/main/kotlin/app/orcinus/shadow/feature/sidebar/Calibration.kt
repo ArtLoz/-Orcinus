@@ -346,7 +346,7 @@ private fun firmwareNote(printer: CalibrationPrinter, fallback: String): String 
     when (printer.gcodeFlavor) {
         FLAVOR_MARLIN, FLAVOR_MARLIN_LEGACY -> "Marlin version => 2.1.2\nFixed-Time motion not yet implemented."
         FLAVOR_KLIPPER -> "Klipper version => 0.9.0"
-        FLAVOR_REPRAP -> "RepRap firmware version => 3.4.0\nCheck your firmware documentation for supported shaper types."
+        FLAVOR_REPRAP -> "RepRapFirmware version => 3.4.0\nCheck your firmware documentation for supported shaper types."
         else -> fallback
     },
 )
@@ -371,7 +371,6 @@ internal fun InputShapingFrequencySheet(printer: CalibrationPrinter, onDismiss: 
     val invalidFrequencies = orcaString("Please input valid values:\n(0 < FreqStart < FreqEnd < 500)")
     val invalidDamping = orcaString("Please input a valid damping factor (0 < Damping/zeta factor <= 1)")
     val hz = orcaString("Hz")
-    val startEnd = orcaString("Start / End")
     TestSheet(
         title = orcaString("Input shaping Frequency test"),
         guide = INPUT_SHAPING_GUIDE,
@@ -410,10 +409,10 @@ internal fun InputShapingFrequencySheet(printer: CalibrationPrinter, onDismiss: 
         if (reprap) {
             RangeFields(orcaString("Frequency (Start / End): "), startX, endX, hz, { startX = it }, { endX = it })
             // The fields' tooltip.
-            Note(orcaString("RepRap firmware uses the same frequency range for both axes."))
+            Note(orcaString("RepRapFirmware uses the same frequency range for both axes."))
         } else {
-            RangeFields("X $startEnd: ", startX, endX, hz, { startX = it }, { endX = it })
-            RangeFields("Y $startEnd: ", startY, endY, hz, { startY = it }, { endY = it })
+            RangeFields(orcaString("X Start / End: "), startX, endX, hz, { startX = it }, { endX = it })
+            RangeFields(orcaString("Y Start / End: "), startY, endY, hz, { startY = it }, { endY = it })
         }
         NumberField(orcaString("Damp: "), damping, null) { damping = it }
         Note(orcaString("Recommended: Set Damp to 0.\nThis will use the printer's default or saved value."))
@@ -475,11 +474,11 @@ internal fun InputShapingDampingSheet(printer: CalibrationPrinter, onDismiss: ()
         if (reprap) {
             NumberField(orcaString("Frequency: "), frequencyX, hz) { frequencyX = it }
             // The field's tooltip.
-            Note(orcaString("RepRap firmware uses the same frequency for both axes."))
+            Note(orcaString("RepRapFirmware uses the same frequency for both axes."))
         } else {
-            RangeFields(orcaString("Frequency") + " X / Y: ", frequencyX, frequencyY, hz, { frequencyX = it }, { frequencyY = it })
+            RangeFields(orcaString("Frequency X / Y: "), frequencyX, frequencyY, hz, { frequencyX = it }, { frequencyY = it })
         }
-        RangeFields(orcaString("Damp") + " " + orcaString("Start / End") + ": ", dampingStart, dampingEnd, null, { dampingStart = it }, { dampingEnd = it })
+        RangeFields(orcaString("Damp (Start / End): "), dampingStart, dampingEnd, null, { dampingStart = it }, { dampingEnd = it })
         Note(orcaString("Note: Use previously calculated frequencies."))
     }
     message?.let { text -> CalibrationMessage(text) { message = null } }

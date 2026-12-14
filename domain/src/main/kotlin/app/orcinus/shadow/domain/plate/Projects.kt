@@ -261,7 +261,7 @@ class SaveProjectUseCase(
             icon = DialogIcon.WARNING,
             title = listOf(OrcaText("Save project")),
             text = listOf(
-                OrcaText("Failed to save the project.\nPlease check whether the folder exists online or if other programs open the project file."),
+                OrcaText("Failed to save the project.\nPlease check whether the folder exists online or if other programs have the project file open."),
             ),
             question = false,
             yes = null,
@@ -511,7 +511,7 @@ class ProjectLifecycleUseCase(
         val dirty = dirtyPresets() ?: return true
         val prompt = ProjectPrompt.PresetChanges(
             OrcaText("Configuration updates"),
-            listOf(OrcaText("Need to check the unsaved changes before configuration updates.")),
+            listOf(OrcaText("Please check any unsaved changes before updating the configuration.")),
             dirty,
             transfer = false,
             save = true,

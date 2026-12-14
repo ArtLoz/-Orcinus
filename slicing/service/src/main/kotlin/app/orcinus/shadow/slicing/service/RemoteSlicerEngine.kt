@@ -620,8 +620,8 @@ class RemoteSlicerEngine(
         }
     }
 
-    override suspend fun generateBrimEars(points: List<BrimPoint>, maxAngle: Double, detectionRadius: Double, headDiameter: Double): List<BrimPoint> =
-        remote({ points }) { BrimPoint.of(generateBrimEars(with(BrimPoint) { points.values() }, maxAngle, detectionRadius, headDiameter) ?: DoubleArray(0)) }
+    override suspend fun generateBrimEars(points: List<BrimPoint>, maxAngle: Double, detectionRadius: Double, headRadius: Double): List<BrimPoint> =
+        remote({ points }) { BrimPoint.of(generateBrimEars(with(BrimPoint) { points.values() }, maxAngle, detectionRadius, headRadius) ?: DoubleArray(0)) }
 
     override suspend fun checkBrimEars(points: List<BrimPoint>): List<Int> =
         remote({ emptyList() }) { checkBrimEars(with(BrimPoint) { points.values() })?.toList().orEmpty() }

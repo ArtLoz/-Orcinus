@@ -212,7 +212,7 @@ class AppShellViewModel(
 
     fun answerPresetChanges(answer: PresetChangesAnswer?, remember: Boolean) = projectLifecycle.answerPresetChanges(answer, remember)
 
-    /** "Previous unsaved project detected, do you want to restore it?" */
+    /** "Previously unsaved items have been detected. Do you want to restore them?" */
     fun answerRestore(yes: Boolean) = projectBackup.answerRestore(yes)
 
     suspend fun checkPresetName(kind: PresetKind, name: String): PresetNameOutcome = presetNames(kind, name)
@@ -225,7 +225,7 @@ class AppShellViewModel(
     /** "Reload from disk": the file the user picked for one the app can no longer read; null for Cancel. */
     fun reloadPick(document: ExternalDocumentReference?) = reloadFromDisk.pick(document)
 
-    /** "Do you want to replace it ?" of "Reload from disk". */
+    /** "Do you want to replace it?" of "Reload from disk". */
     fun reloadReplace(yes: Boolean) = reloadFromDisk.replace(yes)
 
     /** MsgUpdateConfig's OK, which installs the configuration packages, or Cancel. */
@@ -497,7 +497,7 @@ private fun Workspace(
                 id = "reload_replace",
                 icon = DialogIcon.QUESTION,
                 title = listOf(OrcaText("Message")),
-                text = listOf(OrcaText("Do you want to replace it"), OrcaText("%s", listOf(" ?"))),
+                text = listOf(OrcaText("Do you want to replace it?")),
                 question = true,
                 yes = null,
                 no = null,
@@ -595,7 +595,7 @@ private fun Workspace(
                 id = "preview_only_hint",
                 icon = DialogIcon.WARNING,
                 title = listOf(OrcaText("Warning")),
-                text = listOf(OrcaText("%s", listOf(previewOnly.fileName + " ")), OrcaText("will be closed before creating a new model. Do you want to continue?")),
+                text = listOf(OrcaText("%s will be closed before creating a new model. Do you want to continue?", listOf(previewOnly.fileName))),
                 question = true,
                 yes = OrcaText("Yes"),
                 no = OrcaText("No"),

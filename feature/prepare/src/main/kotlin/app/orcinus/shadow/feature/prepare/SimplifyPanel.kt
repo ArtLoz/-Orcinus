@@ -28,11 +28,12 @@ import app.orcinus.shadow.core.designsystem.component.OrcaCheckBox
 import app.orcinus.shadow.core.designsystem.component.OrcaGizmoPanel
 import app.orcinus.shadow.core.designsystem.component.OrcaRadioButton
 import app.orcinus.shadow.core.designsystem.theme.OrcaTheme
+import app.orcinus.shadow.core.model.OrcaText
 import app.orcinus.shadow.core.model.PlateObject
 import app.orcinus.shadow.core.model.volumeAt
 import app.orcinus.shadow.core.ui.displayName
 import app.orcinus.shadow.core.ui.orca.orcaString
-import java.util.Locale
+import app.orcinus.shadow.core.ui.orca.orcaText
 
 /** What the Simplify gizmo's window does. */
 internal class SimplifyActions(
@@ -115,7 +116,9 @@ internal fun SimplifyPanel(plateObject: PlateObject?, mode: SimplifyMode, action
             modifier = Modifier.fillMaxWidth(),
         )
         Text(
-            String.format(Locale.ROOT, orcaString("%d triangles"), config.wantedCount.coerceAtLeast(0)),
+            config.wantedCount.coerceAtLeast(0).let { count ->
+                orcaText(OrcaText("%1% triangle", listOf(count.toString()), msgidPlural = "%1% triangles", count = count.toLong()))
+            },
             color = if (config.useCount) colors.onCanvasPanel else colors.textSide,
             style = OrcaTheme.typography.body12,
             modifier = Modifier.align(Alignment.End),

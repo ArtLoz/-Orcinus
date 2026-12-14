@@ -743,8 +743,8 @@ internal fun PrepareRoute(
             toggle = viewModel::toggleBrimEars,
             close = viewModel::closeBrimEars,
             touch = viewModel::brimEarsTouch,
-            setDiameter = viewModel::setBrimEarDiameter,
-            typeDiameter = viewModel::typeBrimEarDiameter,
+            setRadius = viewModel::setBrimEarRadius,
+            typeRadius = viewModel::typeBrimEarRadius,
             setMaxAngle = viewModel::setBrimEarMaxAngle,
             setDetectionRadius = viewModel::setBrimEarDetectionRadius,
             generate = viewModel::generateBrimEars,
@@ -1884,7 +1884,7 @@ private fun PlateContextMenu(
         )
         // MainFrame::can_delete_all(): objects on the plates.
         OrcaMenuItem(
-            text = orcaString("Delete all"),
+            text = orcaString("Delete All"),
             enabled = state.canEditPlate && state.sceneCopies.isNotEmpty(),
             onClick = {
                 onDismiss()
@@ -1910,7 +1910,7 @@ private fun PlateContextMenu(
             addSvg = onAddSvg,
         )
         OrcaMenuItem(
-            text = orcaString("Import Zip Archive") + "...",
+            text = orcaString("Import ZIP Archive") + "...",
             enabled = state.canEditPlate,
             onClick = {
                 onDismiss()
@@ -2211,8 +2211,10 @@ private fun Notifications(
                 OrcaNotificationText(
                     orcaText(
                         OrcaText(
-                            "Filament count exceeds the maximum number that painting tool supports. Only the first %1% filaments will be available in painting tool.",
+                            "Filament count exceeds the maximum number that painting tool supports. Only the first %1% filament will be available in painting tool.",
                             listOf(MMU_EXTRUDERS_LIMIT.toString()),
+                            msgidPlural = "Filament count exceeds the maximum number that painting tool supports. Only the first %1% filaments will be available in painting tool.",
+                            count = MMU_EXTRUDERS_LIMIT.toLong(),
                         ),
                     ),
                 )
@@ -2730,7 +2732,7 @@ private fun PaintingPanel(state: PrepareUiState, painting: PaintingMode, actions
                     onChange = { actions.setGapArea(it.toDouble()) },
                 )
                 OrcaButton(
-                    text = orcaString("Perform"),
+                    text = orcaString("Apply"),
                     size = OrcaButtonSize.Compact,
                     onClick = actions.fillGaps,
                 )
@@ -2902,7 +2904,7 @@ private fun SupportPaintingPanel(painting: PaintingMode, actions: PaintingAction
                 onChange = { actions.setGapArea(it.toDouble()) },
             )
             OrcaButton(
-                text = orcaString("Perform"),
+                text = orcaString("Apply"),
                 size = OrcaButtonSize.Compact,
                 onClick = actions.fillGaps,
             )
@@ -2928,7 +2930,7 @@ private fun SupportPaintingPanel(painting: PaintingMode, actions: PaintingAction
             PaintingCheck(orcaString("On highlighted overhangs only"), painting.overhangsOnly, actions.setOverhangsOnly)
         }
         PaintingSlider(
-            label = orcaString("Highlight overhang areas"),
+            label = orcaString("Highlight overhangs"),
             value = painting.highlightAngle.toFloat(),
             range = 0f..90f,
             text = String.format(textLocale(), "%.0f", painting.highlightAngle),
@@ -3226,8 +3228,8 @@ private fun MoveGizmoPanel(
     OrcaGizmoPanel {
         // do_render_move_window(): "World coordinates" and, for a single copy, "Object coordinates".
         val modes = if (canObjectCoordinates) listOf(false, true) else listOf(false)
-        val world = orcaString("World coordinates")
-        val objectCs = orcaString("Object coordinates")
+        val world = orcaString("World")
+        val objectCs = orcaString("Object")
         OrcaComboBox(
             items = modes,
             selected = objectCoordinates && canObjectCoordinates,
@@ -3236,7 +3238,7 @@ private fun MoveGizmoPanel(
             modifier = Modifier.padding(bottom = 4.dp),
         )
         // The captions' column is as wide as both captions need, as the window measures them.
-        val translate = orcaString("Translate(Relative)")
+        val translate = orcaString("Relative")
         // A group's "Position" starts at zero and moves it by what is typed.
         val positionCaption = stringResource(R.string.gizmo_position)
         val labelWidth = captionWidth(listOf(translate, positionCaption), PositionLabelWidth)
@@ -3451,7 +3453,7 @@ private fun ScaleGizmoPanel(
     OrcaGizmoPanel {
         if (state.scaleCoordinates == null && state.canMoveObjectCoordinates) {
             // do_render_scale_input_window() of a single copy: "World coordinates" or "Object coordinates".
-            val labels = listOf(orcaString("World coordinates"), orcaString("Object coordinates"))
+            val labels = listOf(orcaString("World"), orcaString("Object"))
             OrcaComboBox(
                 items = listOf(false, true),
                 selected = state.moveObjectCoordinates,
@@ -3463,9 +3465,9 @@ private fun ScaleGizmoPanel(
         state.scaleCoordinates?.let { coordinates ->
             // do_render_scale_input_window(): the coordinates a volume scales in.
             val labels = mapOf(
-                CoordinateSystem.WORLD to orcaString("World coordinates"),
-                CoordinateSystem.INSTANCE to orcaString("Object coordinates"),
-                CoordinateSystem.LOCAL to orcaString("Part coordinates"),
+                CoordinateSystem.WORLD to orcaString("World"),
+                CoordinateSystem.INSTANCE to orcaString("Object"),
+                CoordinateSystem.LOCAL to orcaString("Part"),
             )
             OrcaComboBox(
                 items = CoordinateSystem.entries,
@@ -3844,7 +3846,7 @@ private fun brimEarsViewOf(state: PrepareUiState, mode: BrimEarsMode): BrimEarsV
             }
             BrimEarView(world(point.position), point.radius, shown)
         },
-        hover = mode.hover?.let { point -> BrimEarView(world(point), (mode.headDiameter ?: 0.0) / 2, BrimEarState.HOVER) },
+        hover = mode.hover?.let { point -> BrimEarView(world(point), mode.headRadius ?: 0.0, BrimEarState.HOVER) },
         section = state.paintSection,
     )
 }

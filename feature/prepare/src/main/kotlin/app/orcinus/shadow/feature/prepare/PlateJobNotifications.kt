@@ -27,7 +27,7 @@ internal fun PlateJobNotification(progress: PlateJobProgress, onCancel: () -> Un
     val status = when (progress.job) {
         // ArrangeJob::process(): the name follows "Arranging" directly.
         PlateJob.ARRANGE -> orcaString("Arranging") + name
-        PlateJob.ORIENT -> if (name.isEmpty()) orcaString("Orienting...") else orcaString("Orienting") + " " + name
+        PlateJob.ORIENT -> if (name.isEmpty()) orcaString("Orienting...") else orcaText(OrcaText("Orienting %1%", listOf(name)))
         PlateJob.FILL_BED -> if (name.isEmpty()) orcaString("Filling") else orcaString("Filling") + " " + name
     }
     OrcaProgressNotification(

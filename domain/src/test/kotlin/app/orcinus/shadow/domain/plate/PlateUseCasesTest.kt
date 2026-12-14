@@ -4290,7 +4290,7 @@ class PlateUseCasesTest {
         val notice = state.plateNotices.single()
         assertEquals("replaced_volumes", notice.id)
         assertEquals(
-            listOf("Replaced with 3D files from directory:\n", "%s", "✖ Skipped %1%: file does not exist.\n", "✔ Replaced %1%.\n"),
+            listOf("Replaced with 3D files from directory:\n", "%s", "✖ Skipped %s: file does not exist.\n", "✔ Replaced %s.\n"),
             notice.text.map { it.msgid },
         )
         assertEquals(listOf("body"), notice.text[2].args)

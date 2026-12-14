@@ -1095,7 +1095,7 @@ internal class NativeBrimEars(
     @JvmField val status: Long,
     @JvmField val message: String,
     @JvmField val detectionRadiusMax: Double,
-    @JvmField val defaultHeadDiameter: Double,
+    @JvmField val defaultHeadRadius: Double,
     @JvmField val painted: Boolean,
 )
 
@@ -2294,7 +2294,7 @@ internal object NativeBindings {
     external fun hitBrimEars(origin: DoubleArray, direction: DoubleArray, clippingPlane: DoubleArray): DoubleArray
 
     /** generate_brim_ears(): x, y, z and the radius of every ear. */
-    external fun generateBrimEars(points: DoubleArray, maxAngle: Double, detectionRadius: Double, headDiameter: Double): DoubleArray
+    external fun generateBrimEars(points: DoubleArray, maxAngle: Double, detectionRadius: Double, headRadius: Double): DoubleArray
 
     external fun checkBrimEars(points: DoubleArray): IntArray
 

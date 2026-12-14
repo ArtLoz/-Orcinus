@@ -1133,7 +1133,7 @@ private fun ObjectListContext.columnsOf(plateObject: PlateObject): List<RowIcon?
         }
         if (columns.color) {
             add(
-                RowIcon(DesignR.drawable.orca_objlist_color_painting, orcaString("Click the icon to edit color painting of the object")) {
+                RowIcon(DesignR.drawable.orca_objlist_color_painting, orcaString("Click the icon to edit color painting for the object")) {
                     actions.paint(mesh, PaintKind.COLOR)
                 }.takeIf { PaintKind.COLOR in kinds },
             )

@@ -162,7 +162,7 @@ private fun HintText(hint: OrcaHint, textColor: Color = OrcaTheme.colors.onCanva
         Text(marked(body, colors.accent), color = textColor, style = OrcaTheme.typography.body13, modifier = Modifier.padding(top = 2.dp))
     }
     if (hint.documentationLink.isNotEmpty()) {
-        val line = orcaString("For more information, please check out Wiki")
+        val line = orcaString("For more information, please check out our Wiki")
         val wiki = orcaString("Wiki")
         val link = LinkAnnotation.Clickable(
             tag = "wiki",

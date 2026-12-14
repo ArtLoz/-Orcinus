@@ -783,7 +783,7 @@ data class BrimEarsMode(
     val draft: List<BrimPoint>? = null,
     val selected: Set<Int> = emptySet(),
     val held: Int? = null,
-    val headDiameter: Double? = null,
+    val headRadius: Double? = null,
     val maxAngle: Double = MAX_ANGLE,
     val detectionRadius: Double = DETECTION_RADIUS,
     val invalid: Set<Int> = emptySet(),

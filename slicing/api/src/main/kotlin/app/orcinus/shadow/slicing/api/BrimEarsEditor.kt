@@ -25,7 +25,7 @@ interface BrimEarsEditor {
     suspend fun hitBrimEars(origin: Vector3, direction: Vector3, clipping: ClippingPlane?): BrimEarHit?
 
     /** auto_generate(): [points] with the ears along the first layer's corners added. */
-    suspend fun generateBrimEars(points: List<BrimPoint>, maxAngle: Double, detectionRadius: Double, headDiameter: Double): List<BrimPoint>
+    suspend fun generateBrimEars(points: List<BrimPoint>, maxAngle: Double, detectionRadius: Double, headRadius: Double): List<BrimPoint>
 
     /** find_single(): the indexes of the ears that touch neither the first layer nor an ear that does. */
     suspend fun checkBrimEars(points: List<BrimPoint>): List<Int>

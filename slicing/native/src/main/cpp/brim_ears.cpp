@@ -28,6 +28,11 @@
 namespace orcinus::orca {
 namespace {
 
+// BRIM_EAR_RADIUS_MIN and BRIM_EAR_RADIUS_MAX of GLGizmoBrimEars.cpp.
+constexpr float brim_ear_radius_min = 0.1f;
+constexpr float brim_ear_radius_max = 100.f;
+
+
 using Slic3r::Transform3d;
 using Slic3r::Vec3d;
 
@@ -235,9 +240,10 @@ BrimEars begin_brim_ears(const std::vector<PlateObject>& plate, int index, int i
                                                           : config.opt_enum<BrimType>("brim_type");
         result.painted = brim_type == btPainted;
         result.detection_radius_max = detection_radius_max_of(current.first_layer);
-        // get_brim_default_radius(): sixteen first layer lines wide.
+        // get_brim_default_radius(): eight first layer lines, between BRIM_EAR_RADIUS_MIN and BRIM_EAR_RADIUS_MAX.
         const double nozzle_diameter = config.option<ConfigOptionFloats>("nozzle_diameter")->get_at(0);
-        result.default_head_diameter = config.get_abs_value("initial_layer_line_width", nozzle_diameter) * 16.0;
+        result.default_head_radius =
+            std::clamp(float(config.get_abs_value("initial_layer_line_width", nozzle_diameter) * 8.0), brim_ear_radius_min, brim_ear_radius_max);
         result.status = SceneStatus::success;
         return result;
     } catch (const std::exception& error) {
@@ -298,7 +304,7 @@ BrimEarHit hit_brim_ears(const std::vector<double>& origin, const std::vector<do
     return result;
 }
 
-std::vector<double> generate_brim_ears(const std::vector<double>& points, double max_angle, double detection_radius, double head_diameter)
+std::vector<double> generate_brim_ears(const std::vector<double>& points, double max_angle, double detection_radius, double head_radius)
 {
     using namespace Slic3r;
     const std::lock_guard<std::mutex> engine_lock(detail::engine().mutex);
@@ -311,7 +317,7 @@ std::vector<double> generate_brim_ears(const std::vector<double>& points, double
     const auto add_point = [&](const Point& p) {
         const Vec3d world_pos = {float(p.x() * SCALING_FACTOR), float(p.y() * SCALING_FACTOR), -0.0001};
         const Vec3d object_pos = trsf.inverse() * world_pos;
-        const BrimPoint point(object_pos.cast<float>(), float(head_diameter) / 2.f);
+        const BrimPoint point(object_pos.cast<float>(), float(head_radius));
         if (std::find(ears.begin(), ears.end(), point) == ears.end())
             ears.push_back(point);
     };

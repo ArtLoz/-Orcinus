@@ -2996,7 +2996,7 @@ void end_measure();
 // GLGizmoBrimEars opens on the copy instance of the object at index: the
 // first layer of its model parts less its negative volumes
 // (first_layer_slicer()), the detection radius the window allows
-// (get_detection_radius_max()), the head diameter of a new ear
+// (get_detection_radius_max()), the radius of a new ear
 // (get_brim_default_radius()), and whether the object's brim is "painted"
 // (the window warns that the ears take no effect otherwise); until
 // end_brim_ears().
@@ -3004,7 +3004,7 @@ struct BrimEars {
     SceneStatus status{SceneStatus::model_read_failed};
     std::string message;
     double detection_radius_max{100.0};
-    double default_head_diameter{0.0};
+    double default_head_radius{0.0};
     bool painted{false};
 };
 
@@ -3025,9 +3025,9 @@ BrimEarHit hit_brim_ears(const std::vector<double>& origin, const std::vector<do
 
 // auto_generate(): points (x, y, z and the radius of each, in the object's
 // coordinates) with ears added along the corners of the first layer sharper
-// than max_angle, its outline simplified within detection_radius,
-// head_diameter wide; a point there already is is left out.
-std::vector<double> generate_brim_ears(const std::vector<double>& points, double max_angle, double detection_radius, double head_diameter);
+// than max_angle, its outline simplified within detection_radius, of
+// head_radius; a point there already is is left out.
+std::vector<double> generate_brim_ears(const std::vector<double>& points, double max_angle, double detection_radius, double head_radius);
 
 // find_single(): the indexes of the ears among points that touch neither
 // the first layer nor an ear that does.

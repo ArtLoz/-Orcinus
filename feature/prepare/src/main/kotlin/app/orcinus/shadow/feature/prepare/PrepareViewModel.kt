@@ -713,7 +713,7 @@ class PrepareViewModel(
                             state.brimEars?.let { mode ->
                                 state.copy(
                                     // m_detection_radius stays as it was left; its slider and box keep to the object's maximum.
-                                    brimEars = mode.copy(setup = outcome.setup, headDiameter = mode.headDiameter ?: outcome.setup.defaultHeadDiameter),
+                                    brimEars = mode.copy(setup = outcome.setup, headRadius = mode.headRadius ?: outcome.setup.defaultHeadRadius),
                                 )
                             } ?: state
                         }
@@ -3063,13 +3063,13 @@ class PrepareViewModel(
         val copy = brimEarsTool.copyOf(plate.value)?.takeIf { state.value.canEditBrimEars } ?: return
         closeOtherTools()
         closeEmbossTools()
-        // The gizmo's head diameter, max angle and detection radius are as it was left.
+        // The gizmo's brim ear radius, max angle and detection radius are as it was left.
         val left = brimEarsLeft
         view.update {
             it.copy(
                 brimEars = BrimEarsMode(
                     copy,
-                    headDiameter = left?.headDiameter,
+                    headRadius = left?.headRadius,
                     maxAngle = left?.maxAngle ?: BrimEarsMode.MAX_ANGLE,
                     detectionRadius = left?.detectionRadius ?: BrimEarsMode.DETECTION_RADIUS,
                 ),
@@ -3118,20 +3118,20 @@ class PrepareViewModel(
     }
 
     /**
-     * "Head diameter" let go (apply_radius_change()): new ears take it, and
-     * the selected ears too, after the snapshot "Change point head diameter".
+     * "Brim ear radius" let go (apply_radius_change()): new ears take it, and
+     * the selected ears too, after the snapshot "Change brim ear radius".
      */
-    fun setBrimEarDiameter(diameter: Double) {
+    fun setBrimEarRadius(radius: Double) {
         val mode = view.value.brimEars ?: return
-        view.update { state -> state.brimEars?.let { state.copy(brimEars = it.copy(headDiameter = diameter)) } ?: state }
+        view.update { state -> state.brimEars?.let { state.copy(brimEars = it.copy(headRadius = radius)) } ?: state }
         if (mode.selected.isEmpty()) return
         val points = brimEarsOf(plate.value, mode) ?: return
-        brimEarsTool.commit(mode.copy.mesh, points.mapIndexed { index, point -> if (index in mode.selected) point.copy(radius = diameter / 2) else point })
+        brimEarsTool.commit(mode.copy.mesh, points.mapIndexed { index, point -> if (index in mode.selected) point.copy(radius = radius) else point })
     }
 
-    /** The head diameter's box (BBLDragFloat): the diameter new ears take, the selected ones keeping theirs. */
-    fun typeBrimEarDiameter(diameter: Double) {
-        view.update { state -> state.brimEars?.let { state.copy(brimEars = it.copy(headDiameter = diameter)) } ?: state }
+    /** The brim ear radius's box (BBLDragFloat): the radius new ears take, the selected ones keeping theirs. */
+    fun typeBrimEarRadius(radius: Double) {
+        view.update { state -> state.brimEars?.let { state.copy(brimEars = it.copy(headRadius = radius)) } ?: state }
     }
 
     fun setBrimEarMaxAngle(angle: Double) {
@@ -3145,10 +3145,10 @@ class PrepareViewModel(
     /** "Auto-generate" (auto_generate()): ears along the first layer's corners, after the snapshot "Auto generate brim ear". */
     fun generateBrimEars() {
         val mode = view.value.brimEars ?: return
-        val diameter = mode.headDiameter ?: return
+        val radius = mode.headRadius ?: return
         val points = brimEarsOf(plate.value, mode) ?: return
         viewModelScope.launch {
-            brimEarsTool.commit(mode.copy.mesh, brimEarsTool.generate(points, mode.maxAngle, mode.detectionRadius, diameter))
+            brimEarsTool.commit(mode.copy.mesh, brimEarsTool.generate(points, mode.maxAngle, mode.detectionRadius, radius))
         }
     }
 
@@ -3192,14 +3192,14 @@ class PrepareViewModel(
                 updateBrimEars { it.copy(hover = null) }
                 // If there is some selection, don't add new point and deselect everything instead.
                 if (mode.selected.isNotEmpty()) return updateBrimEars { it.copy(selected = emptySet()) }
-                val diameter = mode.headDiameter ?: return
+                val radius = mode.headRadius ?: return
                 val hit = brimEarsTool.hit(touch.origin, touch.direction, mode.clipping) ?: return
-                val ear = BrimPoint(hit.ear, diameter / 2)
+                val ear = BrimPoint(hit.ear, radius)
                 // add_point_to_cache(): an ear there already is is not added again.
                 if (ear !in points) brimEarsTool.commit(mode.copy.mesh, points + ear)
             }
             is BrimEarsTouch.Select -> points.getOrNull(touch.index)?.let { ear ->
-                updateBrimEars { it.copy(selected = setOf(touch.index), headDiameter = ear.radius * 2, held = null) }
+                updateBrimEars { it.copy(selected = setOf(touch.index), headRadius = ear.radius, held = null) }
             }
             is BrimEarsTouch.Drag -> {
                 val ear = points.getOrNull(touch.index) ?: return
@@ -3210,7 +3210,7 @@ class PrepareViewModel(
                     it.copy(
                         draft = points.mapIndexed { index, point -> if (index == touch.index) moved else point },
                         selected = setOf(touch.index),
-                        headDiameter = ear.radius * 2,
+                        headRadius = ear.radius,
                         held = touch.index,
                     )
                 }

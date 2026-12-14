@@ -292,7 +292,7 @@ private fun positionProperties(vertex: ToolpathsVertex): List<Pair<String, Strin
         orcaString("Jerk") to format("%.1f ", vertex.jerk) + mmPerSecond,
         orcaString("Flow rate") to if (vertex.extrusion) format("%.3f ", vertex.volumetricRate) + orcaString("mm³/s") else na,
         orcaString("Fan speed") to format("%.0f %%", vertex.fanSpeed),
-        orcaString("Temperature") to format("%.0f ", vertex.temperature) + orcaString("°C"),
+        orcaString("Temperature") to format("%.0f ", vertex.temperature) + orcaString("℃"),
         orcaString("Pressure Advance") to String.format(Locale.ROOT, "%.4f", vertex.pressureAdvance),
         orcaString("Time") to "${LegendFormat.dhms(vertex.estimatedTime)} (${String.format(Locale.ROOT, "%.3f", vertex.time)}s)",
     )

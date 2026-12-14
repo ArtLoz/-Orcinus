@@ -73,8 +73,8 @@ class EditBrimEarsUseCase(
     suspend fun hit(origin: Vector3, direction: Vector3, clipping: ClippingPlane?): BrimEarHit? = editor.hitBrimEars(origin, direction, clipping)
 
     /** auto_generate(): [points] with the ears along the first layer's corners added. */
-    suspend fun generate(points: List<BrimPoint>, maxAngle: Double, detectionRadius: Double, headDiameter: Double): List<BrimPoint> =
-        editor.generateBrimEars(points, maxAngle, detectionRadius, headDiameter)
+    suspend fun generate(points: List<BrimPoint>, maxAngle: Double, detectionRadius: Double, headRadius: Double): List<BrimPoint> =
+        editor.generateBrimEars(points, maxAngle, detectionRadius, headRadius)
 
     /** find_single(): the ears that touch neither the first layer nor an ear that does. */
     suspend fun invalid(points: List<BrimPoint>): List<Int> = editor.checkBrimEars(points)
