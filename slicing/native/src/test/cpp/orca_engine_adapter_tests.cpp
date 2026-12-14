@@ -9993,3 +9993,98 @@ TEST_CASE("Mixed filaments follow the physical ones, blend their colours and kee
     REQUIRE(orca::remove_filament(1).status == orca::SceneStatus::success);
     CHECK(orca::describe_presets().mixed_filaments.empty());
 }
+
+TEST_CASE("Texture displacement paints a layer onto the cube's top and bakes it into relief", "[Adapter][TextureDisplacement]")
+{
+    require_engine();
+    const orca::ProfileSelection profiles = k2_plus_profiles();
+    const orca::ModelInspection cube = orca::inspect_model({}, profiles, output_path("texture-cube.mesh"), {});
+    REQUIRE(cube.status == orca::SceneStatus::success);
+    std::vector<orca::PlateObject> plate = plate_of({}, matrix_of(cube));
+
+    // TextureLibrary: the shipped height maps, by name.
+    const std::vector<orca::TextureLibraryEntry> library = orca::texture_library();
+    REQUIRE(library.size() >= 40);
+    CHECK(library.front().name == "Bark");
+    CHECK_FALSE(library.front().user);
+
+    // add_texture_layer(): slot 0 on the library's first texture.
+    orca::TextureLayerEdit add;
+    add.kind = orca::TextureLayerEditKind::add;
+    const orca::TextureDisplacementState added = orca::edit_texture_displacement(plate.front(), add, profiles, output_path("texture-add"));
+    INFO(added.message);
+    REQUIRE(added.status == orca::SceneStatus::success);
+    REQUIRE(added.layers.size() == 1);
+    CHECK(added.layers.front().settings.slot == 0);
+    CHECK(added.layers.front().settings.name == "Bark");
+    CHECK(added.layers.front().settings.depth == Catch::Approx(0.4));
+    CHECK_FALSE(added.layers.front().painted);
+    CHECK(fs::exists(added.layers.front().image));
+    REQUIRE_FALSE(added.facets.empty());
+    plate.front().painted = added.facets;
+    // The painted file keeps the stack.
+    REQUIRE(orca::texture_displacement_state(plate.front(), profiles, output_path("texture-read")).layers.size() == 1);
+
+    // The layer's settings.
+    orca::TextureLayerEdit deeper;
+    deeper.kind = orca::TextureLayerEditKind::set_settings;
+    deeper.settings = added.layers.front().settings;
+    deeper.settings.depth = 1.0;
+    const orca::TextureDisplacementState set = orca::edit_texture_displacement(plate.front(), deeper, profiles, output_path("texture-set"));
+    REQUIRE(set.status == orca::SceneStatus::success);
+    CHECK(set.layers.front().settings.depth == Catch::Approx(1.0));
+    plate.front().painted = set.facets;
+
+    // The bucket fill paints the top face into the layer's mask.
+    orca::PaintPlacement placement;
+    placement.texture_slot = 0;
+    REQUIRE(orca::begin_painting(plate.front(), orca::PaintKind::texture_displacement, profiles, output_path("texture-paint"), placement).status ==
+            orca::SceneStatus::success);
+    orca::PaintStroke stroke;
+    const std::vector<double> center = matrix_of(cube);
+    stroke.origin[0] = center[12];
+    stroke.origin[1] = center[13];
+    stroke.origin[2] = 100.0;
+    stroke.direction[2] = -1.0;
+    stroke.state = 1;
+    stroke.tool = orca::PaintTool::bucket;
+    stroke.starts = true;
+    CHECK(orca::paint(stroke, output_path("texture-paint")).hit);
+    const orca::PaintingState closed = orca::end_painting();
+    REQUIRE(closed.status == orca::SceneStatus::success);
+    plate.front().painted = closed.facets;
+    const orca::TextureDisplacementState painted = orca::texture_displacement_state(plate.front(), profiles, output_path("texture-painted"));
+    REQUIRE(painted.layers.size() == 1);
+    CHECK(painted.layers.front().painted);
+    CHECK(painted.layers.front().settings.depth == Catch::Approx(1.0));
+
+    // The "Normal" view: the cube displaced as Bake would.
+    std::vector<int> told;
+    const orca::TextureDisplacementPreview preview =
+        orca::preview_texture_displacement(plate.front(), profiles, output_path("texture-preview"), [&told](const int percent) { told.push_back(percent); });
+    INFO(preview.message);
+    REQUIRE(preview.status == orca::SceneStatus::success);
+    REQUIRE(preview.meshes.size() == 1);
+    CHECK(preview.volumes.front() == 0);
+    CHECK(fs::exists(preview.meshes.front()));
+
+    // Bake: the top rises by the relief, the mask goes and the layer stays.
+    const orca::ImportedModels baked = orca::bake_texture_displacement(plate, 0, profiles, import_prefix("texture-baked"));
+    INFO(baked.message);
+    REQUIRE(baked.status == orca::SceneStatus::success);
+    CHECK_FALSE(baked.cancelled);
+    REQUIRE(baked.objects.size() == 1);
+    REQUIRE_FALSE(baked.objects.front().instances.empty());
+    CHECK(baked.objects.front().instances.front().size_z > 20.0 + 0.05);
+    CHECK(baked.objects.front().instances.front().size_z <= 21.0 + 1e-3);
+    const orca::PlateObject after = plate_object_of(baked.objects.front());
+    const orca::TextureDisplacementState left = orca::texture_displacement_state(after, profiles, output_path("texture-after"));
+    REQUIRE(left.layers.size() == 1);
+    CHECK_FALSE(left.layers.front().painted);
+
+    // remove_texture_layer()
+    orca::TextureLayerEdit remove;
+    remove.kind = orca::TextureLayerEditKind::remove;
+    remove.slot = 0;
+    CHECK(orca::edit_texture_displacement(after, remove, profiles, output_path("texture-remove")).layers.empty());
+}

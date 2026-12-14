@@ -127,6 +127,8 @@ val prepareOrcaAssets = tasks.register<PrepareOrcaAssets>("prepareOrcaAssets") {
         orcaResourcesDirectory.dir("handy_models").asFileTree.matching { include("*.drc", "*.3mf") },
         // The models of the Calibration menu (Plater::calib_*).
         orcaResourcesDirectory.dir("calib").asFileTree.matching { include("**/*.drc", "**/*.3mf") },
+        // TextureLibrary's shipped height maps (GLGizmoTextureDisplacement).
+        orcaResourcesDirectory.dir("textures/displacement").asFileTree.matching { include("*.png") },
         // The pictures PartPlate::render_logo() lays on a Bambu Lab plate: its
         // plate type's, the extruders' own areas and the calibration lines.
         orcaResourcesDirectory.dir("images").asFileTree.matching {

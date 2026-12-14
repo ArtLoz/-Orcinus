@@ -20,12 +20,19 @@
 #include <string>
 #include <vector>
 
+#include <sstream>
+
 #include <boost/log/trivial.hpp>
+#include <cereal/archives/binary.hpp>
+#include <cereal/types/utility.hpp>
+#include <cereal/types/vector.hpp>
+#include <cereal/types/string.hpp>
 
 #include "libslic3r/AABBMesh.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Polyline.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/TextureDisplacement.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/TriangleSelector.hpp"
 
@@ -161,11 +168,29 @@ bool deserialize_facets(const std::string& text, Slic3r::TriangleSelector::Trian
     return reader.bits(data.bitstream) && reader.bits(data.used_states);
 }
 
-/** The facets a volume is painted with, of each kind, in PaintKind's order. */
-using KindFacets = std::array<std::string, 4>;
+/**
+ * The facets a volume is painted with, of each kind, in PaintKind's order,
+ * the paint mask of each texture displacement layer slot in place of
+ * PaintKind::texture_displacement, and last the volume's texture displacement
+ * layers (texture_layers_text()).
+ */
+constexpr std::size_t TEXTURE_FACETS = static_cast<std::size_t>(PaintKind::texture_displacement);
+constexpr std::size_t FACET_KINDS = TEXTURE_FACETS + Slic3r::TEXTURE_DISPLACEMENT_MAX_LAYERS;
+constexpr std::size_t TEXTURE_LAYERS = FACET_KINDS;
+using KindFacets = std::array<std::string, FACET_KINDS + 1>;
 
-/** The names the facets of each kind go by, in PaintKind's order. */
-const char* const KIND_NAMES[] = {"supports", "seam", "color", "fuzzy_skin"};
+/** The names the facets of each kind go by, in KindFacets' order. */
+const char* const KIND_NAMES[] = {"supports", "seam", "color", "fuzzy_skin",
+                                  "texture_0", "texture_1", "texture_2", "texture_3",
+                                  "texture_4", "texture_5", "texture_6", "texture_7", "texture_layers"};
+static_assert(std::size(KIND_NAMES) == std::tuple_size<KindFacets>::value);
+
+/** Where the facets a session paints are kept in KindFacets. */
+std::size_t facets_index(const PaintKind kind, const int texture_slot)
+{
+    return kind == PaintKind::texture_displacement ? TEXTURE_FACETS + std::size_t(std::clamp(texture_slot, 0, int(Slic3r::TEXTURE_DISPLACEMENT_MAX_LAYERS) - 1))
+                                                   : static_cast<std::size_t>(kind);
+}
 
 /**
  * The painting of a volume as the app keeps it: the facets of each kind the
@@ -247,16 +272,64 @@ std::string write_painting(const std::string& painting, const std::string& path)
     return path;
 }
 
-/** The facets of a kind of the volume (GLGizmoPainterBase's subclasses each keep their own). */
+/** The facets of a kind of the volume (GLGizmoPainterBase's subclasses each keep their own), by KindFacets' index. */
 Slic3r::FacetsAnnotation& facets_of(Slic3r::ModelVolume& volume, const std::size_t kind)
 {
+    if (kind >= TEXTURE_FACETS && kind < FACET_KINDS) {
+        return volume.texture_displacement_facet(int(kind - TEXTURE_FACETS));
+    }
     switch (static_cast<PaintKind>(kind)) {
     case PaintKind::supports: return volume.supported_facets;
     case PaintKind::seam: return volume.seam_facets;
     case PaintKind::fuzzy_skin: return volume.fuzzy_skin_facets;
-    case PaintKind::color: break;
+    case PaintKind::color:
+    case PaintKind::texture_displacement: break;
     }
     return volume.mmu_segmentation_facets;
+}
+
+/**
+ * The texture displacement layers of a volume and the options of its stack
+ * (ModelVolume::texture_displacement_layers and texture_displacement_options)
+ * as the painting file keeps them: their cereal archive, as the desktop
+ * app's undo stack stores them, with each layer's image, written as
+ * hexadecimal; empty for a volume without layers.
+ */
+std::string texture_layers_text(const Slic3r::ModelVolume& volume)
+{
+    if (volume.texture_displacement_layers.empty()) {
+        return {};
+    }
+    std::ostringstream stream;
+    {
+        cereal::BinaryOutputArchive archive(stream);
+        archive(volume.texture_displacement_layers, volume.texture_displacement_options);
+    }
+    const std::string bytes = stream.str();
+    std::string text;
+    text.reserve(bytes.size() * 2);
+    for (const char byte : bytes) {
+        write_byte(text, static_cast<unsigned char>(byte));
+    }
+    return text;
+}
+
+bool read_texture_layers(const std::string& text, Slic3r::ModelVolume& volume)
+{
+    Reader reader{text};
+    std::string bytes;
+    bytes.reserve(text.size() / 2);
+    unsigned char byte = 0;
+    while (reader.byte(byte)) {
+        bytes.push_back(static_cast<char>(byte));
+    }
+    if (reader.at != text.size()) {
+        return false;
+    }
+    std::istringstream stream(bytes);
+    cereal::BinaryInputArchive archive(stream);
+    archive(volume.texture_displacement_layers, volume.texture_displacement_options);
+    return true;
 }
 
 const Slic3r::FacetsAnnotation& facets_of(const Slic3r::ModelVolume& volume, const std::size_t kind)
@@ -457,8 +530,9 @@ using Snapshot = std::vector<Slic3r::TriangleSelector::TriangleSplittingData>;
  */
 struct Session {
     bool open{false};
-    // What the session paints.
+    // What the session paints, and where in KindFacets its facets are kept.
     PaintKind kind{PaintKind::color};
+    std::size_t facets{static_cast<std::size_t>(PaintKind::color)};
     // The painting of every volume of the object (ModelObject::volumes), of
     // every kind, and the file it came in, which end_painting() hands back
     // while the volume's painting did not change; once it did, it is written
@@ -704,7 +778,16 @@ bool apply_painted_facets(Slic3r::ModelVolume& volume, const std::string& path)
         return false;
     }
     const KindFacets kinds = split_painting(painting);
-    for (std::size_t kind = 0; kind < kinds.size(); ++kind) {
+    if (!kinds[TEXTURE_LAYERS].empty()) {
+        try {
+            if (!read_texture_layers(kinds[TEXTURE_LAYERS], volume)) {
+                return false;
+            }
+        } catch (const std::exception&) {
+            return false;
+        }
+    }
+    for (std::size_t kind = 0; kind < FACET_KINDS; ++kind) {
         if (kinds[kind].empty()) {
             continue;
         }
@@ -742,12 +825,13 @@ bool facets_fit(const Slic3r::TriangleSelector::TriangleSplittingData& data, con
 std::string painted_facets_of(const Slic3r::ModelVolume& volume, const std::string& path)
 {
     KindFacets kinds;
-    for (std::size_t kind = 0; kind < kinds.size(); ++kind) {
+    for (std::size_t kind = 0; kind < FACET_KINDS; ++kind) {
         const Slic3r::FacetsAnnotation& facets = facets_of(volume, kind);
         if (!facets.empty()) {
             kinds[kind] = serialize(facets.get_data());
         }
     }
+    kinds[TEXTURE_LAYERS] = texture_layers_text(volume);
     return write_painting(join_painting(kinds), path);
 }
 
@@ -790,6 +874,7 @@ PaintingState begin_painting(
         Session& current = session();
         current = Session();
         current.kind = kind;
+        current.facets = facets_index(kind, placement.texture_slot);
         current.painting_prefix = mesh_prefix;
         // GLGizmoPainterBase's trafo matrices: the selected copy, or in the
         // assembly view its assemble transformation with the explosion's offsets.
@@ -831,7 +916,7 @@ PaintingState begin_painting(
             } else {
                 painted.world = loaded.instances[copy]->get_transformation().get_matrix() * volume.get_matrix();
             }
-            const std::string& kind_facets = current.painting.back()[static_cast<std::size_t>(kind)];
+            const std::string& kind_facets = current.painting.back()[current.facets];
             if (!kind_facets.empty()) {
                 Slic3r::TriangleSelector::TriangleSplittingData data;
                 if (!deserialize_facets(kind_facets, data)) {
@@ -1376,7 +1461,7 @@ PaintingState end_painting()
     try {
         for (PaintedVolume& volume : current.volumes) {
             volume.selector->garbage_collect();
-            std::string& painted = current.painting[volume.index][static_cast<std::size_t>(current.kind)];
+            std::string& painted = current.painting[volume.index][current.facets];
             const std::string before = painted;
             painted = serialized(volume.selector->serialize());
             if (painted != before) {

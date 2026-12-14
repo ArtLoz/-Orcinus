@@ -58,7 +58,7 @@ if ($Suite -contains 'orca_engine_adapter_tests' -or $Suite -contains 'fff_print
     $images = Get-ChildItem -LiteralPath (Join-Path $orcaResources 'images') -File |
         Where-Object { $_.Name -like 'bbl_bed_*.svg' -or $_.Name -eq 'orca_bed_pct_left.svg' -or $_.Name -like '*_extruder_only_area*.svg' -or $_.Name -eq 'bbl_cali_lines.svg' } |
         ForEach-Object { "images/$($_.Name)" }
-    & "$env:SystemRoot\System32\tar.exe" -cf $archive -C $orcaResources profiles profiles_template info flush printers handy_models calib @images
+    & "$env:SystemRoot\System32\tar.exe" -cf $archive -C $orcaResources profiles profiles_template info flush printers handy_models calib textures @images
     if ($LASTEXITCODE -ne 0) {
         throw 'Unable to archive the Orca resources'
     }

@@ -1126,6 +1126,10 @@ enum class PaintKind : std::int64_t {
     color = 2,
     // GLGizmoFuzzySkin: fuzzy_skin_facets, where the walls get fuzzy skin.
     fuzzy_skin = 3,
+    // GLGizmoTextureDisplacement: texture_displacement_facet(slot), where a
+    // texture layer displaces the surface; PaintPlacement::texture_slot says
+    // which layer's.
+    texture_displacement = 4,
 };
 
 // Which tool the finger paints with (GLGizmoPainterBase's ToolType and CursorType).
@@ -1222,6 +1226,9 @@ struct PaintPlacement {
     int instance{0};
     bool assembly_view{false};
     double explosion_ratio{1.0};
+    // The texture displacement layer whose paint mask PaintKind::texture_displacement
+    // paints (TextureDisplacementLayer::slot), 0 to TEXTURE_DISPLACEMENT_MAX_LAYERS - 1.
+    int texture_slot{0};
 };
 
 // Opens a painting session of a kind for the object, which paints every model
@@ -2104,6 +2111,154 @@ using DialogAnswers = std::vector<std::pair<std::string, bool>>;
 // and whether its compounds and compsolids split into objects; chosen is false
 // until the dialog was answered. The dialog's OK writes them into the app
 // configuration itself (through set_app_config_value()).
+// GLGizmoTextureDisplacement's settings of one texture layer
+// (TextureDisplacementLayer): the slot whose paint mask it displaces (the
+// stack folds the layers in slot order), its name, and how its height map is
+// mapped and how far it moves the surface. projection, tile_method and blend
+// are TextureProjectionMethod, TextureTileMethod and TextureBlendMode.
+struct TextureLayerSettings {
+    int slot{-1};
+    std::string name;
+    double depth{0.4};
+    double tile_size{12.5};
+    double rotation{0.0};
+    double midlevel{0.0};
+    double smoothing{0.0};
+    bool edge_fade{false};
+    double edge_fade_amount{0.5};
+    bool invert{false};
+    bool tile{true};
+    int tile_method{0};
+    int projection{0};
+    int blend{0};
+};
+
+// A texture layer as the tool shows it: its settings, its height map written
+// as a PNG file, whether some model part is painted with it, and whether its
+// image has colours (height_texture_has_color()).
+struct TextureLayerState {
+    TextureLayerSettings settings;
+    std::string image;
+    bool painted{false};
+    bool has_color{false};
+};
+
+// The texture displacement of an object (GLGizmoTextureDisplacement): the
+// layer stack of its first model part, in slot order; the default pipeline's
+// resolution (v2_refine_mm, 0 for automatic) and triangle budget
+// (v2_max_triangles_k, -1 for automatic) with what recommend_v2_resolution()
+// suggests; and the triangles of the painted parts (or of every part while
+// nothing is painted). After an edit, facets and part_facets are the painted
+// files of the object's own mesh and of each part, as PaintingState's.
+struct TextureDisplacementState {
+    SceneStatus status{SceneStatus::engine_not_ready};
+    std::string message;
+    std::vector<TextureLayerState> layers;
+    double refine_mm{0.0};
+    int budget_k{-1};
+    double recommended_refine_mm{0.0};
+    int recommended_budget_k{0};
+    int base_triangles{0};
+    std::string facets;
+    std::vector<std::string> part_facets;
+};
+
+// What an edit of the layer stack does, as the gizmo's controls do it:
+// add_texture_layer() with the texture at the path (the library's first
+// without one), remove_texture_layer() of the slot, swap_layer_slots() of
+// slot and other_slot (Move up / Move down), set_layer_texture() of the slot,
+// the settings of a layer, or the default pipeline's resolution and budget.
+enum class TextureLayerEditKind : std::int64_t {
+    add = 0,
+    remove = 1,
+    swap = 2,
+    set_texture = 3,
+    set_settings = 4,
+    set_quality = 5,
+};
+
+struct TextureLayerEdit {
+    TextureLayerEditKind kind{TextureLayerEditKind::add};
+    int slot{-1};
+    int other_slot{-1};
+    std::string texture;
+    TextureLayerSettings settings;
+    double refine_mm{0.0};
+    int budget_k{-1};
+};
+
+// The texture displacement of the object, its layers' images written into
+// files whose names start with output_prefix.
+TextureDisplacementState texture_displacement_state(const PlateObject& object, const ProfileSelection& profiles, const std::string& output_prefix);
+
+// The edit applied to the object's stack: the state after it, with the
+// object's painted files written anew.
+TextureDisplacementState edit_texture_displacement(
+    const PlateObject& object,
+    const TextureLayerEdit& edit,
+    const ProfileSelection& profiles,
+    const std::string& output_prefix
+);
+
+// The gizmo's "Normal" view: every painted model part displaced as Bake
+// would displace it (build_texture_displacement()), written as a mesh file
+// in the part's coordinates, with its volume (ModelObject::volumes).
+// progress is told the percentage done; cancel stops it (cancelled).
+struct TextureDisplacementPreview {
+    SceneStatus status{SceneStatus::engine_not_ready};
+    std::string message;
+    bool cancelled{false};
+    std::vector<std::string> meshes;
+    std::vector<int> volumes;
+};
+
+TextureDisplacementPreview preview_texture_displacement(
+    const PlateObject& object,
+    const ProfileSelection& profiles,
+    const std::string& output_prefix,
+    const std::function<void(int)>& progress = nullptr,
+    const std::function<bool()>& cancel = nullptr
+);
+
+struct ImportedModels;
+
+// GLGizmoTextureDisplacement::bake() and TextureDisplacementBakeJob: every
+// painted model part of the object at object_index displaced into real
+// geometry, its other painting carried over onto the new triangles and the
+// baked layers' paint taken off, the object resting on the bed; written as
+// import_model() writes objects. A bake that moves nothing changes nothing
+// (notices say why), and a cancelled one is cancelled. The triangle budget's
+// notice tells when it limited the detail.
+ImportedModels bake_texture_displacement(
+    const std::vector<PlateObject>& plate,
+    std::size_t object_index,
+    const ProfileSelection& profiles,
+    const std::string& output_prefix,
+    const std::function<void(int)>& progress = nullptr,
+    const std::function<bool()>& cancel = nullptr
+);
+
+// The preview or bake that runs stops at its next check. It returns at once.
+void cancel_texture_displacement();
+
+// TextureLibrary: the textures shipped in resources/textures/displacement,
+// then the user's own in <data_dir>/textures/displacement, each by name.
+struct TextureLibraryEntry {
+    std::string name;
+    std::string path;
+    bool user{false};
+};
+
+std::vector<TextureLibraryEntry> texture_library();
+
+// import_texture_to_library(): the image at source (PNG, JPG or BMP) saved
+// into the user's folder under name as a PNG the bake reads, grey for a grey
+// image; error says why it failed.
+TextureLibraryEntry import_texture_to_library(const std::string& source, const std::string& name, std::string& error);
+
+// remove_user_texture(): one of the user's own textures deleted.
+bool remove_user_texture(const std::string& path, std::string& error);
+
 // TextureFilamentKind of TextureImportDialog: a filament of the project, or
 // one the dialog adds when it is confirmed.
 enum class TextureFilamentKind : std::int64_t {
