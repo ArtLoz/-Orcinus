@@ -22,7 +22,9 @@
 #include <array>
 #include <cfloat>
 #include <cmath>
+#include <cstddef>
 #include <exception>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -88,6 +90,20 @@ jbooleanArray boolean_array(JNIEnv* env, const std::vector<jboolean>& values)
     jbooleanArray array = env->NewBooleanArray(static_cast<jsize>(values.size()));
     env->SetBooleanArrayRegion(array, 0, static_cast<jsize>(values.size()), values.data());
     return array;
+}
+
+libvgcode::Vec3 to_vec3(JNIEnv* env, jfloatArray values)
+{
+    libvgcode::Vec3 vector{};
+    env->GetFloatArrayRegion(values, 0, static_cast<jsize>(vector.size()), vector.data());
+    return vector;
+}
+
+// boost::hash_combine(), which GCodeViewer::shadow_casters_signature() folds its values with.
+template<typename T>
+void hash_combine(std::size_t& seed, const T& value)
+{
+    seed ^= std::hash<T>{}(value) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
 }
 
 // The view types whose legend is a colour range (GCodeViewer::render_legend()'s append_range()).
@@ -341,6 +357,95 @@ JNIEXPORT void JNICALL
 Java_app_orcinus_shadow_render_gcode_NativeToolpaths_setClippingPlane(JNIEnv*, jobject, jlong viewer, jfloat a, jfloat b, jfloat c, jfloat d)
 {
     viewer_of(viewer).set_clipping_plane({ a, b, c, d });
+}
+
+// GCodeViewer::load_as_gcode()'s m_paths_bounding_box: the box of the extrusions of the
+// editor's roles, min x, y, z then max x, y, z into bounds; its minimum is above its maximum
+// when there are none.
+JNIEXPORT void JNICALL
+Java_app_orcinus_shadow_render_gcode_NativeToolpaths_pathsBoundingBox(JNIEnv* env, jobject, jlong viewer, jfloatArray bounds)
+{
+    const libvgcode::AABox box = viewer_of(viewer).get_extrusion_bounding_box({
+        libvgcode::EGCodeExtrusionRole::Perimeter, libvgcode::EGCodeExtrusionRole::ExternalPerimeter, libvgcode::EGCodeExtrusionRole::OverhangPerimeter,
+        libvgcode::EGCodeExtrusionRole::InternalInfill, libvgcode::EGCodeExtrusionRole::SolidInfill, libvgcode::EGCodeExtrusionRole::TopSolidInfill,
+        libvgcode::EGCodeExtrusionRole::Ironing, libvgcode::EGCodeExtrusionRole::BridgeInfill, libvgcode::EGCodeExtrusionRole::GapFill,
+        libvgcode::EGCodeExtrusionRole::Skirt, libvgcode::EGCodeExtrusionRole::SupportMaterial, libvgcode::EGCodeExtrusionRole::SupportMaterialInterface,
+        libvgcode::EGCodeExtrusionRole::WipeTower,
+        // ORCA
+        libvgcode::EGCodeExtrusionRole::BottomSurface, libvgcode::EGCodeExtrusionRole::InternalBridgeInfill, libvgcode::EGCodeExtrusionRole::Brim,
+        libvgcode::EGCodeExtrusionRole::SupportTransition, libvgcode::EGCodeExtrusionRole::Mixed
+    });
+    const std::array<float, 6> values{ box[0][0], box[0][1], box[0][2], box[1][0], box[1][1], box[1][2] };
+    env->SetFloatArrayRegion(bounds, 0, static_cast<jsize>(values.size()), values.data());
+}
+
+// GCodeViewer::shadow_casters_signature(): changes whenever the toolpaths casting shadows do,
+// with the paths' box and the section's plane, which the app keeps, and the segments' budget
+// (setSegmentBudget()), every n-th of which cast too.
+JNIEXPORT jlong JNICALL
+Java_app_orcinus_shadow_render_gcode_NativeToolpaths_shadowCastersSignature(JNIEnv* env, jobject, jlong viewer, jfloatArray paths_bounds, jfloatArray clipping_plane, jint budget)
+{
+    const libvgcode::Viewer& source = viewer_of(viewer);
+    std::size_t hash = source.get_vertices_count();
+    const libvgcode::Interval& visible = source.get_view_visible_range();
+    const libvgcode::Interval& layers = source.get_layers_view_range();
+    for (std::size_t value : { std::size_t(visible[0]), std::size_t(visible[1]), std::size_t(layers[0]), std::size_t(layers[1]) })
+        hash_combine(hash, value);
+    std::array<float, 6> bounds{};
+    env->GetFloatArrayRegion(paths_bounds, 0, static_cast<jsize>(bounds.size()), bounds.data());
+    for (float value : bounds)
+        hash_combine(hash, static_cast<double>(value));
+    hash_combine(hash, source.is_top_layer_only_view_range());
+    for (std::size_t i = 0; i < libvgcode::GCODE_EXTRUSION_ROLES_COUNT; ++i)
+        hash_combine(hash, source.is_extrusion_role_visible(libvgcode::EGCodeExtrusionRole(i)));
+    hash_combine(hash, source.is_option_visible(libvgcode::EOptionType::Travels));
+    hash_combine(hash, source.is_option_visible(libvgcode::EOptionType::Wipes));
+    std::array<float, 4> plane{};
+    env->GetFloatArrayRegion(clipping_plane, 0, static_cast<jsize>(plane.size()), plane.data());
+    for (float value : plane)
+        hash_combine(hash, value);
+    hash_combine(hash, static_cast<int>(budget));
+    return static_cast<jlong>(hash);
+}
+
+// GCodeViewer::render_shadow_casters(): the toolpaths as the light sees them, depth only,
+// into the shadow map the caller has bound, with its state.
+JNIEXPORT void JNICALL
+Java_app_orcinus_shadow_render_gcode_NativeToolpaths_renderShadowCasters(JNIEnv* env, jobject, jlong viewer, jfloatArray view, jfloatArray projection, jfloatArray light_position)
+{
+    try {
+        viewer_of(viewer).render_shadow_casters(to_matrix(env, view), to_matrix(env, projection), to_vec3(env, light_position));
+    } catch (const std::exception& error) {
+        __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, "Unable to draw the toolpaths' shadows: %s", error.what());
+    }
+}
+
+// GCodeViewer::set_shadow_map(): the shadow map the toolpaths sample, in the given texture unit.
+JNIEXPORT void JNICALL
+Java_app_orcinus_shadow_render_gcode_NativeToolpaths_setShadowMap(JNIEnv* env, jobject, jlong viewer, jint texture_unit, jfloatArray light_view_projection, jfloat intensity, jfloat texel_size)
+{
+    viewer_of(viewer).set_shadow_map(texture_unit, to_matrix(env, light_view_projection), intensity, texel_size);
+}
+
+// GCodeViewer::set_tone()
+JNIEXPORT void JNICALL
+Java_app_orcinus_shadow_render_gcode_NativeToolpaths_setTone(JNIEnv*, jobject, jlong viewer, jfloat exposure, jfloat saturation)
+{
+    viewer_of(viewer).set_tone(exposure, saturation);
+}
+
+// GCodeViewer::set_light_top_dir()
+JNIEXPORT void JNICALL
+Java_app_orcinus_shadow_render_gcode_NativeToolpaths_setLightTopDir(JNIEnv* env, jobject, jlong viewer, jfloatArray direction)
+{
+    viewer_of(viewer).set_light_top_dir(to_vec3(env, direction));
+}
+
+// GCodeViewer::set_gloss()
+JNIEXPORT void JNICALL
+Java_app_orcinus_shadow_render_gcode_NativeToolpaths_setGloss(JNIEnv*, jobject, jlong viewer, jboolean gloss)
+{
+    viewer_of(viewer).set_gloss(gloss == JNI_TRUE);
 }
 
 JNIEXPORT void JNICALL

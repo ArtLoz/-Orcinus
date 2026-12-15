@@ -14,21 +14,21 @@ use it as it is:
   precision.
 - The shaded vertices of a whole print may not fit the memory a phone has
   left, and the print vanishes from the frame: a tile-based GPU keeps every
-  vertex shaded in a render pass. The segments are drawn 131072 a pass,
-  glFlush() ending each.
+  vertex shaded in a render pass. The segments, and the shadow casters of the
+  realistic view, are drawn 131072 a pass, glFlush() ending each.
 - A phone draws a print of millions of segments a frame a second.
   Viewer::set_segments_stride() draws every n-th of the segments shown,
-  which the app does while the camera moves, and
+  and of the shadow casters, which the app does while the camera moves, and
   get_enabled_segments_count() says how many are shown.
 
 Applied by engine/CMakeLists.txt to a copy of src/libvgcode in the build tree;
 the submodule is not modified. Remove it once upstream has these fixes.
 
 diff --git a/include/Viewer.hpp b/include/Viewer.hpp
-index 7343f75..ebcbbe4 100644
+index 7343f75..5c4df44 100644
 --- a/include/Viewer.hpp
 +++ b/include/Viewer.hpp
-@@ -453,6 +453,15 @@ public:
+@@ -453,6 +453,16 @@ public:
      // Return the size of the used gpu memory, in bytes
      //
      size_t get_used_gpu_memory() const;
@@ -37,15 +37,16 @@ index 7343f75..ebcbbe4 100644
 +    //
 +    size_t get_enabled_segments_count() const;
 +    //
-+    // Draw only every stride-th of the segments shown, 1 for every one, so a
-+    // print of millions of segments can be turned on a phone; OpenGL ES only.
++    // Draw only every stride-th of the segments shown, and of the shadow
++    // casters, 1 for every one, so a print of millions of segments can be
++    // turned on a phone; OpenGL ES only.
 +    //
 +    void set_segments_stride(uint32_t stride);
  
  #if VGCODE_ENABLE_COG_AND_TOOL_MARKERS
      //
 diff --git a/src/ShadersES.hpp b/src/ShadersES.hpp
-index b4983cc..b8e6aff 100644
+index b4983cc..3c21e3b 100644
 --- a/src/ShadersES.hpp
 +++ b/src/ShadersES.hpp
 @@ -12,7 +12,8 @@ namespace libvgcode {
@@ -87,7 +88,26 @@ index b4983cc..b8e6aff 100644
  "const vec3 UP = vec3(0, 0, 1);\n"
  "const int CORNERS[6] = int[](0, 1, 2, 0, 2, 3);\n"
  "uniform mat4 view_matrix;\n"
-@@ -322,13 +327,13 @@ static const char* Segments_Fragment_Shader_ES =
+@@ -241,6 +246,8 @@ static const char* Segments_Shadow_Caster_Vertex_Shader_ES =
+ "uniform usampler2D segment_index_tex;\n"
+ "uniform bool reverse_order;\n"
+ "uniform int instances_count;\n"
++"uniform int instance_offset;\n"
++"uniform int instance_stride;\n"
+ "out vec3 world_position;\n"
+ "uniform sampler2D color_tex;\n"
+ "flat out float alpha;\n"
+@@ -256,7 +263,8 @@ static const char* Segments_Shadow_Caster_Vertex_Shader_ES =
+ "void main() {\n"
+ "  int segment = gl_VertexID / 6;\n"
+ "  int corner = CORNERS[gl_VertexID - 6 * segment];\n"
+-"  int instance = reverse_order ? instances_count - 1 - segment : segment;\n"
++"  int sample_id = (segment + instance_offset) * instance_stride;\n"
++"  int instance = reverse_order ? instances_count - 1 - sample_id : sample_id;\n"
+ "  int id_a = int(texelFetch(segment_index_tex, tex_coord_u(segment_index_tex, instance), 0).r);\n"
+ "  alpha = texelFetch(color_tex, tex_coord(color_tex, id_a), 0).a;\n"
+ "  segment_id = id_a;\n"
+@@ -322,13 +330,13 @@ static const char* Segments_Fragment_Shader_ES =
  // passes in each mode is decided in GLCanvas3D::_render_gcode, not here.
  "uniform float exposure;\n"
  "uniform float saturation;\n"
@@ -104,7 +124,7 @@ index b4983cc..b8e6aff 100644
  "const vec3 UP = vec3(0, 0, 1);\n"
  "const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);\n"
  // ORCA: in realistic view every filament is glossy, with an untinted highlight a translucent one's opacity does not dim
-@@ -363,7 +368,7 @@ static const char* Segments_Fragment_Shader_ES =
+@@ -363,7 +371,7 @@ static const char* Segments_Fragment_Shader_ES =
  "  }\n"
  "  return 1.0 - shadow_intensity * (sum / 25.0);\n"
  "}\n"
@@ -113,7 +133,7 @@ index b4983cc..b8e6aff 100644
  "  ivec2 tex_size = textureSize(sampler, 0);\n"
  "  return texelFetch(sampler, (tex_size.y == 1) ? ivec2(id, 0) : ivec2(id % tex_size.x, id / tex_size.x), 0);\n"
  "}\n"
-@@ -461,7 +466,8 @@ static const char* Segments_Fragment_Shader_ES =
+@@ -461,7 +469,8 @@ static const char* Segments_Fragment_Shader_ES =
  
  static const char* Options_Vertex_Shader_ES =
  "#version 300 es\n"
@@ -145,7 +165,7 @@ index f61cd07..489b2cd 100644
  Vec3 Viewer::get_cog_position() const
  {
 diff --git a/src/ViewerImpl.cpp b/src/ViewerImpl.cpp
-index 7908fbe..1b3af41 100644
+index 7908fbe..96c4abf 100644
 --- a/src/ViewerImpl.cpp
 +++ b/src/ViewerImpl.cpp
 @@ -783,6 +783,10 @@ void ViewerImpl::SegmentsUniforms::init(unsigned int shader_id)
@@ -159,17 +179,21 @@ index 7908fbe..1b3af41 100644
      // ORCA: section view
      clipping_plane         = glGetUniformLocation(shader_id, "clipping_plane");
  }
-@@ -2317,7 +2321,22 @@ void ViewerImpl::render_segments(const Mat4x4& view_matrix, const Mat4x4& projec
+@@ -2316,15 +2320,42 @@ void ViewerImpl::render_segments(const Mat4x4& view_matrix, const Mat4x4& projec
+             return;
          glsafe(glUniform1i(uni.instances_count, static_cast<int>(count)));
          glsafe(glUniform1i(uni.first_instance, static_cast<int>(first)));
++#ifdef ENABLE_OPENGL_ES
++        // Every m_segments_stride-th segment, and a batch a render pass: a tile-based GPU
++        // keeps every segment of a pass in memory until the pass ends, so a print of
++        // millions of them fits a phone's memory however full it is. The shadow casters
++        // are drawn so too.
++        static constexpr size_t SEGMENTS_PER_PASS = 131072;
++        const size_t drawn = (count + m_segments_stride - 1) / m_segments_stride;
++        glsafe(glUniform1i(uni.instance_stride, static_cast<int>(m_segments_stride)));
++#endif // ENABLE_OPENGL_ES
          if (!m_rendering_shadow_casters) {
 +#ifdef ENABLE_OPENGL_ES
-+            // Every m_segments_stride-th segment, and a batch a render pass: a tile-based GPU
-+            // keeps every segment of a pass in memory until the pass ends, so a print of
-+            // millions of them fits a phone's memory however full it is.
-+            static constexpr size_t SEGMENTS_PER_PASS = 131072;
-+            const size_t drawn = (count + m_segments_stride - 1) / m_segments_stride;
-+            glsafe(glUniform1i(uni.instance_stride, static_cast<int>(m_segments_stride)));
 +            for (size_t offset = 0; offset < drawn; offset += SEGMENTS_PER_PASS) {
 +                if (offset > 0)
 +                    glsafe(glFlush());
@@ -182,6 +206,22 @@ index 7908fbe..1b3af41 100644
              return;
          }
          // ORCA: realistic view. 6 vertices per caster ribbon.
+         int curr_vertex_array = 0;
+         glsafe(glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &curr_vertex_array));
+         glsafe(glBindVertexArray(m_segments_caster_vao_id));
++#ifdef ENABLE_OPENGL_ES
++        for (size_t offset = 0; offset < drawn; offset += SEGMENTS_PER_PASS) {
++            if (offset > 0)
++                glsafe(glFlush());
++            glsafe(glUniform1i(uni.instance_offset, static_cast<int>(offset)));
++            glsafe(glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(6 * std::min(SEGMENTS_PER_PASS, drawn - offset))));
++        }
++#else
+         glsafe(glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(6 * count)));
++#endif // ENABLE_OPENGL_ES
+         glsafe(glBindVertexArray(curr_vertex_array));
+     };
+ 
 diff --git a/src/ViewerImpl.hpp b/src/ViewerImpl.hpp
 index d9394d7..ad1813f 100644
 --- a/src/ViewerImpl.hpp

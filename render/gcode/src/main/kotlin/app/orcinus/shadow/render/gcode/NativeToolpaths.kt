@@ -54,6 +54,31 @@ internal object NativeToolpaths {
     /** Viewer::set_clipping_plane(): cuts away where a·x + b·y + c·z + d < 0; (0, 0, 0, 1) keeps all. */
     external fun setClippingPlane(viewer: Long, a: Float, b: Float, c: Float, d: Float)
 
+    /** GCodeViewer's m_paths_bounding_box: [bounds] receives min x, y, z then max x, y, z, the minimum above the maximum for none. */
+    external fun pathsBoundingBox(viewer: Long, bounds: FloatArray)
+
+    /**
+     * GCodeViewer::shadow_casters_signature() with the [pathsBounds] of
+     * [pathsBoundingBox], the plane of [setClippingPlane] (a, b, c, d) and
+     * the budget of [setSegmentBudget].
+     */
+    external fun shadowCastersSignature(viewer: Long, pathsBounds: FloatArray, clippingPlane: FloatArray, budget: Int): Long
+
+    /** On the GL thread: the depth of the toolpaths seen from the light, column-major matrices, into the bound shadow map. */
+    external fun renderShadowCasters(viewer: Long, view: FloatArray, projection: FloatArray, lightPosition: FloatArray)
+
+    /** Viewer::set_shadow_map(): the map the toolpaths sample in [textureUnit]; an [intensity] of 0 samples none. */
+    external fun setShadowMap(viewer: Long, textureUnit: Int, lightViewProjection: FloatArray, intensity: Float, texelSize: Float)
+
+    /** Viewer::set_tone(): 1 and 1 change nothing. */
+    external fun setTone(viewer: Long, exposure: Float, saturation: Float)
+
+    /** Viewer::set_light_top_dir(): the direction to the top light in eye space, x, y, z. */
+    external fun setLightTopDir(viewer: Long, direction: FloatArray)
+
+    /** Viewer::set_gloss(): the untinted highlight of the filaments. */
+    external fun setGloss(viewer: Long, gloss: Boolean)
+
     /** libvgcode::EGCodeExtrusionRole. */
     external fun toggleExtrusionRoleVisibility(viewer: Long, role: Int)
 

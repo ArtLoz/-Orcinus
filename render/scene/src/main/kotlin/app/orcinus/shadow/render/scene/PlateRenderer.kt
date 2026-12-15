@@ -8,6 +8,7 @@ import app.orcinus.shadow.core.model.BedLogoKind
 import app.orcinus.shadow.core.model.BuildVolumeShape
 import app.orcinus.shadow.core.model.ColorRgba
 import app.orcinus.shadow.core.model.Point2
+import app.orcinus.shadow.core.model.ShadowMode
 import app.orcinus.shadow.render.scene.gl.GlDepthTarget
 import app.orcinus.shadow.render.scene.gl.GlOffscreenFrame
 import app.orcinus.shadow.render.scene.gl.GlProgram
@@ -15,12 +16,15 @@ import app.orcinus.shadow.render.scene.gl.GlTexture
 import app.orcinus.shadow.render.scene.gl.GlVertexArray
 import app.orcinus.shadow.render.scene.math.Affine3
 import app.orcinus.shadow.render.scene.math.Box3
+import app.orcinus.shadow.render.scene.math.Matrix4
 import app.orcinus.shadow.render.scene.math.Vec3
 import javax.microedition.khronos.egl.EGLConfig
 import kotlin.math.PI
 import kotlin.math.abs
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 
 /** What one frame shows from where: computed on the main thread from the camera. */
@@ -69,16 +73,26 @@ internal class SceneFrame(
     val overhangNormalZ: Float? = null,
     /** The canvas's "Outline" (show_outline): the selected volumes are drawn with their silhouettes. */
     val outline: Boolean = false,
+    /**
+     * GLCanvas3D::_is_realistic_view_enabled(): the realistic view, which casts
+     * the shadows of [shadows] and lights the scene by their light, and in
+     * which a translucent filament catches a highlight (translucent_gloss).
+     */
+    val realistic: Boolean = false,
     /** The realistic view with "Phong shading" (opengl_realistic_mode and opengl_realistic_phong): the volumes take the phong shader. */
     val phong: Boolean = false,
-    /** The realistic view with "Shadows" (opengl_phong_basic_plate_shadows) on the Prepare page: the objects cast shadows on the plate. */
-    val shadows: Boolean = false,
+    /** "Shadows" (opengl_realistic_shadows, GLCanvas3D::_shadow_mode()), which the realistic view alone applies. */
+    val shadows: ShadowMode = ShadowMode.OFF,
     /** The sequential printing's clearances while the plate's validation fails (GLCanvas3D::_render_sequential_clearance()). */
     val clearance: SceneClearance? = null,
     /** The height range the object list edits (Selection::render_sidebar_layers_hints()). */
     val layerRangeHint: LayerRangeHint? = null,
-    /** The realistic view with "SSAO ambient occlusion" (opengl_phong_ssao): the frame goes through the SSAO pass. */
+    /** The realistic view with "SSAO ambient occlusion" (GLCanvas3D::_is_ssao_enabled()): the frame goes through the SSAO pass. */
     val ssao: Boolean = false,
+    /** opengl_phong_ssao as it is, whatever the view: the objects' shaders' enable_ssao. */
+    val ssaoSetting: Boolean = false,
+    /** The realistic view with "Glossy toolpaths" (opengl_realistic_gloss): GCodeViewer::set_gloss(). */
+    val gloss: Boolean = false,
     /**
      * The cut gizmo's colour clip plane (GLVolumeCollection::set_color_clip_plane):
      * -normal and offset; the objects are drawn in the colour of the upper part
@@ -258,6 +272,18 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
     private var clearanceArrays: Pair<SceneClearance, List<GlVertexArray>>? = null
     /** GLCanvas3D::m_plate_shadow_mask, with the build volume it was made for (m_plate_shadow_mask_key). */
     private var shadowMask: Pair<PrintVolume, GlVertexArray>? = null
+    /** GLCanvas3D::m_shadow_map_texture_id, m_shadow_map_fbo and m_shadow_map_size: the realistic view's depth shadow map. */
+    private var shadowMapTexture = 0
+    private var shadowMapFramebuffer = 0
+    private var shadowMapSize = 0
+    /** m_shadow_map_valid: the map holds this frame's casters. */
+    private var shadowMapValid = false
+    /** m_shadow_map_key: the casters and the light's frustum a static light's map was drawn for, 0 for none. */
+    private var shadowMapKey = 0L
+    /** m_shadow_light_vp: the light's projection times its view, column-major. */
+    private var shadowLightVp = IDENTITY
+    /** m_shadow_plate_bounds: the plate area a shadow can reach, min x, min y, max x, max y. */
+    private val shadowPlateBounds = FloatArray(4)
     /** LayersEditing::m_layers_texture and m_z_texture_id, with what it was generated from. */
     private var layerTexture: LayerHeightTexture? = null
     private var layerTextureId = 0
@@ -335,6 +361,11 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
         outlineDepth = null
         screenQuad = null
         shadowMask = null
+        shadowMapTexture = 0
+        shadowMapFramebuffer = 0
+        shadowMapSize = 0
+        shadowMapValid = false
+        shadowMapKey = 0L
         clearanceArrays = null
         layerTextureId = 0
         layerTextureOf = null
@@ -396,12 +427,15 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
      * GLCanvas3D::_render_gcode_translucent(), after the SSAO pass: what the
      * layer left see-through, then the tool marker, which renderScene() leaves
      * for after it, as its depth would hide what is behind it
-     * (GCodeViewer::render_translucent_toolpaths()).
+     * (GCodeViewer::render_translucent_toolpaths()), with the shadow map
+     * bound as for the opaque toolpaths.
      */
     private fun renderTranslucent(programs: Programs, frame: SceneFrame) {
         val layer = layer?.takeIf { it.hasTranslucent() } ?: return
+        bindShadowMap(true)
         layer.drawTranslucent(frame.view.toFloatArray(), frame.projection)
         renderToolMarker(programs.gouraudLight, frame)
+        bindShadowMap(false)
     }
 
     /** The frame drawn off screen at the view's size, made again when the view changes size. */
@@ -429,34 +463,12 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
 
     /**
      * GLCanvas3D::_render_ssao_pass(): the frame's colour and depth as they
-     * are, the stencil marking the plate where it is seen, and the frame
-     * drawn again through the ssao shader everywhere else.
+     * are, and the frame drawn again through the ssao shader, which finds the
+     * surfaces' normals from the depth.
      */
     private fun renderSsao(programs: Programs, frame: SceneFrame, target: GlOffscreenFrame) {
-        GLES30.glDisable(GLES30.GL_BLEND)
-        // Build stencil mask for bed/plate and apply SSAO only outside this mask.
-        GLES30.glEnable(GLES30.GL_STENCIL_TEST)
-        GLES30.glStencilMask(0xFF)
-        GLES30.glClearStencil(0)
-        GLES30.glClear(GLES30.GL_STENCIL_BUFFER_BIT)
-        GLES30.glStencilFunc(GLES30.GL_ALWAYS, 1, 0xFF)
-        GLES30.glStencilOp(GLES30.GL_KEEP, GLES30.GL_KEEP, GLES30.GL_REPLACE)
-        // Mark only visible plate pixels (do not exclude objects in front of plate).
-        GLES30.glEnable(GLES30.GL_DEPTH_TEST)
-        GLES30.glDepthMask(false)
-        GLES30.glDepthFunc(GLES30.GL_LEQUAL)
-        GLES30.glColorMask(false, false, false, false)
-        plateMask()?.let { mask ->
-            programs.flat.use()
-            programs.flat.setMatrix4("projection_matrix", frame.projection)
-            programs.flat.setMatrix4("view_model_matrix", frame.view.toFloatArray())
-            mask.draw()
-        }
-        GLES30.glColorMask(true, true, true, true)
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
-        GLES30.glStencilMask(0x00)
-        GLES30.glStencilFunc(GLES30.GL_NOTEQUAL, 1, 0xFF)
-        GLES30.glStencilOp(GLES30.GL_KEEP, GLES30.GL_KEEP, GLES30.GL_KEEP)
+        GLES30.glDisable(GLES30.GL_BLEND)
 
         val program = programs.ssao
         program.use()
@@ -465,8 +477,15 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
         program.setInt("color_texture", 0)
         program.setInt("depth_texture", 1)
         program.setVec2("inv_tex_size", 1f / target.width, 1f / target.height)
-        program.setFloat("z_near", frame.nearZ)
         program.setFloat("z_far", frame.farZ)
+        // The shader reconstructs the surface normal from the depth buffer, there being no normal
+        // target to read: it unprojects a pixel back into view space, then measures the result
+        // against world +Z expressed in view space to tell a top surface from a wall.
+        Matrix4.inverse(DoubleArray(16) { frame.projection[it].toDouble() })?.let { inverse ->
+            program.setMatrix4("inv_projection_matrix", FloatArray(16) { inverse[it].toFloat() })
+        }
+        val upView = Vec3(frame.view[0, 2], frame.view[1, 2], frame.view[2, 2]).normalized()
+        program.setVec3("up_view", upView.x.toFloat(), upView.y.toFloat(), upView.z.toFloat())
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, target.texture)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
@@ -475,11 +494,6 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
-
-        GLES30.glDisable(GLES30.GL_STENCIL_TEST)
-        GLES30.glStencilMask(0xFF)
-        GLES30.glDepthMask(true)
-        GLES30.glDepthFunc(GLES30.GL_LESS)
     }
 
     /** The frame drawn off screen, put on the view as it is when no FXAA pass draws it. */
@@ -498,14 +512,10 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
     }
 
     /**
-     * The current plate's build volume at z = 0, which the shadows and the
-     * SSAO pass mark in the stencil (m_plate_shadow_mask, made again for
-     * another build volume as its key tells).
-     */
-    /**
-     * _render_cast_shadows_on_plate()'s mask of the plate: the build volume's
-     * rectangle, or its circle as a fan of 64 triangles; no mask, and so no
-     * shadow, for another shape.
+     * _render_shadows()' mask of the plate (m_plate_shadow_mask, made again
+     * for another build volume as m_plate_shadow_mask_key tells): the current
+     * plate's build volume at z = 0, its rectangle, or its circle as a fan of
+     * 64 triangles; no mask, and so no shadow on the plate, for another shape.
      */
     private fun plateMask(): GlVertexArray? {
         val volume = currentPrintVolume() ?: return null
@@ -581,6 +591,11 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
         // GLCanvas3D::_render_background() draws one colour for the 3D view.
         GLES30.glClearColor(frame.background[0], frame.background[1], frame.background[2], frame.background[3])
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
+        // GLCanvas3D::_render_scene(): the shadow map is invalidated each frame; the 3D view and
+        // the preview rebuild it, so the assembly view never samples a stale map.
+        shadowMapValid = false
+        // The toolpaths the shadow pass casts are those the layer then draws.
+        layer?.prepare(frame.view.toFloatArray(), frame.projection)
 
         val bottom = !frame.lookingDownward
         val plates = plates
@@ -600,11 +615,12 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
             }
             GLES30.glDisable(GLES30.GL_DEPTH_TEST)
         }
-        if (frame.shadows) renderCastShadows(programs.flat, frame)
+        // GLCanvas3D::_render_scene(): the shadows after the plates, in the 3D view and the preview alone.
+        if (!frame.assembly) renderShadows(programs, frame)
         // GLCanvas3D::_render() for the preview: the G-code after the bed,
         // GCodeViewer::render() drawing its shells before the toolpaths.
         renderShells(programs.gouraudLight, frame)
-        layer?.draw(frame.view.toFloatArray(), frame.projection)
+        renderGcode(frame)
         // GCodeViewer::render(): the marker writes depth, which would hide the translucent toolpaths behind it.
         if (layer?.hasTranslucent() != true) renderToolMarker(programs.gouraudLight, frame)
         // GLCanvas3D::_render_objects(): "phong" in the realistic view with Phong shading, "gouraud" otherwise.
@@ -974,77 +990,384 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
     }
 
     /**
-     * GLCanvas3D::_render_cast_shadows_on_plate(): the stencil marks the
-     * current plate's build volume, then every printable model part flattened
-     * onto it along a light that turns with the view, and the marked pixels
-     * are darkened over the whole view.
+     * GLCanvas3D::_render_shadows(): in the realistic view with shadows, the
+     * depth of the shadow casters as the light sees them, into a map fitted
+     * to them and to their shadow on the plate, which the objects and the
+     * toolpaths sample for their own shadows; then the current plate drawn as
+     * a receiver of the same map, darkened where the light is occluded. The
+     * casters are the printable model parts but the wipe tower or, on the
+     * Preview page once sliced, the toolpaths. A static light keeps the map
+     * until its frustum or the casters change.
      */
-    private fun renderCastShadows(program: GlProgram, frame: SceneFrame) {
-        val volumes = objects.filter { it.printable && !it.modifier && !it.overlay && it.index != WIPE_TOWER_INDEX }
-        if (volumes.isEmpty()) return
+    private fun renderShadows(programs: Programs, frame: SceneFrame) {
+        if (!frame.realistic) return
+        val mode = frame.shadows
+        if (mode == ShadowMode.OFF) return
 
-        // Fixed light direction (pointing downward at an angle), defined in eye space and turned to world space
-        // with the inverse view rotation.
-        val toLight = (frame.view.linearRow(0) * LIGHT_DIR_EYE.x + frame.view.linearRow(1) * LIGHT_DIR_EYE.y + frame.view.linearRow(2) * LIGHT_DIR_EYE.z).normalized()
-        val ray = -toLight
-        if (abs(ray.z) < 1e-6) return
-        // Shadow projection matrix - flattens geometry onto Z=0 plane along light direction, with a bias against acne.
-        val shadowProjection = Affine3.fromRows(
-            doubleArrayOf(1.0, 0.0, -ray.x / ray.z, 0.0),
-            doubleArrayOf(0.0, 1.0, -ray.y / ray.z, 0.0),
-            doubleArrayOf(0.0, 0.0, 0.0, 0.01),
-        )
+        // The preview canvas holds no volumes of its own for FFF. Once slicing has run its printed
+        // geometry is the G-code toolpaths, which both cast into the map here and sample it back in
+        // _render_gcode; before slicing there are only shells, and nothing casts at all. View3D
+        // uses the volumes. The shells are deliberately never casters: they are a translucent ghost
+        // of the whole object, so they would drop the solid shadow of a print that has not been
+        // sliced, and at any layer below the last, one that is not there yet.
+        val toolpaths = layer?.shadowCasters()
+        if (toolpaths == null && objects.isEmpty()) return
+        val casters = if (toolpaths == null) objects.filter(::castsShadow) else emptyList()
 
-        // PASS 0: the stencil mask of the build plate (value = 1).
-        GLES30.glEnable(GLES30.GL_STENCIL_TEST)
-        GLES30.glStencilMask(0xFF)
-        GLES30.glClearStencil(0)
-        GLES30.glClear(GLES30.GL_STENCIL_BUFFER_BIT)
-        GLES30.glStencilFunc(GLES30.GL_ALWAYS, 1, 0xFF)
-        GLES30.glStencilOp(GLES30.GL_KEEP, GLES30.GL_KEEP, GLES30.GL_REPLACE)
-        GLES30.glColorMask(false, false, false, false)
-        GLES30.glDisable(GLES30.GL_DEPTH_TEST)
-        program.use()
-        program.setMatrix4("projection_matrix", frame.projection)
-        program.setMatrix4("view_model_matrix", frame.view.toFloatArray())
-        plateMask()?.draw()
-
-        // PASS 1: the objects' shadows projected onto the plate (stencil 1 becomes 2).
-        GLES30.glStencilFunc(GLES30.GL_EQUAL, 1, 0xFF)
-        GLES30.glStencilOp(GLES30.GL_KEEP, GLES30.GL_KEEP, GLES30.GL_INCR)
-        GLES30.glDepthMask(false)
-        GLES30.glEnable(GLES30.GL_DEPTH_TEST)
-        GLES30.glDepthFunc(GLES30.GL_ALWAYS)
-        GLES30.glEnable(GLES30.GL_POLYGON_OFFSET_FILL)
-        GLES30.glPolygonOffset(-2f, -2f)
-        GLES30.glDisable(GLES30.GL_CULL_FACE)
-        for (volume in volumes) {
-            val mesh = gpuObjects[volume.key]?.second ?: continue
-            program.setMatrix4("view_model_matrix", (frame.view * shadowProjection * volume.world).toFloatArray())
-            mesh.draw()
+        // Orbit: the light used for shading, fixed to the camera. Static: a world light, also used for shading.
+        val dirToLight = if (mode == ShadowMode.STATIC) {
+            STATIC_LIGHT_DIR
+        } else {
+            (frame.view.linearRow(0) * LIGHT_DIR_EYE.x + frame.view.linearRow(1) * LIGHT_DIR_EYE.y + frame.view.linearRow(2) * LIGHT_DIR_EYE.z).normalized()
         }
 
-        // PASS 2: the shadow colour where the stencil is 2.
-        GLES30.glColorMask(true, true, true, true)
-        GLES30.glStencilFunc(GLES30.GL_EQUAL, 2, 0xFF)
-        GLES30.glStencilOp(GLES30.GL_KEEP, GLES30.GL_KEEP, GLES30.GL_KEEP)
-        GLES30.glStencilMask(0x00)
+        // Bounding box of the printable objects (the shadow casters).
+        var objBox: Box3? = null
+        if (toolpaths != null) {
+            // Merged corner by corner: BoundingBoxf3(min, max) marks itself undefined at zero
+            // Z extent, which a single layer print gives, and the check below would then drop
+            // every shadow in the frame.
+            val paths = toolpaths.pathsBounds
+            if (paths.min.x <= paths.max.x && paths.min.y <= paths.max.y && paths.min.z <= paths.max.z) {
+                objBox = Box3(Vec3(paths.min.x, paths.min.y, paths.min.z), Vec3(paths.max.x, paths.max.y, paths.max.z))
+            }
+            // Only the enabled layers are drawn, so fitting the map to the whole print wastes
+            // its depth range and makes contact shadows shift as the slider moves. The z = 0
+            // shadow is enclosed separately below, so the plate shadow is unaffected. (A belt
+            // print keeps the whole print in OrcaSlicer; the app has no belt view.)
+            val layerZs = toolpaths.layerZs
+            if (layerZs.isNotEmpty() && objBox != null) {
+                val top = min(toolpaths.layersRange.getOrElse(1) { layerZs.size - 1 }, layerZs.size - 1)
+                val bottom = min(toolpaths.layersRange.getOrElse(0) { 0 }, top)
+                // Layer Z drops back down for each object in a by object print, so take the highest enabled layer.
+                val maxZ = (bottom..top).maxOf { layerZs[it].toDouble() }
+                objBox = objBox.copy(max = objBox.max.copy(z = max(objBox.min.z, min(objBox.max.z, maxZ))))
+            }
+        } else {
+            for (volume in casters) objBox = objBox?.merge(volume.bounds) ?: volume.bounds
+        }
+        val box = objBox ?: return // no objects to cast shadows
+
+        // Orthographic light-space basis (z points toward the light).
+        val up = if (abs(dirToLight.z) > 0.99) Vec3.UNIT_Y else Vec3.UNIT_Z
+        val zAxis = dirToLight
+        val xAxis = up.cross(zAxis).normalized()
+        val yAxis = zAxis.cross(xAxis).normalized()
+
+        // Fit the frustum to the object AABB *and* the object's shadow projected onto the plate
+        // (clamped to the plate footprint). This keeps the map tight/high-res for short shadows
+        // while still covering long shadows at grazing light angles, which previously fell outside
+        // the map and were clipped.
+        val rayDir = -dirToLight // direction the shadow travels
+        val plateBox = currentPlateBox() ?: box
+
+        var lmin = Vec3(Double.MAX_VALUE, Double.MAX_VALUE, Double.MAX_VALUE)
+        var lmax = Vec3(-Double.MAX_VALUE, -Double.MAX_VALUE, -Double.MAX_VALUE)
+        fun enclose(p: Vec3) {
+            val lp = Vec3(xAxis.dot(p), yAxis.dot(p), zAxis.dot(p))
+            lmin = Vec3(min(lmin.x, lp.x), min(lmin.y, lp.y), min(lmin.z, lp.z))
+            lmax = Vec3(max(lmax.x, lp.x), max(lmax.y, lp.y), max(lmax.z, lp.z))
+        }
+        // The plate area a shadow can reach: the casters' footprint and where their corners land on z = 0.
+        var reachMinX = Double.MAX_VALUE
+        var reachMinY = Double.MAX_VALUE
+        var reachMaxX = -Double.MAX_VALUE
+        var reachMaxY = -Double.MAX_VALUE
+        fun reach(p: Vec3) {
+            reachMinX = min(reachMinX, p.x)
+            reachMinY = min(reachMinY, p.y)
+            reachMaxX = max(reachMaxX, p.x)
+            reachMaxY = max(reachMaxY, p.y)
+        }
+        for (i in 0 until 8) {
+            val corner = Vec3(
+                if (i and 1 != 0) box.max.x else box.min.x,
+                if (i and 2 != 0) box.max.y else box.min.y,
+                if (i and 4 != 0) box.max.z else box.min.z,
+            )
+            enclose(corner)
+            reach(corner)
+            // Where this corner's shadow lands on z = 0, clamped to the plate so a grazing angle
+            // (t -> infinity) stays bounded.
+            if (rayDir.z < -1e-6) {
+                val t = -corner.z / rayDir.z
+                val s = corner + rayDir * t
+                val landed = Vec3(min(max(s.x, plateBox.min.x), plateBox.max.x), min(max(s.y, plateBox.min.y), plateBox.max.y), 0.0)
+                enclose(landed)
+                reach(landed)
+            }
+        }
+
+        // Light "camera" placed just past the nearest enclosed point, looking toward the scene.
+        val range = lmax.z - lmin.z
+        val margin = max(1.0, 0.05 * range)
+        val cx = 0.5 * (lmin.x + lmax.x)
+        val cy = 0.5 * (lmin.y + lmax.y)
+        val eye = xAxis * cx + yAxis * cy + zAxis * (lmax.z + margin)
+
+        val lightView = Affine3.fromRows(
+            doubleArrayOf(xAxis.x, xAxis.y, xAxis.z, -xAxis.dot(eye)),
+            doubleArrayOf(yAxis.x, yAxis.y, yAxis.z, -yAxis.dot(eye)),
+            doubleArrayOf(zAxis.x, zAxis.y, zAxis.z, -zAxis.dot(eye)),
+        )
+
+        // Ortho fit to the light-space extent (symmetric in X/Y around cx,cy; +2% edge padding).
+        val halfX = max(0.5 * (lmax.x - lmin.x), 1.0) * 1.02
+        val halfY = max(0.5 * (lmax.y - lmin.y), 1.0) * 1.02
+        val nearZ = margin * 0.5
+        val farZ = range + margin * 1.5
+        val lightProjection = Affine3.fromRows(
+            doubleArrayOf(1.0 / halfX, 0.0, 0.0, 0.0),
+            doubleArrayOf(0.0, 1.0 / halfY, 0.0, 0.0),
+            doubleArrayOf(0.0, 0.0, -2.0 / (farZ - nearZ), -(farZ + nearZ) / (farZ - nearZ)),
+        )
+
+        val lightVp = lightProjection * lightView
+        shadowLightVp = lightVp.toFloatArray()
+
+        // Create / resize the depth texture and FBO
+        val size = SHADOW_MAP_SIZE
+
+        // Padded by the filter's 2 texel reach, stretched where the light grazes the plate.
+        val reachMargin = 3.0 * 2.0 * max(halfX, halfY) / size / max(0.1, abs(dirToLight.z))
+        shadowPlateBounds[0] = (reachMinX - reachMargin).toFloat()
+        shadowPlateBounds[1] = (reachMinY - reachMargin).toFloat()
+        shadowPlateBounds[2] = (reachMaxX + reachMargin).toFloat()
+        shadowPlateBounds[3] = (reachMaxY + reachMargin).toFloat()
+        if (shadowMapTexture == 0) {
+            val ids = IntArray(1)
+            GLES30.glGenTextures(1, ids, 0)
+            shadowMapTexture = ids[0]
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, shadowMapTexture)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_NEAREST)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_NEAREST)
+            // OpenGL ES 3.0 has no GL_CLAMP_TO_BORDER with its border of 1: the map's edge, which
+            // the padding above keeps clear of the casters, stays at the cleared far depth instead.
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+            shadowMapSize = 0
+        }
+        if (shadowMapSize != size) {
+            // Compared in the shaders, which read it through a sampler2D: no compare mode.
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, shadowMapTexture)
+            GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_DEPTH_COMPONENT24, size, size, 0, GLES30.GL_DEPTH_COMPONENT, GLES30.GL_UNSIGNED_INT, null)
+            shadowMapSize = size
+        }
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+        if (shadowMapFramebuffer == 0) {
+            val ids = IntArray(1)
+            GLES30.glGenFramebuffers(1, ids, 0)
+            shadowMapFramebuffer = ids[0]
+        }
+
+        // A static light keeps the map until its frustum or the casters change.
+        var cacheKey = 0L
+        if (mode == ShadowMode.STATIC) {
+            cacheKey = toolpaths?.signature ?: shadowCastersSignature(casters, frame)
+            for (value in lightVp.elements()) cacheKey = hashCombine(cacheKey, value.toBits())
+        }
+        if (cacheKey != 0L && cacheKey == shadowMapKey) {
+            shadowMapValid = true
+        } else {
+            shadowMapKey = 0L
+            // Save OpenGL state that we will modify: the frame may be drawn off screen (GlOffscreenFrame).
+            val previousViewport = IntArray(4)
+            GLES30.glGetIntegerv(GLES30.GL_VIEWPORT, previousViewport, 0)
+            val previousFramebuffer = IntArray(1)
+            GLES30.glGetIntegerv(GLES30.GL_FRAMEBUFFER_BINDING, previousFramebuffer, 0)
+            val previousColorMask = BooleanArray(4)
+            GLES30.glGetBooleanv(GLES30.GL_COLOR_WRITEMASK, previousColorMask, 0)
+            val previousCull = GLES30.glIsEnabled(GLES30.GL_CULL_FACE)
+            val previousDepthFunc = IntArray(1)
+            GLES30.glGetIntegerv(GLES30.GL_DEPTH_FUNC, previousDepthFunc, 0)
+            val previousDepthMask = BooleanArray(1)
+            GLES30.glGetBooleanv(GLES30.GL_DEPTH_WRITEMASK, previousDepthMask, 0)
+            // OrcaSlicer's frame keeps the depth test on; this renderer's passes leave it off.
+            val previousDepthTest = GLES30.glIsEnabled(GLES30.GL_DEPTH_TEST)
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, shadowMapFramebuffer)
+            GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_DEPTH_ATTACHMENT, GLES30.GL_TEXTURE_2D, shadowMapTexture, 0)
+            // glDrawBuffer(GL_NONE), which OpenGL ES sets with glDrawBuffers().
+            GLES30.glDrawBuffers(1, intArrayOf(GLES30.GL_NONE), 0)
+            GLES30.glReadBuffer(GLES30.GL_NONE)
+
+            if (GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER) != GLES30.GL_FRAMEBUFFER_COMPLETE) {
+                GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, previousFramebuffer[0])
+                shadowMapValid = false
+            } else {
+                GLES30.glViewport(0, 0, size, size)
+                GLES30.glColorMask(false, false, false, false)
+                GLES30.glEnable(GLES30.GL_DEPTH_TEST)
+                GLES30.glDepthMask(true)
+                GLES30.glDepthFunc(GLES30.GL_LESS)
+                GLES30.glClear(GLES30.GL_DEPTH_BUFFER_BIT)
+                GLES30.glEnable(GLES30.GL_POLYGON_OFFSET_FILL)
+                GLES30.glPolygonOffset(4f, 4f)
+                GLES30.glDisable(GLES30.GL_CULL_FACE)
+
+                if (toolpaths != null) {
+                    layer?.drawShadowCasters(lightView.toFloatArray(), lightProjection.toFloatArray(), floatArrayOf(eye.x.toFloat(), eye.y.toFloat(), eye.z.toFloat()))
+                } else {
+                    // Only this branch draws through "flat_clip"; the toolpaths bring their own program.
+                    val program = programs.flatClip
+                    program.use()
+                    program.setMatrix4("projection_matrix", lightProjection.toFloatArray())
+                    // Clipped as _render_objects() clips them, so a cut away part casts no shadow.
+                    program.setVec2("z_range", -Float.MAX_VALUE, Float.MAX_VALUE)
+                    for (volume in casters) {
+                        val mesh = gpuObjects[volume.key]?.second ?: continue
+                        val plane = clippingPlaneOf(frame, volume)
+                        program.setVec4("clipping_plane", plane[0], plane[1], plane[2], plane[3])
+                        program.setMatrix4("volume_world_matrix", volume.world.toFloatArray())
+                        program.setMatrix4("view_model_matrix", (lightView * volume.world).toFloatArray())
+                        mesh.draw()
+                    }
+                }
+
+                // Restore state
+                GLES30.glDisable(GLES30.GL_POLYGON_OFFSET_FILL)
+                GLES30.glColorMask(previousColorMask[0], previousColorMask[1], previousColorMask[2], previousColorMask[3])
+                if (previousCull) GLES30.glEnable(GLES30.GL_CULL_FACE) else GLES30.glDisable(GLES30.GL_CULL_FACE)
+                GLES30.glDepthFunc(previousDepthFunc[0])
+                GLES30.glDepthMask(previousDepthMask[0])
+                if (!previousDepthTest) GLES30.glDisable(GLES30.GL_DEPTH_TEST)
+                GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, previousFramebuffer[0])
+                GLES30.glViewport(previousViewport[0], previousViewport[1], previousViewport[2], previousViewport[3])
+
+                shadowMapValid = true
+            }
+            if (shadowMapValid) shadowMapKey = cacheKey
+        }
+
+        // Unified plate shadow: draw the build-plate footprint and darken it wherever the same
+        // depth shadow map (built above) says the light is occluded. This replaces the old planar
+        // stencil projection so plate, object and self shadows all come from one technique.
+        if (!shadowMapValid) return
+        val mask = plateMask() ?: return
+
+        // Blend the shadow over the already-drawn plate. Depth test keeps it behind anything
+        // already in front; depth writes are off, and a small negative polygon offset lifts it
+        // just above the bed to avoid z-fighting.
+        val previousDepthMask = BooleanArray(1)
+        GLES30.glGetBooleanv(GLES30.GL_DEPTH_WRITEMASK, previousDepthMask, 0)
+        val previousDepthFunc = IntArray(1)
+        GLES30.glGetIntegerv(GLES30.GL_DEPTH_FUNC, previousDepthFunc, 0)
+        val previousDepthTest = GLES30.glIsEnabled(GLES30.GL_DEPTH_TEST)
+
+        GLES30.glEnable(GLES30.GL_DEPTH_TEST)
+        GLES30.glDepthMask(false)
+        GLES30.glDepthFunc(GLES30.GL_LEQUAL)
         GLES30.glEnable(GLES30.GL_BLEND)
         GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
-        program.setMatrix4("view_model_matrix", IDENTITY)
-        program.setMatrix4("projection_matrix", IDENTITY)
-        program.setVec4("uniform_color", 0f, 0f, 0f, SHADOW_ALPHA)
-        screenQuad().draw()
+        GLES30.glEnable(GLES30.GL_POLYGON_OFFSET_FILL)
+        GLES30.glPolygonOffset(-1f, -1f)
 
-        // The state as it was.
-        GLES30.glDepthMask(true)
-        GLES30.glDepthFunc(GLES30.GL_LESS)
-        GLES30.glDisable(GLES30.GL_DEPTH_TEST)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0 + SHADOW_MAP_UNIT)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, shadowMapTexture)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+
+        val program = programs.printbedShadow
+        program.use()
+        program.setMatrix4("view_model_matrix", frame.view.toFloatArray())
+        program.setMatrix4("projection_matrix", frame.projection)
+        program.setInt("shadow_map", SHADOW_MAP_UNIT)
+        program.setMatrix4("shadow_light_vp", shadowLightVp)
+        program.setFloat("shadow_intensity", SHADOW_INTENSITY)
+        program.setFloat("shadow_map_texel", 1f / shadowMapSize)
+        program.setVec4("shadow_bounds", shadowPlateBounds[0], shadowPlateBounds[1], shadowPlateBounds[2], shadowPlateBounds[3])
+        mask.draw()
+
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0 + SHADOW_MAP_UNIT)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+
         GLES30.glDisable(GLES30.GL_POLYGON_OFFSET_FILL)
         GLES30.glDisable(GLES30.GL_BLEND)
-        GLES30.glDisable(GLES30.GL_STENCIL_TEST)
-        GLES30.glStencilMask(0xFF)
+        GLES30.glDepthFunc(previousDepthFunc[0])
+        GLES30.glDepthMask(previousDepthMask[0])
+        if (!previousDepthTest) GLES30.glDisable(GLES30.GL_DEPTH_TEST)
     }
+
+    /** A shadow caster of _render_shadows(): a printable model part, not a modifier nor the wipe tower. */
+    private fun castsShadow(volume: SceneObject): Boolean =
+        volume.printable && !volume.modifier && !volume.overlay && volume.index != WIPE_TOWER_INDEX
+
+    /**
+     * The plane renderObjects() clips [volume] with: the frame's, which a
+     * painting tool's section gives its copy alone (drawVolume()), or
+     * ClippingPlane::ClipsNothing().
+     */
+    private fun clippingPlaneOf(frame: SceneFrame, volume: SceneObject): FloatArray =
+        frame.clippingPlane?.takeIf { frame.clippedIndex == null || frame.clippedIndex == volume.index } ?: CLIPS_NOTHING
+
+    /**
+     * GLCanvas3D::_shadow_casters_signature() of the model parts: the planes
+     * they are clipped with and the Z range they are drawn in, and each
+     * caster's mesh, its box and its world matrix.
+     */
+    private fun shadowCastersSignature(casters: List<SceneObject>, frame: SceneFrame): Long {
+        var hash = 1L
+        val plane = frame.clippingPlane ?: CLIPS_NOTHING
+        for (value in plane) hash = hashCombine(hash, value.toDouble().toBits())
+        hash = hashCombine(hash, frame.clippedIndex?.toLong() ?: -1L)
+        // volumes_z_range(): the volumes are drawn in no Z range.
+        for (value in listOf(-Float.MAX_VALUE, Float.MAX_VALUE)) hash = hashCombine(hash, value.toDouble().toBits())
+        for (volume in casters) {
+            hash = hashCombine(hash, System.identityHashCode(volume.mesh).toLong())
+            hash = hashCombine(hash, volume.mesh.cornerCount.toLong())
+            val box = volume.mesh.bounds
+            for (value in listOf(box.min.x, box.min.y, box.min.z, box.max.x, box.max.y, box.max.z)) hash = hashCombine(hash, value.toBits())
+            for (value in volume.world.elements()) hash = hashCombine(hash, value.toBits())
+        }
+        return hash
+    }
+
+    /** The current plate's build volume, bounding_volume() of the bed's BuildVolume; null without a bed. */
+    private fun currentPlateBox(): Box3? {
+        val scene = gpuBed?.scene ?: return null
+        val origin = plates.currentOrigin
+        return Box3(scene.buildVolume.min + origin, scene.buildVolume.max + origin)
+    }
+
+    /**
+     * GLCanvas3D::_render_gcode(): the toolpaths receive the same depth map
+     * they were rendered into by _render_shadows, which is what gives them
+     * object-on-object and self shadows, with the tone, the light and the gloss
+     * of the view.
+     */
+    private fun renderGcode(frame: SceneFrame) {
+        val layer = layer ?: return
+        // Intensity 0 short-circuits the lookup in the shader, so this is inert whenever the map is missing.
+        if (bindShadowMap(true)) {
+            layer.setShadowMap(SHADOW_MAP_UNIT, shadowLightVp, SHADOW_INTENSITY, 1f / shadowMapSize)
+        } else {
+            layer.setShadowMap(SHADOW_MAP_UNIT, IDENTITY, 0f, 0f)
+        }
+        // The lighting term leaves the print dimmer and duller than the legend colours. Saturation
+        // pays back the duller half in both modes; brightness only where something takes light off
+        // again - realistic view with at least one lossy pass on - else the lift would just clip.
+        val lossyPasses = frame.realistic && (frame.shadows != ShadowMode.OFF || frame.ssaoSetting)
+        layer.setTone(if (lossyPasses) 1.1f else 1f, 1.15f)
+        layer.setLightTopDir(staticLightDirEye(frame)?.let { floatArrayOf(it.x.toFloat(), it.y.toFloat(), it.z.toFloat()) } ?: LIGHT_TOP_DIR)
+        layer.setGloss(frame.gloss)
+        layer.draw(frame.view.toFloatArray(), frame.projection)
+        bindShadowMap(false)
+    }
+
+    /** GLCanvas3D::_bind_gcode_shadow_map(): the shadow map bound to its unit, or unbound; false while there is none. */
+    private fun bindShadowMap(bind: Boolean): Boolean {
+        if (!shadowMapValid || shadowMapTexture == 0 || shadowMapSize == 0) return false
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0 + SHADOW_MAP_UNIT)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, if (bind) shadowMapTexture else 0)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        return true
+    }
+
+    /**
+     * GLCanvas3D::_static_light_dir_eye(): with static shadows in the realistic
+     * view, the scene is lit from their light, STATIC_LIGHT_DIR in eye space.
+     */
+    private fun staticLightDirEye(frame: SceneFrame): Vec3? =
+        if (!frame.realistic || frame.shadows != ShadowMode.STATIC) null else frame.view.transformVector(STATIC_LIGHT_DIR).normalized()
 
     /** SequentialPrintClearance::render(): with its fill as a failing validation shows it, greyed without it while a drag shows it. */
     private fun renderClearance(program: GlProgram, clearance: SceneClearance, frame: SceneFrame) {
@@ -1091,8 +1414,29 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
             .partition { frame.forceSinkingContours && frame.selects(it) }
         programs?.let { renderSinkingContours(it.flat, frame, contours, over = false) }
         program.use()
-        // opengl_phong_ssao, which the phong shader leaves to the SSAO pass.
-        if (frame.phong) program.setBoolean("enable_ssao", frame.ssao)
+        // GLCanvas3D::_render_objects(): opengl_phong_ssao as it is, which the phong shader leaves to the SSAO pass.
+        program.setBoolean("enable_ssao", frame.ssaoSetting)
+        // Set on every use: the program is shared, so a canvas that leaves it unset would inherit
+        // the last canvas's choice (the Design tab's studio lighting is 1).
+        program.setInt("lighting_model", 0)
+        program.setBoolean("translucent_gloss", frame.realistic)
+        // Object-on-object and self shadows: sample the depth map built in _render_shadows().
+        // shadow_intensity == 0 disables the effect entirely (unchanged behavior when off / unsupported).
+        val shadowed = shadowMapValid && shadowMapTexture != 0
+        if (shadowed) {
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0 + SHADOW_MAP_UNIT)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, shadowMapTexture)
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+            program.setInt("shadow_map", SHADOW_MAP_UNIT)
+            program.setMatrix4("shadow_light_vp", shadowLightVp)
+            program.setFloat("shadow_map_texel", 1f / shadowMapSize)
+            program.setFloat("shadow_intensity", SHADOW_INTENSITY)
+        } else {
+            program.setFloat("shadow_intensity", 0f)
+        }
+        val staticLight = staticLightDirEye(frame)
+        program.setBoolean("use_static_light", staticLight != null)
+        if (staticLight != null) program.setVec3("static_light_dir", staticLight.x.toFloat(), staticLight.y.toFloat(), staticLight.z.toFloat())
         program.setFloat("z_far", frame.farZ)
         program.setFloat("z_near", frame.nearZ)
         program.setMatrix4("projection_matrix", frame.projection)
@@ -1164,6 +1508,12 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
             GLES30.glDepthMask(true)
             GLES30.glDisable(GLES30.GL_BLEND)
         }
+        if (shadowed) {
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0 + SHADOW_MAP_UNIT)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        }
+        program.setBoolean("use_static_light", false)
         programs?.let { renderSinkingContours(it.flat, frame, forcedContours, over = true) }
         GLES30.glDisable(GLES30.GL_CULL_FACE)
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
@@ -1647,6 +1997,7 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
 
     private class Programs(assets: AssetManager) {
         val flat = GlProgram(assets, "flat")
+        val flatClip = GlProgram(assets, "flat_clip")
         val flatTexture = GlProgram(assets, "flat_texture")
         val fxaa = GlProgram(assets, "fxaa")
         val gouraud = GlProgram(assets, "gouraud")
@@ -1655,6 +2006,7 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
         val phong = GlProgram(assets, "phong")
         val ssao = GlProgram(assets, "ssao")
         val printbed = GlProgram(assets, "printbed")
+        val printbedShadow = GlProgram(assets, "printbed_shadow")
         val variableLayerHeight = GlProgram(assets, "variable_layer_height")
     }
 
@@ -1748,9 +2100,21 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
         // PartPlate::render_logo(): the plate type's picture, then the calibration lines, then the extruders' own areas.
         val LOGO_ORDER = listOf(BedLogoKind.BED_TYPE, BedLogoKind.CALIBRATION, BedLogoKind.EXTRUDER_AREA)
 
-        // GLCanvas3D::_render_cast_shadows_on_plate(): the light, normalized (-0.6, 0.6, 1) in eye space, and the shadows' alpha.
+        // GLCanvas3D::_render_shadows(): the orbiting light, normalized (-0.6, 0.6, 1) in eye space.
         val LIGHT_DIR_EYE = Vec3(-0.4574957, 0.4574957, 0.7624929).normalized()
-        const val SHADOW_ALPHA = 0.4f
+        // _render_gcode(): the shaders' LIGHT_TOP_DIR, set_light_top_dir()'s value but in static shadows.
+        val LIGHT_TOP_DIR = floatArrayOf(-0.4574957f, 0.4574957f, 0.7624929f)
+        // STATIC_LIGHT_DIR: above the front left of the plate.
+        val STATIC_LIGHT_DIR = Vec3(-0.4, -0.6, 1.0).normalized()
+        // _render_shadows(): the shadow map's size and texture unit, and how much light a shadow takes off.
+        const val SHADOW_MAP_SIZE = 2048
+        const val SHADOW_MAP_UNIT = 4
+        const val SHADOW_INTENSITY = 0.35f
+        // ClippingPlane::ClipsNothing(), as the shaders take it.
+        val CLIPS_NOTHING = floatArrayOf(0f, 0f, 1f, Float.MAX_VALUE)
+
+        /** boost::hash_combine(), which the shadow casters' signature folds its values with. */
+        fun hashCombine(seed: Long, value: Long): Long = seed xor (value + 0x9e3779b9L + (seed shl 6) + (seed ushr 2))
 
         // ColorRGB::X(), Y() and Z(), the colours of Bed3D's axes.
         val AXIS_X_COLOR = floatArrayOf(255 / 255f, 60 / 255f, 91 / 255f, 1f)
@@ -1890,7 +2254,7 @@ internal fun normalMatrix(view: Affine3, world: Affine3): FloatArray {
  * and z_data (the heights).
  */
 internal data class PrintVolume(val type: Int, val xyData: List<Float>, val zData: List<Float>) {
-    /** The plate's mask of _render_cast_shadows_on_plate(), GL_TRIANGLES corners; null for no mask. */
+    /** The plate's mask of _render_shadows() (m_plate_shadow_mask), GL_TRIANGLES corners; null for no mask. */
     fun maskTriangles(): FloatArray? = when (type) {
         0 -> {
             // The bounding volume without the epsilon the shader adds.

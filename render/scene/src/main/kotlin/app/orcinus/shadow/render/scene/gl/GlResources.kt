@@ -43,6 +43,8 @@ internal class GlProgram(assets: AssetManager, name: String) {
 
     fun setVec4(name: String, x: Float, y: Float, z: Float, w: Float) = location(name).let { if (it >= 0) GLES30.glUniform4f(it, x, y, z, w) }
 
+    fun setVec3(name: String, x: Float, y: Float, z: Float) = location(name).let { if (it >= 0) GLES30.glUniform3f(it, x, y, z) }
+
     fun setVec2(name: String, x: Float, y: Float) = location(name).let { if (it >= 0) GLES30.glUniform2f(it, x, y) }
 
     fun setFloat(name: String, value: Float) = location(name).let { if (it >= 0) GLES30.glUniform1f(it, value) }
@@ -219,7 +221,7 @@ internal class GlOffscreenFrame(val width: Int, val height: Int, samples: Int) {
         GLES30.glBindRenderbuffer(GLES30.GL_RENDERBUFFER, renderbuffers[0])
         GLES30.glRenderbufferStorageMultisample(GLES30.GL_RENDERBUFFER, samples, GLES30.GL_RGBA8, width, height)
         GLES30.glFramebufferRenderbuffer(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_RENDERBUFFER, renderbuffers[0])
-        // The surface's depth and stencil, which the shadows of the realistic view need.
+        // The surface's depth and stencil, as the canvas asks for them.
         GLES30.glBindRenderbuffer(GLES30.GL_RENDERBUFFER, renderbuffers[1])
         GLES30.glRenderbufferStorageMultisample(GLES30.GL_RENDERBUFFER, samples, GLES30.GL_DEPTH24_STENCIL8, width, height)
         GLES30.glFramebufferRenderbuffer(GLES30.GL_FRAMEBUFFER, GLES30.GL_DEPTH_STENCIL_ATTACHMENT, GLES30.GL_RENDERBUFFER, renderbuffers[1])

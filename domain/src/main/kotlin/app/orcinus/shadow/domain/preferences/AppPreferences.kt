@@ -3,6 +3,7 @@ package app.orcinus.shadow.domain.preferences
 import app.orcinus.shadow.core.model.AppConfigKeys
 import app.orcinus.shadow.core.model.AppConfigOutcome
 import app.orcinus.shadow.core.model.CanvasPreferences
+import app.orcinus.shadow.core.model.ShadowMode
 import app.orcinus.shadow.domain.plate.PlateRepository
 import app.orcinus.shadow.domain.plate.PresetSettingsTabs
 import app.orcinus.shadow.domain.plate.PresetsApplier
@@ -85,7 +86,9 @@ class AppPreferences(private val store: AppConfigStore) {
             labels = AppConfigKeys.bool(values[AppConfigKeys.SHOW_LABELS]),
             realistic = AppConfigKeys.bool(values[AppConfigKeys.OPENGL_REALISTIC_MODE]),
             phong = values[AppConfigKeys.OPENGL_REALISTIC_PHONG]?.let(AppConfigKeys::bool) ?: true,
-            shadows = AppConfigKeys.bool(values[AppConfigKeys.OPENGL_PHONG_BASIC_PLATE_SHADOWS]),
+            shadows = ShadowMode.of(values[AppConfigKeys.OPENGL_REALISTIC_SHADOWS]),
+            realisticPreview = AppConfigKeys.bool(values[AppConfigKeys.OPENGL_REALISTIC_PREVIEW]),
+            realisticGloss = values[AppConfigKeys.OPENGL_REALISTIC_GLOSS]?.let(AppConfigKeys::bool) ?: true,
             ssao = AppConfigKeys.bool(values[AppConfigKeys.OPENGL_PHONG_SSAO]),
             smoothNormals = AppConfigKeys.bool(values[AppConfigKeys.OPENGL_PHONG_SMOOTH_NORMALS]),
             axes = values[AppConfigKeys.SHOW_AXES]?.let { it == "true" } ?: true,

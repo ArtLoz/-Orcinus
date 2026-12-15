@@ -53,10 +53,14 @@ data class CanvasPreferences(
     val phong: Boolean = true,
     /** opengl_phong_ssao: the realistic view darkens the frame's hollows (screen-space ambient occlusion). */
     val ssao: Boolean = false,
-    /** opengl_phong_smooth_normals: the realistic view shades the meshes with smooth normals. */
+    /** opengl_phong_smooth_normals: the meshes are shaded with smooth normals (GLModel::init_from()). */
     val smoothNormals: Boolean = false,
-    /** opengl_phong_basic_plate_shadows: the realistic view casts the objects' shadows on the plate. */
-    val shadows: Boolean = false,
+    /** opengl_realistic_shadows: the shadows of the realistic view. */
+    val shadows: ShadowMode = ShadowMode.OFF,
+    /** opengl_realistic_preview: the Preview page shows the realistic view too, not just the Prepare page. */
+    val realisticPreview: Boolean = false,
+    /** opengl_realistic_gloss: the realistic view gives the toolpaths a glossy highlight. */
+    val realisticGloss: Boolean = true,
     /** show_axes: the coordinate axes at the origin of the plates (Bed3D::render_axes()). */
     val axes: Boolean = true,
     /** show_plate_gridlines: the plates' grids. */
@@ -74,6 +78,22 @@ data class CanvasPreferences(
     /** preview_translucent_filaments: the toolpaths of a partly transparent filament are see-through. */
     val translucentFilaments: Boolean = true,
 )
+
+/**
+ * GLCanvas3D::EShadowMode: the values of opengl_realistic_shadows, no shadows,
+ * a light fixed in the world, or a light turning with the camera.
+ */
+enum class ShadowMode(val value: String) {
+    OFF("off"),
+    STATIC("static"),
+    ORBIT("orbit"),
+    ;
+
+    companion object {
+        /** GLCanvas3D::_shadow_mode(): Off for any other value. */
+        fun of(value: String?): ShadowMode = entries.firstOrNull { it.value == value } ?: OFF
+    }
+}
 
 /** GizmoObjectManipulation's conversions, with which the canvas shows imperial units. */
 object ImperialUnits {
@@ -141,7 +161,14 @@ object AppConfigKeys {
     const val OPENGL_SHOW_FPS_OVERLAY = "opengl_show_fps_overlay"
     const val OPENGL_REALISTIC_MODE = "opengl_realistic_mode"
     const val OPENGL_REALISTIC_PHONG = "opengl_realistic_phong"
-    const val OPENGL_PHONG_BASIC_PLATE_SHADOWS = "opengl_phong_basic_plate_shadows"
+
+    /**
+     * ShadowMode's value; AppConfig::set_defaults() gives it "orbit" where
+     * opengl_phong_basic_plate_shadows, which it replaces, was on, "off" otherwise.
+     */
+    const val OPENGL_REALISTIC_SHADOWS = "opengl_realistic_shadows"
+    const val OPENGL_REALISTIC_PREVIEW = "opengl_realistic_preview"
+    const val OPENGL_REALISTIC_GLOSS = "opengl_realistic_gloss"
     const val OPENGL_PHONG_SSAO = "opengl_phong_ssao"
     const val OPENGL_PHONG_SMOOTH_NORMALS = "opengl_phong_smooth_normals"
     const val DEVELOPER_MODE = "developer_mode"
@@ -233,7 +260,9 @@ object AppConfigKeys {
         OPENGL_SHOW_FPS_OVERLAY,
         OPENGL_REALISTIC_MODE,
         OPENGL_REALISTIC_PHONG,
-        OPENGL_PHONG_BASIC_PLATE_SHADOWS,
+        OPENGL_REALISTIC_SHADOWS,
+        OPENGL_REALISTIC_PREVIEW,
+        OPENGL_REALISTIC_GLOSS,
         OPENGL_PHONG_SSAO,
         OPENGL_PHONG_SMOOTH_NORMALS,
         DEVELOPER_MODE,

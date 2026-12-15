@@ -1,6 +1,7 @@
 package app.orcinus.shadow.feature.preferences
 
 import app.orcinus.shadow.core.model.AppConfigKeys
+import app.orcinus.shadow.core.model.ShadowMode
 
 /**
  * An item of PreferencesDialog::create_items(), with OrcaSlicer's msgids: its
@@ -304,20 +305,43 @@ internal val PREFERENCE_PAGES = listOf(
         "Graphics",
         listOf(
             PreferenceSection(
-                "Realistic View",
+                "General",
                 listOf(
-                    PreferenceItem.Check(AppConfigKeys.OPENGL_REALISTIC_PHONG, "Phong shading", "Uses Phong shading inside realistic view."),
-                    PreferenceItem.Check(AppConfigKeys.OPENGL_PHONG_SSAO, "SSAO ambient occlusion", "Applies SSAO in realistic view."),
-                    PreferenceItem.Check(
-                        AppConfigKeys.OPENGL_PHONG_BASIC_PLATE_SHADOWS,
-                        "Shadows",
-                        "Renders cast shadows on the plate in realistic view.",
-                    ),
                     PreferenceItem.Check(
                         AppConfigKeys.OPENGL_PHONG_SMOOTH_NORMALS,
                         "Smooth normals",
-                        "Applies smooth normals to the realistic view.\n\nRequires manual scene reload to take effect " +
+                        "Applies smooth normals to the model.\n\nRequires manual scene reload to take effect " +
                             "(right-click on 3D view → \"Reload All\").",
+                    ),
+                ),
+            ),
+            PreferenceSection(
+                "Realistic View",
+                listOf(
+                    PreferenceItem.Check(AppConfigKeys.OPENGL_REALISTIC_PHONG, "Phong shading", "Uses Phong shading inside realistic view."),
+                    PreferenceItem.Check(
+                        AppConfigKeys.OPENGL_REALISTIC_PREVIEW,
+                        "Enable in Preview",
+                        "Also applies realistic view to the Preview canvas, not just Prepare.\n" +
+                            "Preview draws the full toolpath geometry, so shadows and SSAO cost considerably" +
+                            " more there than on a plain model.",
+                    ),
+                    PreferenceItem.Check(AppConfigKeys.OPENGL_PHONG_SSAO, "SSAO ambient occlusion", "Applies SSAO in realistic view."),
+                    PreferenceItem.Choice(
+                        AppConfigKeys.OPENGL_REALISTIC_SHADOWS,
+                        "Shadows",
+                        "Renders cast shadows on the plate, other objects, and each object onto itself in realistic view.\n" +
+                            "Static: the light stays fixed in the world, so the shadows are only recomputed when the scene changes.\n" +
+                            "Orbit: the light turns with the camera, recomputing the shadows every frame the camera moves.",
+                        // Preferences.cpp's TRN comments: with "Static" the light stays fixed in the scene, with "Orbit" it turns with the camera.
+                        labels = listOf("Off", "Static", "Orbit"),
+                        values = ShadowMode.entries.map(ShadowMode::value),
+                    ),
+                    PreferenceItem.Check(
+                        AppConfigKeys.OPENGL_REALISTIC_GLOSS,
+                        "Glossy toolpaths",
+                        "Highlights the toolpaths in Preview as glossy plastic in realistic view.\n" +
+                            "Off, a translucent filament is matte and an opaque one keeps the highlight of the plain view.",
                     ),
                 ),
             ),

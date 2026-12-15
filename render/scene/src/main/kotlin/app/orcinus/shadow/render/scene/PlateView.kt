@@ -84,6 +84,7 @@ import app.orcinus.shadow.core.model.PlateInstanceId
 import app.orcinus.shadow.core.model.PlateObject
 import app.orcinus.shadow.core.model.Point2
 import app.orcinus.shadow.core.model.ScenePath
+import app.orcinus.shadow.core.model.ShadowMode
 import app.orcinus.shadow.core.model.Transform3
 import app.orcinus.shadow.core.model.Vector3
 import app.orcinus.shadow.core.model.VolumeBox
@@ -264,7 +265,7 @@ fun PlateView(
     overhangNormalZ: Float? = null,
     /** The canvas's "Labels": what each labelled copy's label reads, by the copy's index; none while they are hidden. */
     labels: Map<Int, PlateLabel> = emptyMap(),
-    /** The realistic view with "Smooth normals" (opengl_phong_smooth_normals): the meshes are read with smooth normals. */
+    /** "Smooth normals" (opengl_phong_smooth_normals): the meshes are read with smooth normals. */
     smoothNormals: Boolean = false,
     /** The sequential printing's clearances while the plate's validation fails; null for none. */
     clearance: PlateClearance? = null,
@@ -914,12 +915,19 @@ data class PlateViewOptions(
     val axes: Boolean = true,
     val gridlines: Boolean = true,
     val outline: Boolean = false,
-    /** The realistic view with Phong shading (opengl_realistic_mode and opengl_realistic_phong). */
-    val phong: Boolean = false,
-    /** The realistic view with shadows on the plate (opengl_phong_basic_plate_shadows), which the preview has not. */
-    val shadows: Boolean = false,
-    /** The realistic view's SSAO pass (opengl_phong_ssao). */
+    /**
+     * GLCanvas3D::_is_realistic_view_enabled(): opengl_realistic_mode, which
+     * the Preview page takes with opengl_realistic_preview alone.
+     */
+    val realistic: Boolean = false,
+    /** opengl_realistic_phong: the realistic view's volumes take the phong shader. */
+    val phong: Boolean = true,
+    /** opengl_realistic_shadows: the realistic view's shadows, none in the assembly view. */
+    val shadows: ShadowMode = ShadowMode.OFF,
+    /** opengl_phong_ssao: the realistic view's SSAO pass. */
     val ssao: Boolean = false,
+    /** opengl_realistic_gloss: the realistic view's glossy toolpaths. */
+    val gloss: Boolean = true,
 )
 
 /**
@@ -4360,10 +4368,16 @@ internal class PlateViewController(private val surface: GLSurfaceView, private v
                 // _render_sequential_clearance(): not while a gizmo's grabber is dragged.
                 clearance = (liveClearance ?: clearance).takeIf { drag !is MoveGrabberDrag && drag !is RotateGrabberDrag && drag !is ScaleGrabberDrag },
                 layerRangeHint = layerRangeHint,
-                phong = options.phong,
-                // _render_cast_shadows_on_plate(): the 3D view's alone.
-                shadows = options.shadows && assembly == null,
-                ssao = options.ssao,
+                realistic = options.realistic,
+                // GLCanvas3D::_render_objects(): "phong" in the realistic view with Phong shading.
+                phong = options.realistic && options.phong,
+                // _render_shadows() is the 3D view's and the preview's, not the assembly view's (SceneFrame::assembly).
+                shadows = options.shadows,
+                // _is_ssao_enabled()
+                ssao = options.realistic && options.ssao,
+                ssaoSetting = options.ssao,
+                // _render_gcode(): set_gloss() in the realistic view with "Glossy toolpaths".
+                gloss = options.realistic && options.gloss,
                 gizmo = gizmoFrame(),
                 slopeNormalZ = slopeNormalZ,
                 // apply_color_clip_plane_colors(): the dovetail cut shows no parts' colours on the object.
@@ -4573,7 +4587,7 @@ internal class PlateSurfaceView(context: Context, samples: Int) : GLSurfaceView(
  * cannot (OpenGLManager::can_multisample()).
  */
 private class MultisampleConfigChooser(private val samples: Int) : GLSurfaceView.EGLConfigChooser {
-    // OpenGLManager::create_wxglcanvas() asks for an 8-bit stencil, which the realistic view's shadows mark the plate with.
+    // OpenGLManager::create_wxglcanvas() asks for an 8-bit stencil.
     override fun chooseConfig(egl: EGL10, display: EGLDisplay): EGLConfig =
         STENCILS.firstNotNullOfOrNull { stencil ->
             (if (samples > 0) choose(egl, display, samples, stencil) else null) ?: choose(egl, display, samples = 0, stencil)

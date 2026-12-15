@@ -668,12 +668,16 @@ internal fun PreviewScreen(
                         autoPerspective = canvas.autoPerspective,
                         axes = canvas.axes,
                         gridlines = canvas.gridlines,
-                        phong = canvas.realistic && canvas.phong,
-                        ssao = canvas.realistic && canvas.ssao,
+                        // GLCanvas3D::_is_realistic_view_enabled(): Preview needs its own opt-in.
+                        realistic = canvas.realistic && canvas.realisticPreview,
+                        phong = canvas.phong,
+                        shadows = canvas.shadows,
+                        ssao = canvas.ssao,
+                        gloss = canvas.realisticGloss,
                     ),
                     onPerspectiveChange = { onSetCanvas(AppConfigKeys.USE_PERSPECTIVE_CAMERA, it.toString()) },
                     camera = viewCamera,
-                    smoothNormals = canvas.realistic && canvas.smoothNormals,
+                    smoothNormals = canvas.smoothNormals,
                     onPress = shortcutCanvas::requestFocus,
                 )
                 // The 3D navigator and the canvas toolbar (View menu and zoom button) under it; the layer

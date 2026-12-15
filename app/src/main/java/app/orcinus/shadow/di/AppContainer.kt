@@ -399,8 +399,8 @@ class AppContainer(context: Context) : AboutViewModelFactory {
         thumbnailRenderer.render(objects, plate, origin, colors, sizes, picture, fileFor, thumbnailSmoothNormals())
     }
 
-    /** The realistic view with "Smooth normals", whose volumes the thumbnails are drawn with. */
-    private fun thumbnailSmoothNormals(): Boolean = appPreferences.canvas.value.let { it.realistic && it.smoothNormals }
+    /** "Smooth normals", whose volumes the thumbnails are drawn with (GLModel::init_from()). */
+    private fun thumbnailSmoothNormals(): Boolean = appPreferences.canvas.value.smoothNormals
     private val renderThumbnails = RenderThumbnailsUseCase(
         engine = engine,
         renderer = plateThumbnails,
