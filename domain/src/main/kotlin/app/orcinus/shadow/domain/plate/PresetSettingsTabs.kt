@@ -34,10 +34,14 @@ import app.orcinus.shadow.core.model.withSettings
 import app.orcinus.shadow.core.model.volumeAt
 import app.orcinus.shadow.slicing.api.PresetManager
 import app.orcinus.shadow.slicing.api.PresetSettingsEditor
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * OrcaSlicer's settings tabs: the engine edits the selected presets, and the
@@ -188,8 +192,22 @@ class PresetSettingsTabs(
             .filter { it.kind != PresetKind.OBJECT || repository.state.value.selectedInstances.isNotEmpty() }
             .map { it.kind }
 
-    private suspend fun run(kind: PresetKind, request: SettingsRequest, answers: Map<String, Boolean>, target: SettingsItem? = null) =
-        requests.withLock { perform(kind, request, answers, target) }
+    /**
+     * Runs a request once the ones before it are done. The lock is not
+     * reentrant, so the requests a running request starts itself run inside its
+     * turn instead of waiting for it forever: a reset of the printer or a change
+     * of its bed applies the presets to the plate (PlatePresets), which ends with
+     * refresh().
+     */
+    private suspend fun run(kind: PresetKind, request: SettingsRequest, answers: Map<String, Boolean>, target: SettingsItem? = null) {
+        if (currentCoroutineContext()[RunningRequest]?.tabs === this) return perform(kind, request, answers, target)
+        requests.withLock { withContext(RunningRequest(this)) { perform(kind, request, answers, target) } }
+    }
+
+    /** Marks the coroutine of the request that holds the lock of [tabs]. */
+    private class RunningRequest(val tabs: PresetSettingsTabs) : AbstractCoroutineContextElement(RunningRequest) {
+        companion object Key : CoroutineContext.Key<RunningRequest>
+    }
 
     /**
      * The request itself, which another request of the same run may follow; on
