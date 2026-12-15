@@ -10485,4 +10485,26 @@ TEST_CASE("A collision volume shows on the plate, marks the copies in it and kee
     CHECK(told(refused, "invalid_bed_exclude_volumes"));
     CHECK(setting(refused, "bed_exclude_area").value == area);
     CHECK_FALSE(orca::reset_settings(printer, basic, {}, {}).dirty);
+
+    // The field's undo button (OptionsGroup::back_to_initial_value()) and the preset's
+    // (Tab::on_roll_back_value()) take the volumes back to the saved preset's, which for this
+    // system printer are the system preset's: none.
+    REQUIRE(setting(orca::change_setting(printer, basic, "bed_exclude_volumes", volume, {}), "bed_exclude_volumes").value == volume);
+    const orca::PresetSettings undone = orca::reset_settings(printer, basic, {"bed_exclude_volumes"}, {});
+    INFO(undone.message);
+    REQUIRE(undone.status == orca::SceneStatus::success);
+    CHECK(setting(undone, "bed_exclude_volumes").value.empty());
+    CHECK_FALSE(setting(undone, "bed_exclude_volumes").modified);
+    CHECK_FALSE(undone.dirty);
+    CHECK(orca::describe_plate(profiles, plate_dir).exclusion_volume_extruders.empty());
+    REQUIRE(orca::change_setting(printer, basic, "bed_exclude_volumes", volume, {}).dirty);
+    const orca::PresetSettings rolled_back = orca::reset_settings(printer, basic, {}, {});
+    REQUIRE(rolled_back.status == orca::SceneStatus::success);
+    CHECK(setting(rolled_back, "bed_exclude_volumes").value.empty());
+    CHECK_FALSE(rolled_back.dirty);
+    // ... as the excluded bed area's undo button takes it back.
+    REQUIRE(orca::change_setting(printer, basic, "bed_exclude_area", "0x0,20x0,20x20,0x20", {}).dirty);
+    const orca::PresetSettings area_undone = orca::reset_settings(printer, basic, {"bed_exclude_area"}, {});
+    CHECK(setting(area_undone, "bed_exclude_area").value == area);
+    CHECK_FALSE(area_undone.dirty);
 }

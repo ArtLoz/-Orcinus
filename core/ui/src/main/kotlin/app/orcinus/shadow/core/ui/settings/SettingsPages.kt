@@ -512,8 +512,15 @@ private fun CommitTextField(
     var text by remember { mutableStateOf(value) }
     var focused by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(false) }
+    // The setting's value the field last took.
+    var shown by remember { mutableStateOf(value) }
     LaunchedEffect(value, changing, focused) {
+        // Field::set_value(): a value the setting takes from elsewhere while the field has the focus
+        // (its undo button, the preset's reset) replaces the edit, so the focus leaving the field
+        // does not send the old text back.
+        if (focused && value != shown) text = value
         if (!focused && !changing) text = value
+        shown = value
     }
     Box(modifier) {
         OrcaTextField(
@@ -581,8 +588,13 @@ private fun MultilineTextField(
     val colors = OrcaTheme.colors
     var text by remember { mutableStateOf(value) }
     var focused by remember { mutableStateOf(false) }
+    // The setting's value the field last took.
+    var shown by remember { mutableStateOf(value) }
     LaunchedEffect(value, changing, focused) {
+        // Field::set_value() of a value from elsewhere while the field has the focus, as CommitTextField takes it.
+        if (focused && value != shown) text = value
         if (!focused && !changing) text = value
+        shown = value
     }
     BasicTextField(
         value = text,
