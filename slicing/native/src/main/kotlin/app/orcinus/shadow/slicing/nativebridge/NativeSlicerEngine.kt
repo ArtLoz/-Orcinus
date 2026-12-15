@@ -106,6 +106,11 @@ import app.orcinus.shadow.core.model.ModelInspectionOutcome
 import app.orcinus.shadow.core.model.ModelLoad
 import app.orcinus.shadow.core.model.ModelLoadOutcome
 import app.orcinus.shadow.core.model.ModelPath
+import app.orcinus.shadow.core.model.ImexModeChoice
+import app.orcinus.shadow.core.model.ImexModeKind
+import app.orcinus.shadow.core.model.ImexVizTheme
+import app.orcinus.shadow.core.model.ImexZone
+import app.orcinus.shadow.core.model.ImexZoneKind
 import app.orcinus.shadow.core.model.ModelSettings
 import app.orcinus.shadow.core.model.ModelSettingsOutcome
 import app.orcinus.shadow.core.model.ModelSettingsRequest
@@ -388,11 +393,26 @@ class NativeSlicerEngine(context: Context) :
                             )
                         }
                     },
+                    imexZones = imexZones(plate),
+                    imexTheme = ImexVizTheme.entries.getOrElse(plate.imexVizTheme) { ImexVizTheme.STANDARD },
                 ),
                 filamentColor = decodeColor(plate.filamentColour),
                 hotendModel = plate.hotendModelMesh.ifBlank { null }?.let(::ScenePath),
             ),
         )
+    }
+
+    /** The IDEX/IQEX zones of the plate's modes, each its corners from the triangles one after another. */
+    private fun imexZones(plate: NativePlateDescription): List<ImexZone> {
+        var at = 0
+        return plate.imexZoneCounts.indices.mapNotNull { index ->
+            val count = plate.imexZoneCounts[index]
+            val corners = List(count) { corner ->
+                Point2(plate.imexZoneTriangles[(at + corner) * 2].toDouble(), plate.imexZoneTriangles[(at + corner) * 2 + 1].toDouble())
+            }
+            at += count
+            ImexZoneKind.entries.getOrNull(plate.imexZoneKinds[index])?.let { ImexZone(plate.imexZoneModes[index], it, corners) }
+        }
     }
 
     override suspend fun inspect(
@@ -2948,7 +2968,28 @@ class NativeSlicerEngine(context: Context) :
             copyClearances = outlines(result.copyHullCounts, result.copyHulls).mapIndexed { index, outline ->
                 CopyClearance(outline, result.copyTops.getOrElse(index) { 0.0 })
             },
+            imexConflict = result.imexConflict,
         )
+    }
+
+    override suspend fun imexPreSliceWarnings(
+        plate: List<PlacedModel>,
+        profiles: SlicingProfileSelection,
+        plateSettings: List<ModelSettings>,
+        plates: List<Int>,
+    ): List<List<String>> = withContext(Dispatchers.IO) {
+        if (!status().ready) return@withContext plates.map { emptyList() }
+        NativeBindings.imexPreSliceWarnings(
+            plate = nativePlate(plate),
+            printerProfile = profiles.printer.value,
+            filamentProfile = profiles.filament.value,
+            filamentProfiles = profiles.allFilaments.map(ProfileId::value).toTypedArray(),
+            processProfile = profiles.process.value,
+            plateSettingKeys = plateSettings.flatMap { it.values.keys }.toTypedArray(),
+            plateSettingValues = plateSettings.flatMap { it.values.values }.toTypedArray(),
+            plateSettingCounts = plateSettings.map { it.values.size }.toIntArray(),
+            plates = plates.toIntArray(),
+        ).map { it.toList() }
     }
 
     private fun validationMessage(text: String, objectIndex: Int, instanceIndex: Int, option: String) =
@@ -3190,6 +3231,10 @@ class NativeSlicerEngine(context: Context) :
         mixedFilaments = mixedFilaments.map { slot ->
             MixedFilamentSlot(slot = slot.slot, mix = slot.mix.toMix(), broken = slot.broken, ramp = slot.ramp.toList())
         },
+        imexModes = imexModes.indices.map { index ->
+            ImexModeChoice(imexModes[index], ImexModeKind.entries.getOrElse(imexModeKinds.getOrElse(index) { 0 }) { ImexModeKind.PRIMARY })
+        },
+        imexProcessMode = imexProcessMode,
     )
 
     private fun MixedFilament.toNative() = NativeMixedFilament(

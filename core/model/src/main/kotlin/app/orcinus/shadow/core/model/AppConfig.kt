@@ -128,6 +128,11 @@ object AppConfigKeys {
     const val AUTO_ARRANGE = "auto_arrange"
     /** "Show options when adding a primitive": PrimitiveSizeDialog asks for the size of a shape before it is added. */
     const val ENABLE_PRIMITIVE_SIZE_DIALOG = "enable_primitive_size_dialog"
+    /**
+     * The printer tab's "Pre-slice warnings": the slice button warns first of a
+     * parallel IDEX/IQEX mode's concerns unless it is "false" (no AppConfig default).
+     */
+    const val IMEX_PRE_SLICE_WARNINGS = "imex_pre_slice_warnings"
     const val ENABLE_HIGH_LOW_TEMP_MIXED_PRINTING = "enable_high_low_temp_mixed_printing"
     const val AUTO_SLICE_AFTER_CHANGE = "auto_slice_after_change"
     const val AUTO_SLICE_CHANGE_DELAY_SECONDS = "auto_slice_change_delay_seconds"
@@ -233,6 +238,7 @@ object AppConfigKeys {
         AUTO_CALCULATE_FLUSH,
         AUTO_ARRANGE,
         ENABLE_PRIMITIVE_SIZE_DIALOG,
+        IMEX_PRE_SLICE_WARNINGS,
         ENABLE_HIGH_LOW_TEMP_MIXED_PRINTING,
         AUTO_SLICE_AFTER_CHANGE,
         AUTO_SLICE_CHANGE_DELAY_SECONDS,

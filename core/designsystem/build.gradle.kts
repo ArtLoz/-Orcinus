@@ -149,6 +149,8 @@ val orcaIconNames = listOf(
     // PartPlate's icons (PartPlateList::generate_icon_textures).
     "plate_close", "plate_orient", "plate_arrange", "plate_locked", "plate_unlocked", "plate_move_front", "plate_name_edit",
     "plate_settings_changed",
+    // The IDEX/IQEX mode icon of a plate, one per ImexModeKind (m_imex_mode_textures).
+    "plate_imex_normal_mode", "plate_imex_copy_mode", "plate_imex_mirror_mode", "plate_imex_custom_mode",
     "plate_settings", "printer", "process", "save", "search", "seperator",
     "spin_dec", "spin_inc", "split_objects", "split_parts", "tab_3d_active", "tab_home_active", "tab_monitor_active",
     "tab_preview_active", "toolbar_add_plate", "toolbar_arrange", "toolbar_assemble",
@@ -183,6 +185,7 @@ val orcaIconNames = listOf(
 val orcaDarkIconNames = listOf(
     "plate_close", "plate_orient", "plate_arrange", "plate_locked", "plate_unlocked", "plate_move_front", "plate_name_edit",
     "plate_settings", "plate_settings_changed",
+    "plate_imex_normal_mode", "plate_imex_copy_mode", "plate_imex_mirror_mode", "plate_imex_custom_mode",
     "toolbar_open", "toolbar_add_plate", "toolbar_orient", "toolbar_arrange", "instance_add",
     "instance_remove", "split_objects", "split_parts", "toolbar_variable_layer_height",
     "toolbar_move", "toolbar_rotate", "toolbar_scale", "toolbar_flatten", "toolbar_cut",

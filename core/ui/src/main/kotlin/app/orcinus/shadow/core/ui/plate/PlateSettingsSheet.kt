@@ -50,6 +50,8 @@ import app.orcinus.shadow.core.designsystem.component.OrcaSheet
 import app.orcinus.shadow.core.designsystem.component.OrcaTextField
 import app.orcinus.shadow.core.designsystem.theme.OrcaTheme
 import app.orcinus.shadow.core.model.BedTypeChoice
+import app.orcinus.shadow.core.model.Imex
+import app.orcinus.shadow.core.model.ImexModeChoice
 import app.orcinus.shadow.core.model.LayerSequence
 import app.orcinus.shadow.core.model.PlateSettingsChoice
 import app.orcinus.shadow.core.ui.orca.orcaString
@@ -66,7 +68,9 @@ import kotlin.math.roundToInt
  * enabled ([spiralOn] is the plate's mode now), as PartPlate::set_spiral_vase_mode()
  * does; the name is kept however the sheet closes, as the dialog keeps it.
  * [onlyLayerSequence] shows the filament sequences alone, as the dialog the
- * plate tab's "Customize" opens ("only_layer_sequence").
+ * plate tab's "Customize" opens ("only_layer_sequence"). For an IDEX/IQEX
+ * printer the sheet also picks the plate's mode among [imexModes], which the
+ * desktop app picks from its plate's mode icon (its right-click menu).
  */
 @Composable
 fun PlateSettingsSheet(
@@ -80,6 +84,12 @@ fun PlateSettingsSheet(
     /** printer_structure is I3: the question adds that such printers make no timelapse. */
     i3: Boolean,
     onlyLayerSequence: Boolean = false,
+    /** The modes an IDEX/IQEX printer's plate can be set to, Primary first; empty for another printer. */
+    imexModes: List<ImexModeChoice> = emptyList(),
+    /** The mode the plate stores (PartPlate::get_imex_mode()). */
+    imexMode: String = Imex.PRIMARY,
+    /** OK with another mode chosen (PartPlate::set_imex_mode()), before [onConfirm]. */
+    onImexMode: (String) -> Unit = {},
     onDismiss: (name: String) -> Unit,
     onConfirm: (name: String, choice: PlateSettingsChoice, vaseSettingsAgreed: Boolean) -> Unit,
 ) {
@@ -94,6 +104,12 @@ fun PlateSettingsSheet(
     var otherLayers by remember { mutableStateOf(choice.otherLayersSequence) }
     var invalidLayer by remember { mutableStateOf(false) }
     var askingSpiral by remember { mutableStateOf<PlateSettingsChoice?>(null) }
+    var chosenImexMode by remember { mutableStateOf(imexMode) }
+
+    fun finish(chosen: PlateSettingsChoice, vaseSettingsAgreed: Boolean) {
+        if (chosenImexMode != imexMode) onImexMode(chosenImexMode)
+        onConfirm(plateName, chosen, vaseSettingsAgreed)
+    }
 
     fun confirm() {
         val ranges = otherLayers
@@ -103,7 +119,7 @@ fun PlateSettingsSheet(
             return
         }
         val chosen = PlateSettingsChoice(bedType, printSequence, spiral, firstLayer, ranges?.sortedWith(LAYER_ORDER))
-        if (spiral == true && !spiralOn) askingSpiral = chosen else onConfirm(plateName, chosen, false)
+        if (spiral == true && !spiralOn) askingSpiral = chosen else finish(chosen, false)
     }
 
     OrcaSheet(onDismissRequest = { onDismiss(plateName) }, dialogWidth = PLATE_SETTINGS_WIDTH, skipPartiallyExpanded = true) {
@@ -145,6 +161,17 @@ fun PlateSettingsSheet(
                         },
                         onSelect = { spiral = listOf(null, true, false)[it] },
                     )
+                }
+                // The plate's IDEX/IQEX mode (imex_parallel_mode), whose menu checks the mode
+                // the plate stores, while the printer is an IDEX/IQEX one.
+                if (imexModes.isNotEmpty()) {
+                    SettingRow(orcaString("IDEX/IQEX Print Mode")) {
+                        ChoiceField(
+                            options = imexModes.map { imexModeLabel(it.name) },
+                            selected = imexModes.indexOfFirst { it.name == chosenImexMode }.coerceAtLeast(0),
+                            onSelect = { chosenImexMode = imexModes[it].name },
+                        )
+                    }
                 }
             }
             SettingRow(orcaString("First layer filament sequence")) {
@@ -215,13 +242,13 @@ fun PlateSettingsSheet(
             confirmButton = {
                 OrcaButton(orcaString("Yes"), onClick = {
                     askingSpiral = null
-                    onConfirm(plateName, chosen, true)
+                    finish(chosen, true)
                 })
             },
             dismissButton = {
                 OrcaButton(orcaString("No"), style = OrcaButtonStyle.Regular, onClick = {
                     askingSpiral = null
-                    onConfirm(plateName, chosen, false)
+                    finish(chosen, false)
                 })
             },
             text = { Text(text, style = OrcaTheme.typography.body14) },

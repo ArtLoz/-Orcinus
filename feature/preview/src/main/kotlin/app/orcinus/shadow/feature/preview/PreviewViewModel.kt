@@ -34,6 +34,8 @@ import app.orcinus.shadow.core.model.sectionViewSphere
 import app.orcinus.shadow.core.model.SliceJobId
 import app.orcinus.shadow.core.model.SliceMode
 import app.orcinus.shadow.core.model.mesh
+import app.orcinus.shadow.core.model.effectiveImexMode
+import app.orcinus.shadow.core.model.partPlates
 import app.orcinus.shadow.core.model.plateOrigins
 import app.orcinus.shadow.core.model.SentFilament
 import app.orcinus.shadow.core.model.BuildVolumeFit
@@ -117,6 +119,8 @@ data class PreviewUiState(
     val canSelectPlate: Boolean = false,
     /** The plates' names, empty for one the user did not name. */
     val plateNames: List<String> = listOf(""),
+    /** The IDEX/IQEX mode every plate prints in (PartPlate::get_effective_imex_mode()), whose zones it shows. */
+    val plateImexModes: List<String> = emptyList(),
     /** The all plates stats item of the plate bar; null while there is none. */
     val allPlates: AllPlatesStats? = null,
     /** "Slice all" can start, which the all plates stats item does. */
@@ -465,6 +469,7 @@ private fun PlateState.toPreviewUiState(connection: PrinterConnection?, section:
     bedType = currentBedType(),
     canSelectPlate = !busy && !slicingAll,
     plateNames = plates.map(PartPlate::name),
+    plateImexModes = partPlates().map { it.settings.effectiveImexMode(presets?.imexProcessMode.orEmpty()) },
     allPlates = allPlatesStats(),
     canSliceAll = canSliceAll,
     shells = validation?.printObjects.orEmpty().mapNotNull { printed -> objects.getOrNull(printed.objectIndex)?.let { it to printed.printZMin } },

@@ -30,6 +30,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import app.orcinus.shadow.core.designsystem.component.OrcaIconButton
+import app.orcinus.shadow.core.model.AppConfigKeys
 import app.orcinus.shadow.core.model.FilamentTemperatureWarning
 import app.orcinus.shadow.core.model.PresetSave
 import app.orcinus.shadow.core.model.SearchCatalogOutcome
@@ -86,6 +87,7 @@ import app.orcinus.shadow.domain.plate.ObservePlateUseCase
 import app.orcinus.shadow.domain.plate.PresetSettingsTabs
 import app.orcinus.shadow.domain.plate.SetBedShapeUseCase
 import app.orcinus.shadow.domain.plate.SelectPresetUseCase
+import app.orcinus.shadow.domain.preferences.AppPreferences
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
@@ -112,6 +114,8 @@ class PresetSettingsViewModel(
     private val settingsTabs: PresetSettingsTabs,
     private val setBedShape: SetBedShapeUseCase,
     private val bedShapeFiles: BedShapeFilesUseCase? = null,
+    /** The app configuration, whose imex_pre_slice_warnings the printer tab's check box shows and sets. */
+    private val preferences: AppPreferences? = null,
 ) : ViewModel() {
     private val plate: StateFlow<PlateState> = observePlate()
 
@@ -192,6 +196,14 @@ class PresetSettingsViewModel(
 
     suspend fun setBedShape(shape: BedShape) = setBedShape.invoke(shape)
 
+    /** TabPrinter's "Pre-slice warnings": on unless the app configuration says "false". */
+    fun imexPreSliceWarnings(): Boolean = preferences?.values?.value?.get(AppConfigKeys.IMEX_PRE_SLICE_WARNINGS) != "false"
+
+    fun setImexPreSliceWarnings(enabled: Boolean) {
+        val preferences = preferences ?: return
+        viewModelScope.launch { preferences.set(AppConfigKeys.IMEX_PRE_SLICE_WARNINGS, if (enabled) "true" else "false") }
+    }
+
     /** BedShapeDialog's files and drawing. */
     val bedFiles: BedShapeFileActions = bedShapeFiles?.let { use ->
         BedShapeFileActions(
@@ -258,6 +270,8 @@ fun PresetSettingsRoute(
             gcodePlaceholder = viewModel::gcodePlaceholder,
             filamentTemperatureWarning = viewModel::filamentTemperatureWarning,
             suppressFilamentTemperatureWarning = viewModel::suppressFilamentTemperatureWarning,
+            imexPreSliceWarnings = viewModel::imexPreSliceWarnings,
+            setImexPreSliceWarnings = viewModel::setImexPreSliceWarnings,
         ),
         presetChange = PresetChangeActions(
             resolve = viewModel::resolvePresetChange,

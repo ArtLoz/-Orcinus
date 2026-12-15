@@ -565,6 +565,8 @@ PresetState preset_state(Slic3r::PresetBundle& bundle)
     }
     state.extruder_count = bundle.get_printer_extruder_count();
     state.pellet_printer = printer.opt_bool("pellet_modded_printer");
+    // The IDEX/IQEX mode icon of the plates and the process preset's mode.
+    detail::describe_imex_modes(bundle, state);
     return state;
 }
 

@@ -10139,3 +10139,117 @@ TEST_CASE("Texture displacement paints a layer onto the cube's top and bakes it 
     remove.slot = 0;
     CHECK(orca::edit_texture_displacement(after, remove, profiles, output_path("texture-remove")).layers.empty());
 }
+
+// An IDEX printer of the Vivedino profiles: the modes its plates take
+// (imex_plate_mode_choices()), the zones a mode lays on the plate
+// (PartPlate::calc_imex_zones()), the placement check that refuses a slice
+// (PartPlate::imex_placement_violation(), Plater's imex_placement_error()) and
+// the warnings before one (collect_imex_warnings()).
+TEST_CASE("An IDEX plate in a parallel mode keeps its objects in the primary zone", "[Adapter][IMEX]")
+{
+    require_engine();
+    REQUIRE(orca::apply_setup({"Creality K2 Plus", "Xplorer IDEX"}, {"Generic PLA @K2 Plus-all", "Generic PLA @System", "Generic PETG @System"}).status
+            == orca::SceneStatus::success);
+    orca::select_plate(0, 1);
+    orca::ProfileSelection xplorer;
+    xplorer.printer = "Xplorer IDEX 0.4 nozzle";
+    xplorer.process = "0.20mm Standard @Xplorer 0.4";
+    xplorer.filament = "Generic PLA @System";
+    // One filament per extruder: update_multi_material_filament_presets() gives the
+    // two tools of the IDEX a slot each.
+    xplorer.filaments = {"Generic PLA @System", "Generic PLA @System"};
+
+    // Primary first, then the table's modes; the table's own "primary" row is left out.
+    const orca::PresetState presets = orca::select_preset(orca::PresetChoice::printer, xplorer.printer);
+    INFO(presets.message);
+    REQUIRE(presets.status == orca::SceneStatus::success);
+    CHECK(presets.imex_modes == std::vector<std::string>{"primary", "copy", "mirror"});
+    CHECK(presets.imex_mode_kinds == std::vector<std::int32_t>{0, 1, 2});
+
+    // The printable area is 10..410 x 0..400 and imex_nozzle_clearance_x 40: a copy mode gives
+    // the second tool the right half; a mirror mode too, with the carriage strip inside the
+    // primary zone's right edge. A copy tool travels with the primary, so it has no strip.
+    const orca::PlateDescription plate = orca::describe_plate(xplorer, (fs::path(device_dir) / "tmp" / "imex").string());
+    INFO(plate.message);
+    REQUIRE(plate.status == orca::SceneStatus::success);
+    REQUIRE(plate.imex_zone_counts.size() == plate.imex_zone_modes.size());
+    std::map<std::pair<std::string, std::int32_t>, std::vector<std::array<double, 4>>> zones;
+    std::size_t corner = 0;
+    for (std::size_t zone = 0; zone < plate.imex_zone_modes.size(); ++zone) {
+        std::array<double, 4> box{1e9, 1e9, -1e9, -1e9};
+        for (std::int32_t at = 0; at < plate.imex_zone_counts[zone]; ++at, ++corner) {
+            const double x = plate.imex_zone_triangles[corner * 2];
+            const double y = plate.imex_zone_triangles[corner * 2 + 1];
+            box = {std::min(box[0], x), std::min(box[1], y), std::max(box[2], x), std::max(box[3], y)};
+        }
+        zones[{plate.imex_zone_modes[zone], plate.imex_zone_kinds[zone]}].push_back(box);
+    }
+    CHECK(corner * 2 == plate.imex_zone_triangles.size());
+    const auto check_box = [](const std::vector<std::array<double, 4>>& boxes, const std::array<double, 4>& expected) {
+        REQUIRE(boxes.size() == 1);
+        for (std::size_t index = 0; index < 4; ++index) {
+            CHECK(boxes.front()[index] == Catch::Approx(expected[index]).margin(0.01));
+        }
+    };
+    check_box(zones[{"copy", std::int32_t(orca::ImexZoneKind::copy)}], {210, 0, 410, 400});
+    CHECK(zones.count({"copy", std::int32_t(orca::ImexZoneKind::collision)}) == 0);
+    check_box(zones[{"mirror", std::int32_t(orca::ImexZoneKind::mirror)}], {210, 0, 410, 400});
+    check_box(zones[{"mirror", std::int32_t(orca::ImexZoneKind::collision)}], {170, 0, 210, 400});
+    CHECK(zones.count({"primary", std::int32_t(orca::ImexZoneKind::copy)}) == 0);
+
+    // The 20 mm calibration cube in the primary zone, in the copy tool's zone, and across the mirror strip.
+    const orca::ModelInspection cube = orca::inspect_model({}, xplorer, output_path("imex-cube.mesh"), {});
+    INFO(cube.message);
+    REQUIRE(cube.status == orca::SceneStatus::success);
+    const auto at = [&cube](const double x) {
+        std::vector<double> placement = matrix_of(cube);
+        placement[12] = x;
+        placement[13] = 200.0;
+        return placement;
+    };
+    const auto mode = [](const std::string& name) {
+        orca::ModelSettings settings;
+        settings.keys = {"imex_parallel_mode"};
+        settings.values = {name};
+        return settings;
+    };
+    const std::string object_error = Slic3r::I18N::translate(
+        "Cannot slice: an object overlaps an area reserved for IDEX/IQEX parallel printing "
+        "(a secondary zone, or a carriage clearance strip inside the primary zone).");
+
+    const orca::PlateValidation accepted = orca::validate_plate(plate_of({}, at(100.0)), xplorer, mode("copy"));
+    REQUIRE(accepted.read);
+    CHECK(accepted.error.text.empty());
+    CHECK_FALSE(accepted.imex_conflict);
+    const orca::PlateValidation refused = orca::validate_plate(plate_of({}, at(300.0)), xplorer, mode("copy"));
+    REQUIRE(refused.read);
+    CHECK(refused.error.text == object_error);
+    // In Primary the whole bed is the primary tool's.
+    CHECK(orca::validate_plate(plate_of({}, at(300.0)), xplorer, {}).error.text.empty());
+    CHECK(orca::validate_plate(plate_of({}, at(195.0)), xplorer, mode("mirror")).error.text == object_error);
+    CHECK(orca::validate_plate(plate_of({}, at(195.0)), xplorer, mode("copy")).error.text.empty());
+
+    // The slice is refused as the validation is.
+    const std::string refused_path = output_path("imex-refused.gcode");
+    const orca::SliceResult sliced = orca::slice("imex-refused", plate_of({}, at(300.0)), refused_path, {}, xplorer, mode("copy"), {});
+    CHECK(sliced.status == orca::SliceStatus::invalid_print);
+    CHECK(sliced.message == object_error);
+    CHECK_FALSE(fs::exists(refused_path));
+
+    // collect_imex_warnings(): the copy tool prints the second filament, of another type.
+    orca::ProfileSelection two_filaments = xplorer;
+    two_filaments.filaments = {"Generic PLA @System", "Generic PETG @System"};
+    const std::vector<std::vector<std::string>> warnings =
+        orca::imex_pre_slice_warnings(plate_of({}, at(100.0)), two_filaments, {mode("copy")}, {0});
+    REQUIRE(warnings.size() == 1);
+    const std::string mismatch = (boost::format(Slic3r::I18N::translate(
+                                      "Filament type mismatch: T%d uses %s and T%d uses %s. "
+                                      "These materials have incompatible requirements and are not designed to print together."))
+                                  % 1 % "PLA" % 2 % "PETG").str();
+    CHECK(std::find(warnings.front().begin(), warnings.front().end(), mismatch) != warnings.front().end());
+    CHECK(orca::imex_pre_slice_warnings(plate_of({}, at(100.0)), two_filaments, {orca::ModelSettings{}}, {0}).front().empty());
+
+    // Back to the printer the other tests work with.
+    REQUIRE(orca::apply_setup({"Creality K2 Plus"}, {"Generic PLA @K2 Plus-all"}).status == orca::SceneStatus::success);
+    REQUIRE(orca::select_preset(orca::PresetChoice::printer, "Creality K2 Plus 0.4 nozzle").status == orca::SceneStatus::success);
+}

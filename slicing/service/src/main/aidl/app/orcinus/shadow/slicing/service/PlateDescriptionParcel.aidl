@@ -26,4 +26,10 @@ parcelable PlateDescriptionParcel {
     @nullable String[] logoBedTypes;
     @nullable double[] logoRects;
     @nullable String[] logoTextures;
+    /** The IDEX/IQEX zones: each one's mode, ImexZoneKind name and corner count; the corners, x and y; and the ImexVizTheme name. */
+    @nullable String[] imexZoneModes;
+    @nullable String[] imexZoneKinds;
+    @nullable int[] imexZoneCounts;
+    @nullable double[] imexZoneTriangles;
+    @nullable String imexTheme;
 }

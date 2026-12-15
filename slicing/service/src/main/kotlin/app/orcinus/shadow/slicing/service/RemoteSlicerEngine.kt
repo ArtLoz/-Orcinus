@@ -1845,6 +1845,15 @@ class RemoteSlicerEngine(
     override suspend fun validatePlate(plate: List<PlacedModel>, profiles: SlicingProfileSelection, plateSettings: ModelSettings): PlateValidation? =
         remote({ null }) { validatePlate(plate.toParcels(), profiles.toParcel(), plateSettings.toParcel()) }?.toPlateValidation()
 
+    override suspend fun imexPreSliceWarnings(
+        plate: List<PlacedModel>,
+        profiles: SlicingProfileSelection,
+        plateSettings: List<ModelSettings>,
+        plates: List<Int>,
+    ): List<List<String>> = remote({ plates.map { emptyList() } }) {
+        imexPreSliceWarnings(plate.toParcels(), profiles.toParcel(), plateSettings.map { it.toParcel() }.toTypedArray(), plates.toIntArray()).toImexWarnings()
+    }
+
     override suspend fun overhangNormalZ(profiles: SlicingProfileSelection): Float? =
         remote({ Double.NaN }) { overhangNormalZ(profiles.toParcel()) }.takeUnless(Double::isNaN)?.toFloat()
 

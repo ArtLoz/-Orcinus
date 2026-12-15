@@ -332,6 +332,13 @@ data class PlateGeometry(
      */
     val bedTypeLogo: Boolean = false,
     val bedLogos: List<BedLogo> = emptyList(),
+    /**
+     * PartPlate::calc_imex_zones() of an IDEX/IQEX printer: the zones of every
+     * mode a plate can print in but Primary, from the plate's origin; a plate
+     * draws the ones of its effective mode, in [imexTheme]'s colours.
+     */
+    val imexZones: List<ImexZone> = emptyList(),
+    val imexTheme: ImexVizTheme = ImexVizTheme.STANDARD,
 )
 
 /**
@@ -710,6 +717,12 @@ data class PlateValidation(
      * while it prints by layer.
      */
     val copyClearances: List<CopyClearance> = emptyList(),
+    /**
+     * PartPlate::has_imex_multimaterial_conflict(): the plate prints in a
+     * parallel IDEX/IQEX mode with filaments the slicer refuses there, which
+     * the warning badge on its mode icon shows.
+     */
+    val imexConflict: Boolean = false,
 )
 
 /**

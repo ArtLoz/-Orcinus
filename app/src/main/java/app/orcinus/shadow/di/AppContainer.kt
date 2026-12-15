@@ -102,6 +102,7 @@ import app.orcinus.shadow.domain.plate.FlushVolumesWarning
 import app.orcinus.shadow.domain.plate.GcodeSender
 import app.orcinus.shadow.domain.plate.GetSetupFilamentsUseCase
 import app.orcinus.shadow.domain.plate.GetSetupPrintersUseCase
+import app.orcinus.shadow.domain.plate.ImexSliceWarnings
 import app.orcinus.shadow.domain.plate.ImportConfigUseCase
 import app.orcinus.shadow.domain.plate.InvalidateCutInfoUseCase
 import app.orcinus.shadow.domain.plate.ListHostPrintersUseCase
@@ -182,6 +183,7 @@ import app.orcinus.shadow.domain.plate.SetGizmoOpenUseCase
 import app.orcinus.shadow.domain.plate.SetNumberOfInstancesUseCase
 import app.orcinus.shadow.domain.plate.SetPlateObjectAutoDropUseCase
 import app.orcinus.shadow.domain.plate.SetPlateObjectPrintableUseCase
+import app.orcinus.shadow.domain.plate.SetPlateImexModeUseCase
 import app.orcinus.shadow.domain.plate.SetPlateSettingsUseCase
 import app.orcinus.shadow.domain.plate.SetSettingsScopeUseCase
 import app.orcinus.shadow.domain.plate.SetSliceModeUseCase
@@ -416,7 +418,9 @@ class AppContainer(context: Context) : AboutViewModelFactory {
         projectModelName = { directory -> withContext(Dispatchers.IO) { AppProjectInfoFiles(applicationContext).read(directory).modelName } },
     )
     private val sliceAllPlates = SliceAllPlatesUseCase(slicePlate, plateRepository, applicationScope)
-    val sliceAction = SliceActionUseCase(slicePlate, sliceAllPlates, plateRepository)
+    /** Plater's IDEX/IQEX parallel mode warnings before the slice button slices. */
+    val imexSliceWarnings = ImexSliceWarnings(engine, appPreferences, plateRepository)
+    val sliceAction = SliceActionUseCase(slicePlate, sliceAllPlates, plateRepository, imexSliceWarnings, applicationScope)
     val setSliceMode = SetSliceModeUseCase(plateRepository)
     /** Android's share sheet for the G-code and the project. */
     private val fileShare = AppFileShare(applicationContext, "${applicationContext.packageName}.files")
@@ -806,6 +810,7 @@ class AppContainer(context: Context) : AboutViewModelFactory {
             sectionView = sectionViewStore,
             sectionViewCut = SectionViewCutUseCase(engine, sceneFiles, plateRepository),
             primitiveSize = primitiveSizePrompt,
+            plateImexMode = SetPlateImexModeUseCase(plateRepository),
             replaceObjectVolume = replaceObjectVolume,
             openSimplify = openSimplify,
             previewSimplify = PreviewSimplifyUseCase(engine, sceneFiles, plateRepository),
@@ -999,6 +1004,7 @@ class AppContainer(context: Context) : AboutViewModelFactory {
         settingsTabs = settingsTabs,
         setBedShape = setBedShape,
         bedShapeFiles = bedShapeFiles,
+        preferences = appPreferences,
     )
 
     // The Parameter Table (ObjectTableDialog), which the sidebar and the object menus open.

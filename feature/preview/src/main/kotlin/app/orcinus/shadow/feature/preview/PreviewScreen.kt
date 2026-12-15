@@ -657,6 +657,7 @@ internal fun PreviewScreen(
                     bedType = state.bedType,
                     followCurrentPlate = true,
                     plateNames = state.plateNames.map { it.ifEmpty { untitled } },
+                    plateImexModes = state.plateImexModes,
                     orbitSpeed = canvas.orbitSpeed,
                     freeCamera = canvas.freeCamera,
                     zoomToFingers = canvas.zoomToMouse,

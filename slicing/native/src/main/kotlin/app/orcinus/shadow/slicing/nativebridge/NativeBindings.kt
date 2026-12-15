@@ -100,6 +100,12 @@ internal class NativePlateDescription(
     @JvmField val logoBedTypes: Array<String>,
     @JvmField val logoRects: DoubleArray,
     @JvmField val logoTextures: Array<String>,
+    /** Every IDEX/IQEX zone: its mode, its ImexZoneKind, its corner count; the corners, x and y; and imex_viz_theme. */
+    @JvmField val imexZoneModes: Array<String>,
+    @JvmField val imexZoneKinds: IntArray,
+    @JvmField val imexZoneCounts: IntArray,
+    @JvmField val imexZoneTriangles: FloatArray,
+    @JvmField val imexVizTheme: Int,
 )
 
 /** Constructed by the native bridge; see WipeTowerState in orca_engine_adapter.hpp. */
@@ -283,6 +289,10 @@ internal class NativePresetState(
     @JvmField val pelletPrinter: Boolean,
     @JvmField val physicalFilaments: Int,
     @JvmField val mixedFilaments: Array<NativeMixedFilamentSlot>,
+    /** An IDEX/IQEX printer's plate modes and the icon of each (ImexModeKind), and the process preset's mode. */
+    @JvmField val imexModes: Array<String>,
+    @JvmField val imexModeKinds: IntArray,
+    @JvmField val imexProcessMode: String,
 )
 
 /** MixedFilament of orca_engine_adapter.hpp; the curve flattened to x, y and the two tangents of each point. */
@@ -729,6 +739,8 @@ internal class NativePlateValidation(
     @JvmField val copyHullCounts: IntArray,
     @JvmField val copyHulls: DoubleArray,
     @JvmField val copyTops: DoubleArray,
+    /** PartPlate::has_imex_multimaterial_conflict(). */
+    @JvmField val imexConflict: Boolean,
 )
 
 internal class NativeThumbnailSizes(
@@ -1537,6 +1549,23 @@ internal object NativeBindings {
         filamentProfiles: Array<String>,
         processProfile: String,
     ): NativePlateValidation
+
+    /**
+     * collect_imex_warnings() of the plates at [plates] among the plates whose
+     * settings follow one another ([plateSettingCounts] of each); see
+     * imex_pre_slice_warnings in orca_engine_adapter.hpp.
+     */
+    external fun imexPreSliceWarnings(
+        plate: NativePlate,
+        printerProfile: String,
+        filamentProfile: String,
+        filamentProfiles: Array<String>,
+        processProfile: String,
+        plateSettingKeys: Array<String>,
+        plateSettingValues: Array<String>,
+        plateSettingCounts: IntArray,
+        plates: IntArray,
+    ): Array<Array<String>>
 
     /** GLVolumeCollection::get_selection_support_normal_z(): the canvas's overhang highlight; NaN without presets. */
     external fun overhangNormalZ(

@@ -587,9 +587,8 @@ if (is_marlin_flavor)
         optgroup->append_single_option_line("machine_unload_filament_time", "printer_multimaterial_advanced#filament-unload-time");
         optgroup->append_single_option_line("machine_tool_change_time", "printer_multimaterial_advanced#tool-change-time");
 
-        // IDEX/IQEX (IMEX) parallel printing configuration. The desktop app's "Pre-slice warnings"
-        // switch (an app setting, not of the profile) and its table of modes (IMEXModesCtrl) are
-        // widgets of their own, which the app does not have yet.
+        // IDEX/IQEX (IMEX) parallel printing configuration. The desktop app's table of modes
+        // (IMEXModesCtrl) is a widget of its own, which the app does not have yet.
         optgroup = page->new_optgroup("IDEX/IQEX Configuration", "param_advanced");
         optgroup->append_single_option_line("is_imex", "printer_multimaterial_idex_iqex#idexiqex-printer");
         optgroup->append_single_option_line("imex_firmware_managed_zones", "printer_multimaterial_idex_iqex#firmware-managed-zones");
@@ -599,6 +598,18 @@ if (is_marlin_flavor)
         optgroup->append_single_option_line("imex_nozzle_clearance_x", "printer_multimaterial_idex_iqex#nozzle-clearance-x");
         optgroup->append_single_option_line("imex_nozzle_clearance_y", "printer_multimaterial_idex_iqex#nozzle-clearance-y");
         optgroup->append_single_option_line("imex_carriage_margin", "printer_multimaterial_idex_iqex#safety-margin");
+        {
+            // Toggle for pre-slice IMEX safety warnings (stored in app_config, not printer profile):
+            // a line of no option whose widget is the check box, which the app draws.
+            Line line = Line{ "Pre-slice warnings",
+                              "Show a warning dialog before slicing if IDEX/IQEX parallel mode "
+                              "concerns are detected (bed temperature conflicts, filament type "
+                              "mismatches, multi-material conflicts). Can be suppressed from the "
+                              "dialog itself. Re-enable here if suppressed accidentally." };
+            line.label_path = "printer_multimaterial_idex_iqex#pre-slice-warnings";
+            line.widget = SettingWidget::imex_pre_slice_warnings;
+            optgroup->append_line(line);
+        }
         optgroup->append_single_option_line("imex_viz_theme", "printer_multimaterial_idex_iqex#visualization-theme");
 
         m_pages.insert(m_pages.end() - n_after_single_extruder_MM, page);

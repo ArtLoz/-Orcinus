@@ -19,6 +19,7 @@ add_library(orca_engine_adapter STATIC
     engine_context.cpp
     flush_volumes.cpp
     gcode_files.cpp
+    imex.cpp
     nanosvg.cpp
     texture_displacement.cpp
     texture_import.cpp

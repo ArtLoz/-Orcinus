@@ -274,6 +274,11 @@ class PresetSettingsTabs(
                     (request is SettingsRequest.Reset || (request is SettingsRequest.Change && request.id.substringBefore('#') in BED_SHAPE_KEYS))
                 ) {
                     platePresets().apply(null, presetManager.presets())
+                } else if (kind == PresetKind.PRINTER && request is SettingsRequest.Change && request.id.substringBefore('#') in IMEX_KEYS) {
+                    // Plater::on_config_change() of is_imex refreshes the plates' mode icons,
+                    // and PartPlate::build_imex_cache_key() lays the zones out again after
+                    // the others: the presets and the plate are described anew.
+                    platePresets().apply(null, presetManager.presets())
                 }
                 // TabPrintPlate::on_value_change(): "Customize" of a filament sequence,
                 // which the plate takes in the filaments' order, posts
@@ -429,6 +434,23 @@ class PresetSettingsTabs(
             "bed_custom_model",
             "extruder_clearance_height_to_lid",
             "extruder_clearance_height_to_rod",
+        )
+
+        /**
+         * The printer settings of the plates' IDEX/IQEX zones, mode icon and the
+         * colours of the zones (PartPlate::build_imex_cache_key(), imex_viz_theme).
+         */
+        val IMEX_KEYS = setOf(
+            "is_imex",
+            "imex_tools_per_gantry",
+            "imex_gantry_count",
+            "imex_tool_layout",
+            "imex_nozzle_clearance_x",
+            "imex_nozzle_clearance_y",
+            "imex_carriage_margin",
+            "imex_viz_theme",
+            "imex_mode_names",
+            "imex_mode_active_tools",
         )
 
         /** The plate's choices of a filament sequence, and their LayerSeq::flsCustomize. */

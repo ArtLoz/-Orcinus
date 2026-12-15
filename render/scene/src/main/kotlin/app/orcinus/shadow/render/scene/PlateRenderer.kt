@@ -7,6 +7,8 @@ import androidx.compose.ui.geometry.Rect
 import app.orcinus.shadow.core.model.BedLogoKind
 import app.orcinus.shadow.core.model.BuildVolumeShape
 import app.orcinus.shadow.core.model.ColorRgba
+import app.orcinus.shadow.core.model.ImexVizTheme
+import app.orcinus.shadow.core.model.ImexZoneKind
 import app.orcinus.shadow.core.model.Point2
 import app.orcinus.shadow.core.model.ShadowMode
 import app.orcinus.shadow.render.scene.gl.GlDepthTarget
@@ -175,7 +177,13 @@ internal data class SceneLayerEditing(val view: LayerEditingView, val indexes: S
  * Where the plates stand, in their order, and which one is current
  * (PartPlateList): every plate is the printer's plate moved to its origin.
  */
-internal class ScenePlates(val origins: List<Vec3>, val current: Int, val names: List<String> = emptyList()) {
+internal class ScenePlates(
+    val origins: List<Vec3>,
+    val current: Int,
+    val names: List<String> = emptyList(),
+    /** The IDEX/IQEX mode every plate prints in (PartPlate::get_effective_imex_mode()), whose zones it shows. */
+    val imexModes: List<String> = emptyList(),
+) {
     val currentOrigin: Vec3 get() = origins.getOrElse(current) { Vec3.ZERO }
 
     companion object {
@@ -611,7 +619,12 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
             }
             // PartPlateList::render()
             plates.origins.forEachIndexed { index, origin ->
-                renderPlate(programs, bed, frame, bottom, origin, index, selected = index == plates.current, name = plates.names.getOrNull(index))
+                renderPlate(
+                    programs, bed, frame, bottom, origin, index,
+                    selected = index == plates.current,
+                    name = plates.names.getOrNull(index),
+                    imexMode = plates.imexModes.getOrNull(index),
+                )
             }
             GLES30.glDisable(GLES30.GL_DEPTH_TEST)
         }
@@ -833,7 +846,17 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
      * background of a plate other than the current one, the excluded area, the
      * grid, the current plate's texture, and the plate's number.
      */
-    private fun renderPlate(programs: Programs, bed: GpuBed, frame: SceneFrame, bottom: Boolean, origin: Vec3, index: Int, selected: Boolean, name: String?) {
+    private fun renderPlate(
+        programs: Programs,
+        bed: GpuBed,
+        frame: SceneFrame,
+        bottom: Boolean,
+        origin: Vec3,
+        index: Int,
+        selected: Boolean,
+        name: String?,
+        imexMode: String? = null,
+    ) {
         val view = (frame.view * Affine3().translated(origin)).toFloatArray()
         val flat = programs.flat
         flat.use()
@@ -853,6 +876,7 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
             val exclude = if (selected) EXCLUDE_AREA_COLOR else EXCLUDE_AREA_UNSELECTED_COLOR
             flat.setVec4("uniform_color", exclude[0], exclude[1], exclude[2], exclude[3])
             bed.excludeTriangles.draw()
+            imexMode?.let { renderImexZones(flat, bed, it) }
             GLES30.glDepthMask(true)
         }
 
@@ -2010,6 +2034,25 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
         val variableLayerHeight = GlProgram(assets, "variable_layer_height")
     }
 
+    /**
+     * PartPlate::render_imex_zones() of a plate in [mode]: the copy and mirror
+     * zones, then the carriage collision strips and their margin bands, each
+     * in its theme's colour (imex_viz_theme), blended without writing the depth.
+     */
+    private fun renderImexZones(flat: GlProgram, bed: GpuBed, mode: String) {
+        val zones = bed.imexZones.filter { it.mode == mode }
+        if (zones.isEmpty()) return
+        val theme = IMEX_THEMES.getValue(bed.scene.imexTheme)
+        for (kind in ImexZoneKind.entries) {
+            val color = theme[kind.ordinal]
+            flat.setVec4("uniform_color", color[0], color[1], color[2], color[3])
+            zones.filter { it.kind == kind }.forEach { it.triangles.draw() }
+        }
+    }
+
+    /** A zone of an IDEX/IQEX mode on the GPU. */
+    private class GpuImexZone(val mode: String, val kind: ImexZoneKind, val triangles: GlVertexArray)
+
     /** A picture of a Bambu Lab plate on the GPU (PartPlateList::BedTextureInfo::TexturePart). */
     private class GpuLogo(val kind: BedLogoKind, val bedType: String, val texture: GlTexture, val triangles: GlVertexArray)
 
@@ -2038,6 +2081,11 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
                 logoTextures.getValue(logo.image),
                 GlVertexArray(logo.triangles, listOf(GlProgram.POSITION to 3, GlProgram.TEX_COORD to 2), GLES30.GL_TRIANGLES),
             )
+        }
+
+        /** PartPlate's m_imex_copy_zones, m_imex_mirror_zones, m_imex_collision_overlay and m_imex_margin_overlay of every mode. */
+        val imexZones = scene.imexZones.map { zone ->
+            GpuImexZone(zone.mode, zone.kind, GlVertexArray(zone.triangles, listOf(GlProgram.POSITION to 3), GLES30.GL_TRIANGLES))
         }
 
         /** PartPlate's m_height_limit_common and m_height_limit_bottom together, and m_height_limit_top, for the heights they were made at. */
@@ -2069,6 +2117,7 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
             texture?.release()
             logoTextures.values.forEach(GlTexture::release)
             logos.forEach { logo -> logo.triangles.release() }
+            imexZones.forEach { zone -> zone.triangles.release() }
             heightLimitArrays?.let {
                 it.second.release()
                 it.third.release()
@@ -2133,6 +2182,38 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
         // Bed3D::DEFAULT_MODEL_COLOR and DEFAULT_MODEL_COLOR_DARK
         val BED_MODEL_COLOR = floatArrayOf(0.3255f, 0.337f, 0.337f, 1f)
         val BED_MODEL_COLOR_DARK = floatArrayOf(0.255f, 0.255f, 0.283f, 1f)
+        // PartPlate::render_imex_zones()'s IMEXTheme of each ImexVizTheme: the copy, mirror,
+        // danger and margin fills, in the order of ImexZoneKind.
+        val IMEX_THEMES = mapOf(
+            // Standard (Okabe-Ito orange + sky blue)
+            ImexVizTheme.STANDARD to listOf(
+                floatArrayOf(0.337f, 0.706f, 0.914f, 0.22f),
+                floatArrayOf(0.902f, 0.624f, 0.000f, 0.22f),
+                floatArrayOf(0.850f, 0.100f, 0.100f, 0.40f),
+                floatArrayOf(0.300f, 0.900f, 0.200f, 0.20f),
+            ),
+            // Deuteranopia / Protanopia: avoids red-green confusion.
+            ImexVizTheme.DEUTERANOPIA to listOf(
+                floatArrayOf(0.000f, 0.447f, 0.698f, 0.50f),
+                floatArrayOf(0.941f, 0.894f, 0.259f, 0.50f),
+                floatArrayOf(0.200f, 0.100f, 0.800f, 0.65f),
+                floatArrayOf(0.800f, 0.475f, 0.655f, 0.45f),
+            ),
+            // Tritanopia: avoids blue-yellow confusion.
+            ImexVizTheme.TRITANOPIA to listOf(
+                floatArrayOf(0.835f, 0.369f, 0.000f, 0.50f),
+                floatArrayOf(0.800f, 0.475f, 0.655f, 0.50f),
+                floatArrayOf(0.850f, 0.100f, 0.100f, 0.55f),
+                floatArrayOf(0.000f, 0.700f, 0.600f, 0.45f),
+            ),
+            // High contrast: saturated, higher alpha for low-vision users.
+            ImexVizTheme.HIGH_CONTRAST to listOf(
+                floatArrayOf(0.000f, 0.600f, 1.000f, 0.65f),
+                floatArrayOf(1.000f, 0.600f, 0.000f, 0.65f),
+                floatArrayOf(1.000f, 0.000f, 0.000f, 0.75f),
+                floatArrayOf(0.000f, 1.000f, 0.200f, 0.60f),
+            ),
+        )
         // PartPlate::render_exclude_area() for the selected plate and the others
         val EXCLUDE_AREA_COLOR = floatArrayOf(0.9f, 0.86f, 0.82f, 0.7f)
         val EXCLUDE_AREA_UNSELECTED_COLOR = floatArrayOf(0.6f, 0.6f, 0.6f, 0.3f)

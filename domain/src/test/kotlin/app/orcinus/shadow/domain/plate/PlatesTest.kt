@@ -1,6 +1,16 @@
 package app.orcinus.shadow.domain.plate
 
 import app.orcinus.shadow.core.model.BoundingSphere
+import app.orcinus.shadow.core.model.Imex
+import app.orcinus.shadow.core.model.ImexModeChoice
+import app.orcinus.shadow.core.model.ImexModeKind
+import app.orcinus.shadow.core.model.Presets
+import app.orcinus.shadow.core.model.ProfileId
+import app.orcinus.shadow.core.model.SlicingProfileSelection
+import app.orcinus.shadow.core.model.effectiveImexMode
+import app.orcinus.shadow.core.model.imexMode
+import app.orcinus.shadow.core.model.nextImexMode
+import app.orcinus.shadow.core.model.withImexMode
 import app.orcinus.shadow.core.model.PlateSettingsChoice
 import app.orcinus.shadow.core.model.LayerSequence
 import app.orcinus.shadow.core.model.WipeTower
@@ -259,6 +269,45 @@ class PlatesTest {
         assertEquals(PlateSlice(PlateSliceState.SLICING, 0.4f), slicing.plateSlices()[1])
         // With objects on one plate alone there is no item.
         assertNull(state(listOf(first), plates = 2, current = 0).allPlatesStats())
+    }
+
+    @Test
+    fun `the plate's IDEX mode is the process preset's on Primary, and its icon cycles the printer's modes`() {
+        // set_imex_mode(): Primary erases the key, so the process preset's mode reaches the slicer.
+        val copy = ModelSettings(mapOf("wipe_tower_x" to "10.000")).withImexMode("copy")
+        assertEquals("copy", copy.values["imex_parallel_mode"])
+        assertEquals(ModelSettings(mapOf("wipe_tower_x" to "10.000")), copy.withImexMode(Imex.PRIMARY))
+        assertEquals("copy", copy.effectiveImexMode("mirror"))
+        assertEquals("mirror", ModelSettings().effectiveImexMode("mirror"))
+        assertEquals(Imex.PRIMARY, ModelSettings().effectiveImexMode(""))
+
+        val modes = listOf(ImexModeChoice(Imex.PRIMARY, ImexModeKind.PRIMARY), ImexModeChoice("copy", ImexModeKind.COPY), ImexModeChoice("mirror", ImexModeKind.MIRROR))
+        val presets = Presets(
+            selection = SlicingProfileSelection(ProfileId("printer"), ProfileId("filament"), ProfileId("process")),
+            setupRequired = false,
+            printers = emptyList(),
+            filaments = emptyList(),
+            processes = emptyList(),
+            nozzleDiameters = emptyList(),
+            nozzleDiameter = "",
+            imexModes = modes,
+        )
+        val repository = FakeRepository(state(listOf(cubeAt(175.0, 175.0)), plates = 2, current = 0).copy(presets = presets))
+        val useCase = SetPlateImexModeUseCase(repository)
+
+        // A plate that is not the current one is left alone.
+        useCase.cycle(1)
+        assertEquals(Imex.PRIMARY, repository.state.value.plateSettings.imexMode())
+        useCase.cycle(0)
+        assertEquals("copy", repository.state.value.plateSettings.imexMode())
+        assertEquals(1, repository.state.value.history.undo.size)
+        useCase.cycle(0)
+        useCase.cycle(0)
+        assertEquals(ModelSettings(), repository.state.value.plateSettings)
+        useCase("mirror")
+        assertEquals("mirror", repository.state.value.plateSettings.imexMode())
+        // A mode the table lost cycles to the first.
+        assertEquals(Imex.PRIMARY, modes.nextImexMode("gone"))
     }
 
     private class FakeRepository(initial: PlateState) : PlateRepository {

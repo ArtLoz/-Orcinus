@@ -101,6 +101,14 @@ data class Presets(
     val physicalFilaments: Int = 0,
     /** The mixed filaments of the plate, as the sidebar lists them. */
     val mixedFilaments: List<MixedFilamentSlot> = emptyList(),
+    /**
+     * An IDEX/IQEX printer (is_imex): the modes a plate can be set to, in the
+     * order the plate's mode icon cycles them, Primary first; empty for
+     * another printer.
+     */
+    val imexModes: List<ImexModeChoice> = emptyList(),
+    /** imex_parallel_mode of the process preset, which a plate on Primary prints in. */
+    val imexProcessMode: String = "",
 )
 
 /**

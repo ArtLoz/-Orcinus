@@ -76,6 +76,7 @@ import app.orcinus.shadow.core.model.notificationLevel
 import app.orcinus.shadow.core.model.previewPalette
 import app.orcinus.shadow.core.ui.orca.orcaString
 import app.orcinus.shadow.core.ui.plate.ArchivePreviewSheet
+import app.orcinus.shadow.core.ui.plate.ImexWarningDialog
 import app.orcinus.shadow.core.ui.plate.LoadProgressDialog
 import app.orcinus.shadow.core.ui.plate.PrimitiveSizeDialog
 import app.orcinus.shadow.core.ui.plate.ProfileUpdateDialog
@@ -95,6 +96,7 @@ import app.orcinus.shadow.domain.plate.AddModelToPlateUseCase
 import app.orcinus.shadow.domain.plate.AnswerPlateQuestionUseCase
 import app.orcinus.shadow.domain.plate.AutoSliceUseCase
 import app.orcinus.shadow.domain.plate.DismissPlateNoticeUseCase
+import app.orcinus.shadow.domain.plate.ImexSliceWarnings
 import app.orcinus.shadow.domain.plate.ObservePlateUseCase
 import app.orcinus.shadow.domain.plate.OpenFilesUseCase
 import app.orcinus.shadow.domain.plate.PrimitiveSizePrompt
@@ -168,6 +170,8 @@ class AppShellViewModel(
     /** PrimitiveSizeDialog's question and answer. */
     val primitiveSizePrompt: PrimitiveSizePrompt,
     private val profileUpdates: ProfileUpdatesUseCase,
+    /** The IDEX/IQEX parallel mode warning before the slice button slices, and its answer. */
+    val imexSliceWarnings: ImexSliceWarnings? = null,
 ) : ViewModel() {
     val plate: StateFlow<PlateState> = observePlate()
 
@@ -276,6 +280,7 @@ fun OrcinusApp(
             container.texturePrompt,
             container.primitiveSizePrompt,
             container.profileUpdates,
+            container.imexSliceWarnings,
         )
     }
     val backStack = rememberNavBackStack(WorkspaceNavKey)
@@ -428,6 +433,7 @@ private fun Workspace(
     val stepMesh = plate.stepMesh
     val textureImport = plate.textureImport
     val primitiveSize = shell.primitiveSizePrompt.question.collectAsStateWithLifecycle().value
+    val imexWarning = shell.imexSliceWarnings?.question?.collectAsStateWithLifecycle()?.value
     val profileUpdates = plate.profileUpdates?.takeIf { it.confirming }
     val archivePreview = shell.archivePreview.collectAsStateWithLifecycle().value
     // "Reload from disk"'s file dialog for a file the app can no longer read.
@@ -441,6 +447,7 @@ private fun Workspace(
         notice != null -> SettingsNoticeDialog(notice, onDismissChecked = shell::dismissNotice)
         question != null -> SettingsQuestionDialog(question, onAnswerChecked = shell::answer, onCancel = shell::cancelQuestion)
         primitiveSize != null -> PrimitiveSizeDialog(primitiveSize, onAnswer = shell.primitiveSizePrompt::answer, onCancel = shell.primitiveSizePrompt::cancel)
+        imexWarning != null -> ImexWarningDialog(imexWarning) { yes, dontShowAgain -> shell.imexSliceWarnings?.answer(yes, dontShowAgain) }
         stepMesh != null -> StepMeshDialog(stepMesh, countTriangles = shell::stepTriangleCount, onAnswer = shell::answerStepMesh)
         textureImport != null -> TextureImportDialog(
             textureImport,

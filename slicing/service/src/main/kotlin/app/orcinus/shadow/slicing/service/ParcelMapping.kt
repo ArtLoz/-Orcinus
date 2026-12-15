@@ -80,6 +80,11 @@ import app.orcinus.shadow.core.model.ModelInspection
 import app.orcinus.shadow.core.model.ModelInspectionOutcome
 import app.orcinus.shadow.core.model.ModelLoadOutcome
 import app.orcinus.shadow.core.model.ModelPath
+import app.orcinus.shadow.core.model.ImexModeChoice
+import app.orcinus.shadow.core.model.ImexModeKind
+import app.orcinus.shadow.core.model.ImexVizTheme
+import app.orcinus.shadow.core.model.ImexZone
+import app.orcinus.shadow.core.model.ImexZoneKind
 import app.orcinus.shadow.core.model.ModelSettings
 import app.orcinus.shadow.core.model.ModelSource
 import app.orcinus.shadow.core.model.ObjectCut
@@ -1175,6 +1180,11 @@ internal fun PlateDescriptionOutcome.toParcel() = PlateDescriptionParcel().also 
             it.logoBedTypes = geometry.bedLogos.map(BedLogo::bedType).toTypedArray()
             it.logoRects = geometry.bedLogos.flatMap { logo -> listOf(logo.x, logo.y, logo.width, logo.height) }.toDoubleArray()
             it.logoTextures = geometry.bedLogos.map { logo -> logo.texture.value }.toTypedArray()
+            it.imexZoneModes = geometry.imexZones.map(ImexZone::mode).toTypedArray()
+            it.imexZoneKinds = geometry.imexZones.map { zone -> zone.kind.name }.toTypedArray()
+            it.imexZoneCounts = geometry.imexZones.map { zone -> zone.triangles.size }.toIntArray()
+            it.imexZoneTriangles = geometry.imexZones.flatMap(ImexZone::triangles).toCoordinates()
+            it.imexTheme = geometry.imexTheme.name
         }
     }
 }
@@ -1209,11 +1219,27 @@ internal fun PlateDescriptionParcel.toPlateDescriptionOutcome(): PlateDescriptio
                         height = rects[index * 4 + 3],
                     )
                 },
+                imexZones = imexZones(),
+                imexTheme = imexTheme?.let { name -> ImexVizTheme.entries.firstOrNull { it.name == name } } ?: ImexVizTheme.STANDARD,
             ),
             filamentColor = ColorRgba(color[0], color[1], color[2], color[3]),
             hotendModel = hotendModel?.let(::ScenePath),
         ),
     )
+}
+
+/** The IDEX/IQEX zones, each its corners from the triangles one after another. */
+private fun PlateDescriptionParcel.imexZones(): List<ImexZone> {
+    val corners = imexZoneTriangles.toPoints()
+    var at = 0
+    return (imexZoneCounts?.indices ?: IntRange.EMPTY).map { index: Int ->
+        val count = imexZoneCounts!![index]
+        ImexZone(
+            mode = imexZoneModes?.getOrNull(index).orEmpty(),
+            kind = ImexZoneKind.valueOf(imexZoneKinds!![index]),
+            triangles = corners.subList(at, at + count),
+        ).also { at += count }
+    }
 }
 
 private fun List<Point2>.toCoordinates() = DoubleArray(size * 2) { index ->
@@ -1367,6 +1393,9 @@ private fun PresetsParcel.fill(presets: Presets) {
             it.ramp = slot.ramp.toTypedArray()
         }
     }.toTypedArray()
+    imexModes = presets.imexModes.map(ImexModeChoice::name).toTypedArray()
+    imexModeKinds = presets.imexModes.map { it.kind.name }.toTypedArray()
+    imexProcessMode = presets.imexProcessMode
 }
 
 internal fun MixedFilament.toParcel() = MixedFilamentParcel().also {
@@ -1509,6 +1538,10 @@ internal fun PresetsParcel.toPresetsOutcome(): PresetsOutcome {
                 ramp = slot.ramp?.toList().orEmpty(),
             )
         },
+        imexModes = imexModes.orEmpty().mapIndexed { index, name ->
+            ImexModeChoice(name, imexModeKinds?.getOrNull(index)?.let { kind -> ImexModeKind.entries.firstOrNull { it.name == kind } } ?: ImexModeKind.PRIMARY)
+        },
+        imexProcessMode = imexProcessMode.orEmpty(),
     )
     if (!asksUnsavedChanges) {
         return PresetsOutcome.Success(presets)
@@ -1845,6 +1878,18 @@ internal fun PlateValidation.toParcel() = PlateValidationParcel().also { parcel 
     parcel.copyHullCounts = copyClearances.map { it.outline.size }.toIntArray()
     parcel.copyHulls = copyClearances.flatMap { copy -> copy.outline.flatMap { listOf(it.x, it.y) } }.toDoubleArray()
     parcel.copyTops = copyClearances.map(CopyClearance::top).toDoubleArray()
+    parcel.imexConflict = imexConflict
+}
+
+internal fun List<List<String>>.toImexWarningsParcel() = ImexWarningsParcel().also {
+    it.counts = map { warnings -> warnings.size }.toIntArray()
+    it.texts = flatten().toTypedArray()
+}
+
+internal fun ImexWarningsParcel.toImexWarnings(): List<List<String>> {
+    val all = texts.orEmpty()
+    var at = 0
+    return (counts ?: IntArray(0)).map { count -> all.copyOfRange(at, (at + count).coerceAtMost(all.size)).toList().also { at += count } }
 }
 
 internal fun PlateValidationParcel.toPlateValidation(): PlateValidation {
@@ -1869,6 +1914,7 @@ internal fun PlateValidationParcel.toPlateValidation(): PlateValidation {
         printObjects = (printObjects ?: IntArray(0)).mapIndexed { at, index -> PrintedObject(index, printZMin?.getOrNull(at) ?: 0.0) },
         notices = noticeKinds.orEmpty().zip(noticeTexts.orEmpty()) { kind, text -> PlateNotice(PlateNoticeKind.valueOf(kind), text) },
         copyClearances = outlines(copyHullCounts, copyHulls).mapIndexed { index, outline -> CopyClearance(outline, copyTops?.getOrNull(index) ?: 0.0) },
+        imexConflict = imexConflict,
     )
 }
 

@@ -57,4 +57,8 @@ parcelable PresetsParcel {
     /** Presets.physicalFilaments and mixedFilaments */
     int physicalFilaments;
     @nullable MixedFilamentSlotParcel[] mixedFilaments;
+    /** Presets.imexModes, the name and ImexModeKind name of each, and imexProcessMode */
+    @nullable String[] imexModes;
+    @nullable String[] imexModeKinds;
+    @nullable String imexProcessMode;
 }

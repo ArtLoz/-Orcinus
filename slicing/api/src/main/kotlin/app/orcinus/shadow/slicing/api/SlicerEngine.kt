@@ -179,6 +179,19 @@ interface PlateInspector {
     suspend fun validatePlate(plate: List<PlacedModel>, profiles: SlicingProfileSelection, plateSettings: ModelSettings): PlateValidation? = null
 
     /**
+     * Plater.cpp's collect_imex_warnings() before the slice button slices: of
+     * the plates at [plates], among the plates whose own settings
+     * [plateSettings] are and whose objects stand in [plate], what a parallel
+     * IDEX/IQEX mode warns of; one list per plate asked for, empty for none.
+     */
+    suspend fun imexPreSliceWarnings(
+        plate: List<PlacedModel>,
+        profiles: SlicingProfileSelection,
+        plateSettings: List<ModelSettings>,
+        plates: List<Int>,
+    ): List<List<String>> = plates.map { emptyList() }
+
+    /**
      * Loads [model], writes its mesh to [mesh], and places it as OrcaSlicer
      * places an object added to the plate that already holds [plate].
      */

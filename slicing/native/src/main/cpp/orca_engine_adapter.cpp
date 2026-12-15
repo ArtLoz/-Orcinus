@@ -54,6 +54,8 @@
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCode/Thumbnails.hpp"
 #include "libslic3r/I18N.hpp"
+#include "libslic3r/IMEXArrange.hpp"
+#include "libslic3r/IMEXHelpers.hpp"
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/GCode/WipeTower.hpp"
@@ -2522,6 +2524,11 @@ SliceResult slice(
         if (!error.string.empty()) {
             return failure(SliceStatus::invalid_print, error.string);
         }
+        // Plater::priv::update_background_process(): the IDEX/IQEX placement check of a
+        // print validate() accepted (imex_placement_error()).
+        if (const std::string imex_error = detail::imex_placement_error(model, config, plate_settings); !imex_error.empty()) {
+            return failure(SliceStatus::invalid_print, imex_error);
+        }
         if (cancellation_requested()) {
             return failure(SliceStatus::cancelled, {});
         }
@@ -2777,7 +2784,10 @@ PlateValidation validate_plate(
         if (print.config().print_sequence == Slic3r::PrintSequence::ByObject) {
             add_copy_hulls(model, print, result);
         }
-        add_plate_notices(*engine().bundle, config, plate_filaments(model, config, {}), result);
+        const std::vector<int> used_filaments = plate_filaments(model, config, {});
+        add_plate_notices(*engine().bundle, config, used_filaments, result);
+        // PartPlate::render(): the warning badge of the plate's IDEX/IQEX mode icon.
+        result.imex_conflict = detail::imex_multimaterial_conflict(used_filaments, plate_settings);
         for (const Slic3r::PrintObject* print_object : print.objects()) {
             const auto found = objects.find(print_object->model_object()->id().id);
             if (found != objects.end()) {
@@ -2795,6 +2805,11 @@ PlateValidation validate_plate(
         std::vector<std::pair<Slic3r::Polygon, float>> height_polygons;
         Slic3r::StringObjectException err = print.validate(&warnings, &polygons, &height_polygons);
         post_process_string_object_exception(err, *engine().bundle);
+        // The IDEX/IQEX placement check of a valid print (imex_placement_error()), which
+        // update_background_process() and validate_current_plate() both apply.
+        if (err.string.empty()) {
+            err.string = detail::imex_placement_error(model, config, plate_settings);
+        }
         result.error = validation_message(err, objects, copies);
         for (const Slic3r::StringObjectException& warning : warnings) {
             if (!warning.string.empty()) {
@@ -2995,6 +3010,8 @@ PlateDescription describe_plate(const ProfileSelection& profiles, const std::str
         }
         result.plate_triangles = triangulate(print_polygon);
         result.exclude_triangles = triangulate(exclude_polygon(config.option<Slic3r::ConfigOptionPoints>("bed_exclude_area")->values));
+        // PartPlate::calc_imex_zones() of the modes a plate can print in.
+        detail::describe_imex_zones(shape, result);
 
         // PartPlate::calc_gridlines()
         const Slic3r::BoundingBox plate_box = print_polygon.contour.bounding_box();
@@ -3890,7 +3907,19 @@ std::optional<int> arrange_plates(
     update_selected_items_inflation(selected, &config, params);
     update_unselected_items_inflation(unselected, &config, params);
     update_selected_items_axis_align(selected, &config, params);
-    const Points bed = get_shrink_bedpts(&config, params);
+    Points bed = get_shrink_bedpts(&config, params);
+    // ArrangeJob::prepare_imex_zones() and process(): the parts on IDEX/IQEX plates keep
+    // to their primary zones (ImexArranger). The beds are the arranger's: the current
+    // plate alone, or the unlocked plates in their order.
+    std::vector<int> imex_plates;
+    for (int plate = 0; plate < plates; ++plate) {
+        if (only_on_plate ? plate == current : !locked[std::size_t(plate)]) {
+            imex_plates.push_back(plate);
+        }
+    }
+    const ImexArranger imex(detail::imex_arrange_input(config, plate_settings, imex_plates, !only_on_plate), params, bed);
+    bed = imex.bed_shape();
+    imex.add_keep_outs(unselected);
     add_exclude_areas(params.excluded_regions, config, 1, scale_(1));
     params.stopcondition = [&ctl] { return ctl.was_canceled(); };
     // status_range(): the copies to arrange; the name of the one packed last follows "Arranging" directly.
@@ -3898,10 +3927,12 @@ std::optional<int> arrange_plates(
     params.progressind = [&ctl, status_range](unsigned num_finished, std::string name) {
         ctl.update_status(PlateJob::arrange, int(num_finished * 100 / status_range), name);
     };
+    const arrangement::ArrangePolygons before = imex.active() ? selected : arrangement::ArrangePolygons();
     arrangement::arrange(selected, unselected, bed, params);
     if (ctl.was_canceled()) {
         return std::nullopt;
     }
+    imex.finish(selected, before, unselected, params);
     std::sort(selected.begin(), selected.end(), [](const ArrangePolygon& a, const ArrangePolygon& b) { return a.itemid < b.itemid; });
 
     // finalize(): the plates each copy goes to, the plates added for them.
@@ -3978,6 +4009,49 @@ std::optional<int> arrange_plates(
         object->invalidate_bounding_box();
     }
     return plates;
+}
+
+std::vector<std::vector<std::string>> imex_pre_slice_warnings(
+    const std::vector<PlateObject>& objects,
+    const ProfileSelection& profiles,
+    const std::vector<ModelSettings>& plate_settings,
+    const std::vector<int>& plates
+)
+{
+    std::vector<std::vector<std::string>> result(plates.size());
+    const std::lock_guard<std::mutex> engine_lock(engine().mutex);
+    if (engine().bundle == nullptr) {
+        return result;
+    }
+    try {
+        Slic3r::DynamicPrintConfig config;
+        std::string message;
+        if (select_profiles(*engine().bundle, profiles, config, message, false) != SliceStatus::success) {
+            return result;
+        }
+        Slic3r::Model model;
+        if (!load_plate(objects, config, model, message)) {
+            return result;
+        }
+        const int count = std::max(1, int(plate_settings.size()));
+        for (std::size_t at = 0; at < plates.size(); ++at) {
+            const int plate = plates[at];
+            if (plate < 0 || plate >= count) {
+                continue;
+            }
+            const ModelSettings settings = std::size_t(plate) < plate_settings.size() ? plate_settings[std::size_t(plate)] : ModelSettings{};
+            // collect_imex_warnings() has nothing to say of a plate that prints in Primary.
+            if (detail::effective_imex_mode(settings) == Slic3r::kImexPrimaryMode) {
+                continue;
+            }
+            // PartPlate::get_extruders(true) of the plate: the objects standing on it whole.
+            model.update_print_volume_state(
+                Slic3r::BuildVolume(plate_shape_at(config, plate, count), config.opt_float("printable_height"), {}, {}));
+            result[at] = detail::collect_imex_warnings(settings, plate_filaments(model, plate_config_of(config, plate_settings, plate), {}));
+        }
+    } catch (const std::exception&) {
+    }
+    return result;
 }
 
 // Plater::get_empty_cells(): the centres of the cells of step the plate is

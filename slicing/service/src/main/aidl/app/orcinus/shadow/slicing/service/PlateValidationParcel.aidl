@@ -30,4 +30,6 @@ parcelable PlateValidationParcel {
     @nullable int[] copyHullCounts;
     @nullable double[] copyHulls;
     @nullable double[] copyTops;
+    /** PartPlate::has_imex_multimaterial_conflict() */
+    boolean imexConflict;
 }

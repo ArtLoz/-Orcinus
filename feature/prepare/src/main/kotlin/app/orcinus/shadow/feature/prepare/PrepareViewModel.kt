@@ -178,6 +178,7 @@ import app.orcinus.shadow.domain.plate.SetGizmoOpenUseCase
 import app.orcinus.shadow.domain.plate.SetNumberOfInstancesUseCase
 import app.orcinus.shadow.domain.plate.SetPlateObjectAutoDropUseCase
 import app.orcinus.shadow.domain.plate.SetPlateObjectPrintableUseCase
+import app.orcinus.shadow.domain.plate.SetPlateImexModeUseCase
 import app.orcinus.shadow.domain.plate.SetPlateSettingsUseCase
 import app.orcinus.shadow.domain.plate.SetSettingsScopeUseCase
 import app.orcinus.shadow.domain.plate.SetSliceModeUseCase
@@ -339,6 +340,8 @@ class PrepareViewModel(
     private val sectionViewCut: SectionViewCutUseCase? = null,
     /** PrimitiveSizeDialog before a shape is added. */
     private val primitiveSize: PrimitiveSizePrompt? = null,
+    /** The IDEX/IQEX mode of the current plate (PLATE_IMEX_MODE_ID). */
+    private val plateImexMode: SetPlateImexModeUseCase? = null,
 ) : ViewModel() {
     private val plate = observePlate()
 
@@ -1022,6 +1025,17 @@ class PrepareViewModel(
 
     /** PlateSettingsDialog closed without OK. */
     fun cancelPlateSettings() = setPlateSettings.cancel()
+
+    /** The current plate's IDEX/IQEX mode, as the plate settings sheet chose it. */
+    fun setPlateImexMode(mode: String) {
+        plateImexMode?.invoke(mode)
+    }
+
+    /** A tap on the plate's IDEX/IQEX mode icon: the next mode of the plate at [index], once it is current. */
+    fun cycleImexMode(index: Int) {
+        selectPlate(index)
+        plateImexMode?.cycle(index)
+    }
 
     /**
      * The painting gizmos (GLGizmoPainterBase): the tool of [kind] opens on

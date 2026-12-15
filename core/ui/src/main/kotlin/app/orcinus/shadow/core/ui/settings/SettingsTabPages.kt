@@ -62,6 +62,12 @@ class SettingsActions(
     /** The Temperature Safety Check of the edited filament preset, null for none, and its "Don't warn again for this preset". */
     val filamentTemperatureWarning: suspend () -> FilamentTemperatureWarning? = { null },
     val suppressFilamentTemperatureWarning: (String) -> Unit = {},
+    /**
+     * TabPrinter's "Pre-slice warnings": whether the app configuration's
+     * imex_pre_slice_warnings is on as the line is built, and its change.
+     */
+    val imexPreSliceWarnings: () -> Boolean = { true },
+    val setImexPreSliceWarnings: (Boolean) -> Unit = {},
 )
 
 /**

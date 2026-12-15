@@ -245,6 +245,8 @@ fun PlateView(
     followCurrentPlate: Boolean = false,
     /** What the view writes over every plate (PartPlate::generate_plate_name_texture). */
     plateNames: List<String> = emptyList(),
+    /** The IDEX/IQEX mode every plate prints in, whose zones it shows (PartPlate::render_imex_zones()). */
+    plateImexModes: List<String> = emptyList(),
     /** The Preferences' orbit speed multiplier (camera_orbit_mult). */
     orbitSpeed: Double = 1.0,
     /** The Preferences' "Use free camera" (use_free_camera): the finger turns the view freely, not about the vertical. */
@@ -472,7 +474,9 @@ fun PlateView(
             }
         }
         LaunchedEffect(bed) { controller.setBed(bed) }
-        LaunchedEffect(plateOrigins, currentPlate, plateNames) { controller.setPlates(plateOrigins, currentPlate, followCurrentPlate, plateNames) }
+        LaunchedEffect(plateOrigins, currentPlate, plateNames, plateImexModes) {
+            controller.setPlates(plateOrigins, currentPlate, followCurrentPlate, plateNames, plateImexModes)
+        }
         LaunchedEffect(layer) { controller.setLayer(layer) }
 
         val color = plate?.filamentColor ?: DEFAULT_FILAMENT_COLOR
@@ -1908,10 +1912,10 @@ internal class PlateViewController(private val surface: GLSurfaceView, private v
      * (Plater::priv::on_action_add_plate: REQUIRES_ZOOM_TO_ALL_PLATE); when
      * the view [follows] the current plate, another one turns it to that plate.
      */
-    fun setPlates(origins: List<Point2>, current: Int, follows: Boolean, names: List<String>) {
+    fun setPlates(origins: List<Point2>, current: Int, follows: Boolean, names: List<String>, imexModes: List<String> = emptyList()) {
         val added = origins.size > plates.origins.size
         val moved = current != plates.current
-        plates = ScenePlates(origins.map { Vec3(it.x, it.y, 0.0) }, current, names)
+        plates = ScenePlates(origins.map { Vec3(it.x, it.y, 0.0) }, current, names, imexModes)
         renderer.setPlates(plates)
         val bed = bed
         if (bed != null && framedBed === bed && camera.viewportWidth > 1) {

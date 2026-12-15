@@ -23,6 +23,8 @@ import app.orcinus.shadow.core.model.EmbossRequest
 import app.orcinus.shadow.core.model.EmbossVolume
 import app.orcinus.shadow.core.model.EngineAvailability
 import app.orcinus.shadow.core.model.FlatteningPlane
+import app.orcinus.shadow.core.model.Imex
+import app.orcinus.shadow.core.model.ImexModeChoice
 import app.orcinus.shadow.core.model.LayerEditing
 import app.orcinus.shadow.core.model.LayerHeightEdit
 import app.orcinus.shadow.core.model.ListClipboard
@@ -78,6 +80,8 @@ import app.orcinus.shadow.core.model.mesh
 import app.orcinus.shadow.core.model.meshErrors
 import app.orcinus.shadow.core.model.notificationLevel
 import app.orcinus.shadow.core.model.parseFilamentColor
+import app.orcinus.shadow.core.model.effectiveImexMode
+import app.orcinus.shadow.core.model.imexMode
 import app.orcinus.shadow.core.model.partPlates
 import app.orcinus.shadow.core.model.placing
 import app.orcinus.shadow.core.model.plateOf
@@ -349,6 +353,14 @@ data class PrepareUiState(
     val customizedPlates: Set<Int> = emptySet(),
     /** What PlateSettingsDialog shows for the current plate. */
     val plateSettings: PlateSettingsChoice = PlateSettingsChoice(),
+    /** An IDEX/IQEX printer's modes a plate can be set to, Primary first; empty for another printer. */
+    val imexModes: List<ImexModeChoice> = emptyList(),
+    /** The mode the current plate stores (PartPlate::get_imex_mode()). */
+    val plateImexMode: String = Imex.PRIMARY,
+    /** The mode every plate prints in (PartPlate::get_effective_imex_mode()), whose zones and icon it shows. */
+    val plateImexModes: List<String> = emptyList(),
+    /** PartPlate::has_imex_multimaterial_conflict() of the current plate: its mode icon's warning badge. */
+    val imexConflict: Boolean = false,
     /** PlateSettingsDialog opens with the filament sequences alone (PlateState.layerSequencePrompt). */
     val layerSequencePrompt: Boolean = false,
     /** GLGizmoCut3D::on_is_selectable(): the toolbar has Cut unless the app is in simple mode. */
@@ -1402,6 +1414,10 @@ internal fun PlateState.toPrepareUiState(view: PrepareViewState): PrepareUiState
         lockedPlates = lockedPlates(),
         customizedPlates = partPlates().indices.filterTo(mutableSetOf()) { partPlates()[it].settings.plateSettingsChoice() != PlateSettingsChoice() },
         plateSettings = plateSettings.plateSettingsChoice(),
+        imexModes = presets?.imexModes.orEmpty(),
+        plateImexMode = plateSettings.imexMode(),
+        plateImexModes = partPlates().map { it.settings.effectiveImexMode(presets?.imexProcessMode.orEmpty()) },
+        imexConflict = validation?.imexConflict == true,
         layerSequencePrompt = layerSequencePrompt,
         // wxGetApp().get_mode(), which the tabs describe their settings in.
         cutSelectable = settingsTabs[PresetKind.PRINT]?.settings?.mode != SettingsMode.SIMPLE,

@@ -1524,6 +1524,15 @@ abstract class SlicerService<E> : Service()
         override fun validatePlate(plate: Array<PlacedModelParcel>, profiles: ProfilesParcel, plateSettings: ModelSettingsParcel): PlateValidationParcel? =
             runBlocking { engine.validatePlate(plate.toPlacedModels(), profiles.toProfiles(), plateSettings.toModelSettings()) }?.toParcel()
 
+        override fun imexPreSliceWarnings(
+            plate: Array<PlacedModelParcel>,
+            profiles: ProfilesParcel,
+            plateSettings: Array<ModelSettingsParcel>,
+            plates: IntArray,
+        ): ImexWarningsParcel = runBlocking {
+            engine.imexPreSliceWarnings(plate.toPlacedModels(), profiles.toProfiles(), plateSettings.map { it.toModelSettings() }, plates.toList())
+        }.toImexWarningsParcel()
+
         override fun overhangNormalZ(profiles: ProfilesParcel): Double =
             runBlocking { engine.overhangNormalZ(profiles.toProfiles()) }?.toDouble() ?: Double.NaN
 

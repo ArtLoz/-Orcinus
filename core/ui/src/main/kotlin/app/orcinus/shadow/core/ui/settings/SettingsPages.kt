@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -144,7 +145,7 @@ internal fun LazyListScope.settingsPageItems(ui: SettingsTabUi, view: SettingsVi
             Box(if (marked) Modifier.background(OrcaTheme.colors.accentSelected) else Modifier) {
                 SettingsLineRow(
                     view, line, ui.enabled, ui.state.changing, ui.request, ui.showTooltip, ui.chooseCompatible, ui.openBedShape, ui.editCustomGcode,
-                    ui.editRamming,
+                    ui.editRamming, ui.actions.imexPreSliceWarnings, ui.actions.setImexPreSliceWarnings,
                 )
             }
         }
@@ -163,6 +164,8 @@ private fun SettingsLineRow(
     onBedShape: () -> Unit,
     onEditGcode: (key: String) -> Unit,
     onRamming: (parameters: String) -> Unit,
+    imexPreSliceWarnings: () -> Boolean = { true },
+    setImexPreSliceWarnings: (Boolean) -> Unit = {},
 ) {
     val colors = OrcaTheme.colors
     if (line.separator) {
@@ -174,6 +177,29 @@ private fun SettingsLineRow(
         // and none of its options, so the printable area is the dialog's
         // button alone (TabPrinter::create_bed_shape_widget).
         WidgetLine(line.label.ifEmpty { line.options.firstOrNull()?.label.orEmpty() }, enabled, onBedShape)
+        return
+    }
+    if (line.widget == SettingWidget.IMEX_PRE_SLICE_WARNINGS) {
+        // TabPrinter's "Pre-slice warnings" check box, which reads the app configuration as
+        // the line is built and writes it when toggled; its tooltip shows under the label.
+        var checked by remember { mutableStateOf(imexPreSliceWarnings()) }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 44.dp)
+                .toggleable(value = checked, enabled = enabled, role = Role.Checkbox) {
+                    checked = it
+                    setImexPreSliceWarnings(it)
+                }
+                .padding(start = 24.dp, end = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(orcaString(line.label), color = colors.labelDefault, style = OrcaTheme.typography.body14)
+                Text(orcaString(line.tooltip), color = colors.textDimmed, style = OrcaTheme.typography.body12)
+            }
+            OrcaCheckBox(checked = checked, onCheckedChange = null, enabled = enabled)
+        }
         return
     }
     if (line.widget == SettingWidget.RAMMING) {

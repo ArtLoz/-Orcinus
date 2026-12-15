@@ -620,6 +620,29 @@ struct PlateDescription {
     std::vector<std::string> logo_bed_types;
     std::vector<double> logo_rects;
     std::vector<std::string> logo_textures;
+    // PartPlate::calc_imex_zones() of an IDEX/IQEX printer (is_imex): for every
+    // mode a plate can be set to but Primary (imex_plate_mode_choices()), the
+    // zones compute_imex_zone_layout() lays on a plate in that mode, each
+    // clipped to the printable area and triangulated as init_model_from_poly()
+    // fills it: the mode's name, the zone's kind (ImexZoneKind), its corner
+    // count, and x, y of every corner. A plate draws the zones of the mode it
+    // prints in (PartPlate::get_effective_imex_mode()); none for another printer.
+    std::vector<std::string> imex_zone_modes;
+    std::vector<std::int32_t> imex_zone_kinds;
+    std::vector<std::int32_t> imex_zone_counts;
+    std::vector<float> imex_zone_triangles;
+    // imex_viz_theme (ImexVizTheme), whose colours render_imex_zones() draws them in.
+    std::int32_t imex_viz_theme{0};
+};
+
+// What a zone of PartPlate::render_imex_zones() is: a secondary tool's copy
+// or mirror zone, a carriage collision strip inside the primary zone, or the
+// advisory band of imex_carriage_margin inside a strip.
+enum class ImexZoneKind : std::int32_t {
+    copy = 0,
+    mirror = 1,
+    collision = 2,
+    margin = 3,
 };
 
 PlateDescription describe_plate(const ProfileSelection& profiles, const std::string& output_dir);
@@ -1026,6 +1049,10 @@ struct PlateValidation {
     std::vector<std::int32_t> copy_hull_counts;
     std::vector<double> copy_hulls;
     std::vector<double> copy_tops;
+    // PartPlate::has_imex_multimaterial_conflict(): the plate prints in a
+    // parallel IDEX/IQEX mode with filaments Print::validate() refuses there,
+    // which the warning badge on the plate's mode icon shows.
+    bool imex_conflict{false};
 };
 
 // What a warning of the plate's filaments is about: EWarning::MixUsePLAAndPETG,
@@ -1041,6 +1068,19 @@ PlateValidation validate_plate(
     const std::vector<PlateObject>& plate,
     const ProfileSelection& profiles,
     const ModelSettings& plate_settings
+);
+
+// Plater.cpp's collect_imex_warnings() for the plates at [plates], by index
+// among the plate_settings.size() plates of the project, whose objects stand
+// in [objects]: before the slice button slices (on_action_slice_plate,
+// on_action_slice_all), a plate in a parallel IDEX/IQEX mode warns of the
+// bed temperatures and filament types of its tools that do not go together.
+// One list per plate asked for, translated; empty for none.
+std::vector<std::vector<std::string>> imex_pre_slice_warnings(
+    const std::vector<PlateObject>& objects,
+    const ProfileSelection& profiles,
+    const std::vector<ModelSettings>& plate_settings,
+    const std::vector<int>& plates
 );
 
 // The flushing volumes of the plate (WipingDialog): how much filament is
@@ -1558,6 +1598,15 @@ struct PresetState {
     int extruder_count{1};
     // pellet_modded_printer: the sidebar's filament section is titled "Pellets".
     bool pellet_printer{false};
+    // An IDEX/IQEX printer (is_imex): the modes a plate can be set to, in the
+    // order the plate's mode icon cycles them (imex_plate_mode_choices(),
+    // Primary first), and the icon each shows (ImexModeKind of IMEXHelpers.hpp,
+    // PartPlate::render()'s PLATE_IMEX_MODE_ID icon); empty for another printer.
+    std::vector<std::string> imex_modes;
+    std::vector<std::int32_t> imex_mode_kinds;
+    // imex_parallel_mode of the edited process preset, which a plate on Primary
+    // prints in (PartPlate::get_effective_imex_mode()).
+    std::string imex_process_mode;
 };
 
 // The preset combo boxes for the selection the app configuration remembers.
@@ -1926,6 +1975,9 @@ enum class SettingWidget : std::int64_t {
     compatible_prints = 3,
     // RammingDialog for filament_ramming_parameters.
     ramming = 4,
+    // TabPrinter's "Pre-slice warnings" check box: the app configuration's
+    // imex_pre_slice_warnings, which a setting of no preset keeps.
+    imex_pre_slice_warnings = 5,
 };
 
 // An option a line of a settings tab shows (Option of OptionsGroup.hpp).

@@ -36,6 +36,7 @@ import app.orcinus.shadow.slicing.service.TextureLibraryEntryParcel;
 import app.orcinus.shadow.slicing.service.TexturePaintingParcel;
 import app.orcinus.shadow.slicing.service.IPlacementProgress;
 import app.orcinus.shadow.slicing.service.ISliceCallback;
+import app.orcinus.shadow.slicing.service.ImexWarningsParcel;
 import app.orcinus.shadow.slicing.service.InspectionParcel;
 import app.orcinus.shadow.slicing.service.LayerEditingParcel;
 import app.orcinus.shadow.slicing.service.MeasureEditParcel;
@@ -713,6 +714,8 @@ interface ISlicerService {
     void setLanguage(String catalog);
     /** Plater::priv::update_background_process()'s validation of the plate; null when it cannot be read. */
     @nullable PlateValidationParcel validatePlate(in PlacedModelParcel[] plate, in ProfilesParcel profiles, in ModelSettingsParcel plateSettings);
+    /** collect_imex_warnings() of the plates at plates, among the plates whose settings plateSettings are. */
+    ImexWarningsParcel imexPreSliceWarnings(in PlacedModelParcel[] plate, in ProfilesParcel profiles, in ModelSettingsParcel[] plateSettings, in int[] plates);
     /** GLVolumeCollection::get_selection_support_normal_z(); NaN without presets. */
     double overhangNormalZ(in ProfilesParcel profiles);
     /** select_plate(): the plate the next requests are for, among count plates. */

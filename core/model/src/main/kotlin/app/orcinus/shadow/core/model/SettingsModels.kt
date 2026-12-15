@@ -333,6 +333,9 @@ enum class SettingWidget {
 
     /** The ramming parameters of a filament (RammingDialog). */
     RAMMING,
+
+    /** The printer tab's "Pre-slice warnings" check box, the app configuration's imex_pre_slice_warnings. */
+    IMEX_PRE_SLICE_WARNINGS,
 }
 
 /** An option of a line of a settings tab, as the tab lays it out. */

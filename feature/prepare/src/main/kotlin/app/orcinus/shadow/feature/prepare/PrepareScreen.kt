@@ -132,6 +132,8 @@ import app.orcinus.shadow.core.model.CoordinateSystem
 import app.orcinus.shadow.core.model.EmbossKind
 import app.orcinus.shadow.core.model.EmbossRequest
 import app.orcinus.shadow.core.model.EmbossVolume
+import app.orcinus.shadow.core.model.Imex
+import app.orcinus.shadow.core.model.ImexModeKind
 import app.orcinus.shadow.core.model.ImperialUnits
 import app.orcinus.shadow.core.model.CutConnectorStyle
 import app.orcinus.shadow.core.model.CutConnectorType
@@ -188,6 +190,7 @@ import app.orcinus.shadow.core.ui.plate.NumberOfInstancesDialog
 import app.orcinus.shadow.core.ui.plate.ObjectClashedNotification
 import app.orcinus.shadow.core.ui.plate.ObjectMenuActions
 import app.orcinus.shadow.core.ui.plate.ObjectMenuItems
+import app.orcinus.shadow.core.ui.plate.ImexModeTool
 import app.orcinus.shadow.core.ui.plate.PartMenuActions
 import app.orcinus.shadow.core.ui.plate.PartMenuItems
 import app.orcinus.shadow.core.ui.plate.PartPlateMenuActions
@@ -378,6 +381,8 @@ internal fun PrepareRoute(
             arrange = viewModel::arrangePlate,
             settings = viewModel::setPlateSettings,
             cancelSettings = viewModel::cancelPlateSettings,
+            imexMode = viewModel::setPlateImexMode,
+            cycleImexMode = viewModel::cycleImexMode,
         ),
         onTogglePainting = viewModel::togglePainting,
         paintingActions = PaintingActions(
@@ -1131,6 +1136,7 @@ internal fun PrepareScreen(
                 currentPlate = state.currentPlate,
                 onSelectPlate = plateActions.select,
                 plateNames = state.plateNames.map { it.ifEmpty { untitled } },
+                plateImexModes = state.plateImexModes,
                 orbitSpeed = canvas.orbitSpeed,
                 freeCamera = canvas.freeCamera,
                 zoomToFingers = canvas.zoomToMouse,
@@ -1367,6 +1373,9 @@ internal fun PrepareScreen(
                 spiralOn = state.spiralVaseMode,
                 i3 = state.printerI3,
                 onlyLayerSequence = sequencesOnly,
+                imexModes = state.imexModes,
+                imexMode = state.plateImexMode,
+                onImexMode = plateActions.imexMode,
                 onDismiss = { name ->
                     customizingPlate = null
                     plateActions.cancelSettings()
@@ -1710,10 +1719,26 @@ internal fun PrepareScreen(
                                 )
                             }
                         }
-                        // BBLTopbar's Undo and Redo, which a phone keeps under the thumb over the plate.
-                        OrcaCanvasToolbar {
-                            OrcaCanvasTool(DesignR.drawable.orca_topbar_undo, orcaString("Undo"), onUndo, enabled = state.canUndo)
-                            OrcaCanvasTool(DesignR.drawable.orca_topbar_redo, orcaString("Redo"), onRedo, enabled = state.canRedo)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            // BBLTopbar's Undo and Redo, which a phone keeps under the thumb over the plate.
+                            OrcaCanvasToolbar {
+                                OrcaCanvasTool(DesignR.drawable.orca_topbar_undo, orcaString("Undo"), onUndo, enabled = state.canUndo)
+                                OrcaCanvasTool(DesignR.drawable.orca_topbar_redo, orcaString("Redo"), onRedo, enabled = state.canRedo)
+                            }
+                            // PartPlate's IDEX/IQEX mode icon of the current plate, while the printer is
+                            // one (is_imex): it shows the mode the plate prints in, which its icon follows.
+                            if (state.imexModes.isNotEmpty() && state.assemblyView == null) {
+                                val effective = state.plateImexModes.getOrNull(state.currentPlate) ?: Imex.PRIMARY
+                                OrcaCanvasToolbar {
+                                    ImexModeTool(
+                                        kind = state.imexModes.firstOrNull { it.name == effective }?.kind ?: ImexModeKind.PRIMARY,
+                                        mode = state.plateImexMode,
+                                        conflict = state.imexConflict,
+                                        enabled = state.canEditPlate,
+                                        onCycle = { plateActions.cycleImexMode(state.currentPlate) },
+                                    )
+                                }
+                            }
                         }
                     }
                     Column(
@@ -1852,6 +1877,10 @@ internal class PlateActions(
     val settings: (PlateSettingsChoice, vaseSettingsAgreed: Boolean) -> Unit,
     /** PlateSettingsDialog closed without OK. */
     val cancelSettings: () -> Unit,
+    /** The current plate's IDEX/IQEX mode set (PartPlate::set_imex_mode()). */
+    val imexMode: (String) -> Unit = {},
+    /** A tap on the IDEX/IQEX mode icon of the plate at an index: its next mode. */
+    val cycleImexMode: (index: Int) -> Unit = {},
 ) {
     companion object {
         val NONE = PlateActions({}, {}, {}, {}, { _, _ -> }, {}, {}, {}, { _, _ -> }, {})

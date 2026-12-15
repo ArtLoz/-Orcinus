@@ -342,7 +342,8 @@ jobject to_java(JNIEnv* env, const orcinus::orca::PresetState& state)
         "[Lapp/orcinus/shadow/slicing/nativebridge/NativePresetItem;"
         "[Lapp/orcinus/shadow/slicing/nativebridge/NativePresetItem;"
         "Ljava/lang/String;Ljava/lang/String;IZI"
-        "[Lapp/orcinus/shadow/slicing/nativebridge/NativeMixedFilamentSlot;)V"
+        "[Lapp/orcinus/shadow/slicing/nativebridge/NativeMixedFilamentSlot;"
+        "[Ljava/lang/String;[ILjava/lang/String;)V"
     );
     return env->NewObject(
         state_class,
@@ -398,7 +399,10 @@ jobject to_java(JNIEnv* env, const orcinus::orca::PresetState& state)
             "app/orcinus/shadow/slicing/nativebridge/NativeMixedFilamentSlot",
             state.mixed_filaments,
             [](JNIEnv* slot_env, const orcinus::orca::MixedFilamentSlot& slot) { return to_java(slot_env, slot); }
-        )
+        ),
+        to_java(env, state.imex_modes),
+        to_java_ints(env, std::vector<int>(state.imex_mode_kinds.begin(), state.imex_mode_kinds.end())),
+        to_java(env, state.imex_process_mode)
     );
 }
 
@@ -2013,7 +2017,8 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_describePlate(
     const jmethodID constructor = env->GetMethodID(
         result_class,
         "<init>",
-        "(JLjava/lang/String;[DD[F[F[F[FLjava/lang/String;Ljava/lang/String;Ljava/lang/String;I[DLjava/lang/String;ZZ[I[Ljava/lang/String;[D[Ljava/lang/String;)V"
+        "(JLjava/lang/String;[DD[F[F[F[FLjava/lang/String;Ljava/lang/String;Ljava/lang/String;I[DLjava/lang/String;ZZ[I[Ljava/lang/String;[D[Ljava/lang/String;"
+        "[Ljava/lang/String;[I[I[FI)V"
     );
     const double circle[3] = {plate.circle_center_x, plate.circle_center_y, plate.circle_radius};
     const jintArray logo_kinds = env->NewIntArray(static_cast<jsize>(plate.logo_kinds.size()));
@@ -2042,7 +2047,12 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_describePlate(
         logo_kinds,
         to_java(env, plate.logo_bed_types),
         to_java(env, plate.logo_rects.data(), plate.logo_rects.size()),
-        to_java(env, plate.logo_textures)
+        to_java(env, plate.logo_textures),
+        to_java(env, plate.imex_zone_modes),
+        to_java_ints(env, std::vector<int>(plate.imex_zone_kinds.begin(), plate.imex_zone_kinds.end())),
+        to_java_ints(env, std::vector<int>(plate.imex_zone_counts.begin(), plate.imex_zone_counts.end())),
+        to_java(env, plate.imex_zone_triangles),
+        static_cast<jint>(plate.imex_viz_theme)
     );
 }
 
@@ -3501,7 +3511,7 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_validatePlate(
     const jmethodID constructor = env->GetMethodID(
         result_class,
         "<init>",
-        "(ZLjava/lang/String;IILjava/lang/String;[Ljava/lang/String;[I[I[Ljava/lang/String;[I[D[D[D[I[I[D[I[Ljava/lang/String;[I[D[D)V"
+        "(ZLjava/lang/String;IILjava/lang/String;[Ljava/lang/String;[I[I[Ljava/lang/String;[I[D[D[D[I[I[D[I[Ljava/lang/String;[I[D[DZ)V"
     );
     return env->NewObject(
         result_class,
@@ -3526,8 +3536,54 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_validatePlate(
         to_java(env, result.notice_texts),
         ints(result.copy_hull_counts),
         to_java(env, result.copy_hulls.data(), result.copy_hulls.size()),
-        to_java(env, result.copy_tops.data(), result.copy_tops.size())
+        to_java(env, result.copy_tops.data(), result.copy_tops.size()),
+        result.imex_conflict ? JNI_TRUE : JNI_FALSE
     );
+}
+
+extern "C" JNIEXPORT jobjectArray JNICALL
+Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_imexPreSliceWarnings(
+    JNIEnv* env,
+    jobject /* this */,
+    jobject plate,
+    jstring printer_profile,
+    jstring filament_profile,
+    jobjectArray filament_profiles,
+    jstring process_profile,
+    jobjectArray plate_setting_keys,
+    jobjectArray plate_setting_values,
+    jintArray plate_setting_counts,
+    jintArray plates
+)
+{
+    // Every plate's settings, one after another.
+    const std::vector<std::string> setting_keys = to_strings(env, plate_setting_keys);
+    const std::vector<std::string> setting_values = to_strings(env, plate_setting_values);
+    std::vector<orcinus::orca::ModelSettings> plate_settings;
+    std::size_t entry = 0;
+    for (const std::int32_t count : to_ints(env, plate_setting_counts)) {
+        orcinus::orca::ModelSettings& settings = plate_settings.emplace_back();
+        for (std::int32_t index = 0; index < count && entry < setting_keys.size() && entry < setting_values.size(); ++index, ++entry) {
+            settings.keys.push_back(setting_keys[entry]);
+            settings.values.push_back(setting_values[entry]);
+        }
+    }
+    const std::vector<std::int32_t> asked = to_ints(env, plates);
+    const std::vector<std::vector<std::string>> warnings = orcinus::orca::imex_pre_slice_warnings(
+        to_plate(env, plate),
+        to_profiles(env, printer_profile, filament_profile, process_profile, filament_profiles),
+        plate_settings,
+        std::vector<int>(asked.begin(), asked.end())
+    );
+    const jclass strings_class = env->FindClass("[Ljava/lang/String;");
+    const jobjectArray result = env->NewObjectArray(static_cast<jsize>(warnings.size()), strings_class, nullptr);
+    env->DeleteLocalRef(strings_class);
+    for (std::size_t index = 0; result != nullptr && index < warnings.size(); ++index) {
+        const jobjectArray texts = to_java(env, warnings[index]);
+        env->SetObjectArrayElement(result, static_cast<jsize>(index), texts);
+        env->DeleteLocalRef(texts);
+    }
+    return result;
 }
 
 extern "C" JNIEXPORT void JNICALL

@@ -8,6 +8,7 @@
 
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/BuildVolume.hpp"
+#include "libslic3r/IMEXZones.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/TriangleSelector.hpp"
@@ -24,6 +25,7 @@ class ModelVolume;
 class PresetBundle;
 class Print;
 struct Calib_Params;
+struct ImexArrangeInput;
 struct GCodeProcessorResult;
 }
 
@@ -232,5 +234,34 @@ bool write_toolpaths(
 // render_all_plates_stats(): what gcode_result used of each of filaments (from
 // 1), of the colors filaments there are.
 std::vector<FilamentUsage> filament_usage(const Slic3r::GCodeProcessorResult& gcode_result, const std::vector<int>& filaments, std::size_t colors);
+
+// IDEX/IQEX parallel printing of the plates (imex.cpp), on the edited printer
+// and process presets of the bundle.
+// PartPlate::get_imex_mode() and get_effective_imex_mode() of a plate with plate_settings.
+std::string imex_plate_mode(const ModelSettings& plate_settings);
+std::string effective_imex_mode(const ModelSettings& plate_settings);
+// PartPlate::calc_imex_zones()'s layout of a plate with plate_settings over bed_extents.
+Slic3r::ImexZoneLayout imex_zone_layout(const ModelSettings& plate_settings, const Slic3r::BoundingBoxf& bed_extents);
+// Plater.cpp's imex_placement_error() of the current plate, whose copies model
+// holds among the other plates', with config its settings over the presets':
+// the message refusing the slice, empty when the plate's copies and prime tower
+// keep out of the areas its mode reserves.
+std::string imex_placement_error(Slic3r::Model& model, const Slic3r::DynamicPrintConfig& config, const ModelSettings& plate_settings);
+// PartPlate::has_imex_multimaterial_conflict() of a plate printing the filaments used_1b (from 1).
+bool imex_multimaterial_conflict(const std::vector<int>& used_1b, const ModelSettings& plate_settings);
+// Plater.cpp's collect_imex_warnings() of a plate printing the filaments used_1b (from 1).
+std::vector<std::string> collect_imex_warnings(const ModelSettings& plate_settings, const std::vector<int>& used_1b);
+// The zones of every mode for describe_plate(), on the printable area shape.
+void describe_imex_zones(const Slic3r::Pointfs& shape, PlateDescription& result);
+// The plate modes and the process preset's mode for describe_presets().
+void describe_imex_modes(const Slic3r::PresetBundle& bundle, PresetState& state);
+// ArrangeJob::prepare_imex_zones() of the plates at plates, the arranger's beds
+// in order, for an arrangement that adds plates or not, with config the presets'.
+Slic3r::ImexArrangeInput imex_arrange_input(
+    const Slic3r::DynamicPrintConfig& config,
+    const std::vector<ModelSettings>& plate_settings,
+    const std::vector<int>& plates,
+    bool adds_plates
+);
 
 }  // namespace orcinus::orca::detail

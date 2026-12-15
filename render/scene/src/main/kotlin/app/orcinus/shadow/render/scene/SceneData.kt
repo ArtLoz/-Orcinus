@@ -6,6 +6,8 @@ import app.orcinus.shadow.core.model.BedLogoKind
 import app.orcinus.shadow.core.model.BuildVolumeFit
 import app.orcinus.shadow.core.model.BuildVolumeShape
 import app.orcinus.shadow.core.model.ColorRgba
+import app.orcinus.shadow.core.model.ImexVizTheme
+import app.orcinus.shadow.core.model.ImexZoneKind
 import app.orcinus.shadow.core.model.ObjectPart
 import app.orcinus.shadow.core.model.PaintedMesh
 import app.orcinus.shadow.core.model.PlateCircle
@@ -71,6 +73,13 @@ internal class TextureImage(val width: Int, val height: Int, val rgba: ByteBuffe
  */
 internal class SceneBedLogo(val kind: BedLogoKind, val bedType: String, val image: TextureImage, val triangles: FloatBuffer)
 
+/**
+ * A zone PartPlate::calc_imex_zones() lays on a plate in [mode]: its kind and
+ * its triangles at the plate's ground, x, y, z per vertex, as
+ * init_model_from_poly() builds them.
+ */
+internal class SceneImexZone(val mode: String, val kind: ImexZoneKind, val triangles: FloatBuffer)
+
 /** The plate, loaded from the engine's description and files, ready for the GPU. */
 internal class SceneBed(
     /** Printable area triangles at the logo height: x, y, z, u, v per vertex, as init_model_from_poly() maps the texture. */
@@ -92,6 +101,9 @@ internal class SceneBed(
     val defaultBed: Boolean = false,
     /** The pictures of a Bambu Lab plate (PartPlate::render_logo()), which take the [texture]'s place. */
     val logos: List<SceneBedLogo> = emptyList(),
+    /** The IDEX/IQEX zones of every mode a plate can print in, and the theme they are drawn in (imex_viz_theme). */
+    val imexZones: List<SceneImexZone> = emptyList(),
+    val imexTheme: ImexVizTheme = ImexVizTheme.STANDARD,
 ) {
     /** Bed3D::update_model_offset(): the model's origin at the plate centre, below the texture. */
     val modelOffset = Vec3(buildVolume.center().x, buildVolume.center().y, BED_MODEL_Z.toDouble())
@@ -500,6 +512,8 @@ internal object SceneLoader {
                 logoImages.getOrPut(logo.texture.value) { decodeTexture(File(logo.texture.value)) }
                     ?.let { SceneBedLogo(logo.kind, logo.bedType, it, texturedTriangles(triangles)) }
             },
+            imexZones = geometry.imexZones.map { zone -> SceneImexZone(zone.mode, zone.kind, flatPoints(zone.triangles, GROUND_Z)) },
+            imexTheme = geometry.imexTheme,
         )
     }
 
