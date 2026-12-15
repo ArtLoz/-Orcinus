@@ -270,15 +270,20 @@ data class ColorRgba(
     val alpha: Float = 1f,
 )
 
-/** A filament colour as OrcaSlicer's presets hold it ("#RRGGBB"); null when the text is none. */
+/**
+ * A filament colour as OrcaSlicer's presets hold it, "#RRGGBB" or with its
+ * opacity "#RRGGBBAA" (decode_color()); null when the text is none.
+ */
 fun parseFilamentColor(value: String): ColorRgba? {
     val hex = value.removePrefix("#")
     if (hex.length < 6) return null
     val rgb = hex.take(6).toLongOrNull(radix = 16) ?: return null
+    val alpha = if (hex.length >= 8) hex.substring(6, 8).toIntOrNull(radix = 16) ?: 0xFF else 0xFF
     return ColorRgba(
         red = ((rgb shr 16) and 0xFF) / 255f,
         green = ((rgb shr 8) and 0xFF) / 255f,
         blue = (rgb and 0xFF) / 255f,
+        alpha = alpha / 255f,
     )
 }
 

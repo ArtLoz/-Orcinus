@@ -351,7 +351,6 @@ private const val RAY_EPSILON = 1e-12
 /** How OrcaSlicer colours a volume for rendering (3DScene.cpp). */
 internal object VolumeColors {
     private const val FULLY_TRANSPARENT_MATERIAL_THRESHOLD = 0.1f
-    private const val FULL_TRANSPARENT_MODIFIED_TO_FIX_ALPHA = 0.3f
     private const val FULL_BLACK_THRESHOLD = 0.2f
 
     /** GLVolume::MODEL_HIDDEN_COL, which the assembly view's "Hide" draws a volume in. */
@@ -384,13 +383,28 @@ internal object VolumeColors {
         return if (selected) brighten(base) else base
     }
 
-    /** adjust_color_for_rendering(): fully transparent becomes faint white, black becomes dark grey. */
-    fun adjustForRendering(color: ColorRgba): ColorRgba = when {
-        color.alpha < FULLY_TRANSPARENT_MATERIAL_THRESHOLD -> ColorRgba(1f, 1f, 1f, FULL_TRANSPARENT_MODIFIED_TO_FIX_ALPHA)
-        color.red < FULL_BLACK_THRESHOLD && color.green < FULL_BLACK_THRESHOLD && color.blue < FULL_BLACK_THRESHOLD ->
-            ColorRgba(FULL_BLACK_THRESHOLD, FULL_BLACK_THRESHOLD, FULL_BLACK_THRESHOLD, color.alpha)
-        else -> color
+    /**
+     * adjust_color_for_rendering(): a clear colour keeps its hue, at the least
+     * opacity that still shows it; black is lifted so that the shading shows,
+     * the more the more translucent, as a dark translucent surface shows
+     * nothing through itself.
+     */
+    fun adjustForRendering(color: ColorRgba): ColorRgba {
+        val alpha = maxOf(color.alpha, FULLY_TRANSPARENT_MATERIAL_THRESHOLD)
+        if (color.red < FULL_BLACK_THRESHOLD && color.green < FULL_BLACK_THRESHOLD && color.blue < FULL_BLACK_THRESHOLD) {
+            val grey = FULL_BLACK_THRESHOLD + 0.3f * (1f - alpha)
+            return ColorRgba(grey, grey, grey, alpha)
+        }
+        return ColorRgba(color.red, color.green, color.blue, alpha)
     }
+
+    /**
+     * GLVolumeCollection::render()'s translucent_filament: a visible model
+     * part whose filament colour is partly transparent, which the transparent
+     * pass draws as its print would show, in premultiplied colour.
+     */
+    fun translucentFilament(sceneObject: SceneObject): Boolean =
+        !sceneObject.hidden && !sceneObject.modifier && !sceneObject.overlay && sceneObject.color.alpha < 1f
 
     /** GLVolume::brighten_color(): lightness raised by 0.25 in HSL. */
     fun brighten(color: ColorRgba): ColorRgba {

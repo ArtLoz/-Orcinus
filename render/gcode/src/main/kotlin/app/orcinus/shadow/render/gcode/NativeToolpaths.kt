@@ -23,6 +23,15 @@ internal object NativeToolpaths {
     /** On the GL thread: draws with column-major [view] and [projection] matrices. */
     external fun render(viewer: Long, view: FloatArray, projection: FloatArray)
 
+    /** On the GL thread, after the opaque scene: the toolpaths of the translucent filaments [render] left out. */
+    external fun renderTranslucent(viewer: Long, view: FloatArray, projection: FloatArray)
+
+    /** Whether the last [render] left out toolpaths for [renderTranslucent]. */
+    external fun hasTranslucent(viewer: Long): Boolean
+
+    /** The preview's preferences: translucent filaments, and the lower layers dimmed to [brightness] (0..1). */
+    external fun setDisplay(viewer: Long, translucent: Boolean, dim: Boolean, brightness: Float)
+
     /** On the GL thread of the viewer's context, or after that context is gone. */
     external fun destroyViewer(viewer: Long)
 

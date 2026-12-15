@@ -260,6 +260,37 @@ Java_app_orcinus_shadow_render_gcode_NativeToolpaths_render(JNIEnv* env, jobject
     glDisable(GL_DEPTH_TEST);
 }
 
+// GCodeViewer::render_translucent_toolpaths(): the toolpaths of the translucent
+// filaments render() left out, drawn over the scene once everything opaque is.
+JNIEXPORT void JNICALL
+Java_app_orcinus_shadow_render_gcode_NativeToolpaths_renderTranslucent(JNIEnv* env, jobject, jlong viewer, jfloatArray view, jfloatArray projection)
+{
+    glEnable(GL_DEPTH_TEST);
+    try {
+        viewer_of(viewer).render_translucent(to_matrix(env, view), to_matrix(env, projection));
+    } catch (const std::exception& error) {
+        __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, "Unable to draw translucent toolpaths: %s", error.what());
+    }
+    glDisable(GL_DEPTH_TEST);
+}
+
+// Viewer::has_translucent_toolpaths(): the last render() left out some toolpaths for renderTranslucent().
+JNIEXPORT jboolean JNICALL
+Java_app_orcinus_shadow_render_gcode_NativeToolpaths_hasTranslucent(JNIEnv*, jobject, jlong viewer)
+{
+    return viewer_of(viewer).has_translucent_toolpaths() ? JNI_TRUE : JNI_FALSE;
+}
+
+// GCodeViewer::load(): "preview_translucent_filaments", "preview_dim_previous_layers" and its brightness.
+JNIEXPORT void JNICALL
+Java_app_orcinus_shadow_render_gcode_NativeToolpaths_setDisplay(JNIEnv*, jobject, jlong viewer, jboolean translucent, jboolean dim, jfloat brightness)
+{
+    libvgcode::Viewer& shown = viewer_of(viewer);
+    shown.set_translucent_filaments(translucent == JNI_TRUE);
+    shown.set_dim_previous_layers(dim == JNI_TRUE);
+    shown.set_dim_previous_layers_brightness(brightness);
+}
+
 JNIEXPORT void JNICALL
 Java_app_orcinus_shadow_render_gcode_NativeToolpaths_destroyViewer(JNIEnv*, jobject, jlong viewer)
 {
@@ -387,9 +418,9 @@ Java_app_orcinus_shadow_render_gcode_NativeToolpaths_snapshot(JNIEnv* env, jobje
     }
 
     std::vector<jint> tool_colors;
-    // The legend shows a tool's colour opaque, whatever its opacity.
+    // ARGB: the legend shows a translucent filament over a checkerboard (GCodeViewer::shown_filament_color()).
     for (const libvgcode::ColorWithAlpha& color : source.get_tool_colors()) {
-        tool_colors.push_back(to_rgb({color[0], color[1], color[2]}));
+        tool_colors.push_back(static_cast<jint>((static_cast<uint32_t>(color[3]) << 24) | static_cast<uint32_t>(to_rgb({color[0], color[1], color[2]}))));
     }
     std::vector<jint> used_extruders;
     for (const std::uint8_t extruder : source.get_used_extruders_ids()) {

@@ -55,6 +55,8 @@ internal sealed interface PreferenceItem {
         val unit: String,
         val note: String = "",
         override val wiki: String = "",
+        /** The checkbox the input is enabled with, as "Dimmed layer brightness" is with "Dim lower layers"; null for none. */
+        val enabledBy: String? = null,
     ) : PreferenceItem
 
     /**
@@ -98,6 +100,29 @@ internal sealed interface PreferenceItem {
 
 /** get_string_logging_level() of libslic3r, in its order; declared before the pages, which use it. */
 private val LOG_LEVELS = AppConfigKeys.LOG_SEVERITY_LEVELS
+
+/**
+ * view_type_config_map() of GCodeViewer.cpp: the names the preview's view
+ * types are stored by, with get_view_type_string()'s msgids.
+ */
+private val PREVIEW_VIEW_TYPES = listOf(
+    "summary" to "Summary",
+    "feature_type" to "Line Type",
+    "color_print" to "Filament",
+    "speed" to "Speed",
+    "actual_speed" to "Actual Speed",
+    "acceleration" to "Acceleration",
+    "jerk" to "Jerk",
+    "height" to "Layer Height",
+    "width" to "Line Width",
+    "volumetric_flow_rate" to "Flow",
+    "actual_volumetric_flow_rate" to "Actual Flow",
+    "layer_time_linear" to "Layer Time",
+    "layer_time_logarithmic" to "Layer Time (log)",
+    "fan_speed" to "Fan Speed",
+    "temperature" to "Temperature",
+    "pressure_advance" to "Pressure Advance",
+)
 
 /** A group of items under create_item_title(). */
 internal data class PreferenceSection(val title: String, val items: List<PreferenceItem>)
@@ -335,6 +360,42 @@ internal val PREFERENCE_PAGES = listOf(
                         AppConfigKeys.OPENGL_SHOW_FPS_OVERLAY,
                         "Show FPS overlay",
                         "Displays current viewport FPS in the top-right corner.",
+                    ),
+                ),
+            ),
+            PreferenceSection(
+                "G-code Preview",
+                listOf(
+                    PreferenceItem.Choice(
+                        AppConfigKeys.PREVIEW_DEFAULT_VIEW_TYPE,
+                        "Default view type",
+                        "The color scheme the sliced preview opens with.\n" +
+                            "Automatic: Filament for multi material prints, Line Type for single material ones.\n" +
+                            "Last used: the view type you selected last.\n" +
+                            "Any other value always opens that view type.\n" +
+                            "You can still switch the view type in the preview afterwards.",
+                        // GCodeViewer::default_view_type_choices(): then the view types of view_type_config_map().
+                        labels = listOf("Automatic", "Last used") + PREVIEW_VIEW_TYPES.map { it.second },
+                        values = listOf("auto", "last") + PREVIEW_VIEW_TYPES.map { it.first },
+                    ),
+                    PreferenceItem.Check(
+                        AppConfigKeys.PREVIEW_DIM_PREVIOUS_LAYERS,
+                        "Dim lower layers",
+                        "When scrubbing the layer slider in the sliced preview, render the layers below the current one darkened so that only the layer being viewed is shown at full brightness.",
+                    ),
+                    PreferenceItem.Spin(
+                        AppConfigKeys.PREVIEW_DIM_PREVIOUS_LAYERS_BRIGHTNESS,
+                        "Dimmed layer brightness",
+                        "How brightly the dimmed layers are rendered when \"Dim lower layers\" is enabled.\n" +
+                            "99% is barely darkened, 0% renders them black. Capped at 99% because 100% would be the same as disabling the option.",
+                        range = 0..99,
+                        unit = "%",
+                        enabledBy = AppConfigKeys.PREVIEW_DIM_PREVIOUS_LAYERS,
+                    ),
+                    PreferenceItem.Check(
+                        AppConfigKeys.PREVIEW_TRANSLUCENT_FILAMENTS,
+                        "Translucent filaments",
+                        "Draw the toolpaths of filaments whose color is partly transparent as see-through, as the 3D view draws their objects. Turn it off to draw every filament opaque.",
                     ),
                 ),
             ),

@@ -283,7 +283,7 @@ private fun PreferenceRow(
                 decreaseDescription = stringResource(R.string.preferences_decrease),
                 increaseDescription = stringResource(R.string.preferences_increase),
                 unit = orcaString(item.unit),
-                enabled = enabled,
+                enabled = enabled && (item.enabledBy == null || AppConfigKeys.bool(values[item.enabledBy])),
                 modifier = Modifier.width(CONTROL_WIDTH),
             )
             is PreferenceItem.Decimal -> DecimalField(item, value, enabled) { onChange(item.key, it) }

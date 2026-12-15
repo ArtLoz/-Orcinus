@@ -38,6 +38,8 @@ class ToolpathsLayer private constructor(
     val statistics: ToolpathsStatistics,
     /** What the page keeps from the G-code before, and keeps for the next one. */
     private val memory: ToolpathsMemory,
+    /** The preview's preferences when the G-code was loaded. */
+    private var display: ToolpathsDisplay,
 ) : PlateLayer {
     private var viewer = 0L
 
@@ -61,6 +63,7 @@ class ToolpathsLayer private constructor(
     private var appliedTimeMode: ToolpathsTimeMode? = null
     private var appliedLayerRange: Pair<Int, Int>? = null
     private var appliedVisibleMoves: Pair<Int, Int>? = null
+    private var appliedDisplay: ToolpathsDisplay? = null
     private var clippingPlane: ClippingPlane? = null
 
     private val mutableView = MutableStateFlow<ToolpathsView?>(null)
@@ -123,6 +126,13 @@ class ToolpathsLayer private constructor(
         val moves = mutableView.value?.moves.orEmpty()
         if (moves.isNotEmpty()) visibleMoves = moves.first() to moves[index.coerceIn(0, moves.lastIndex)]
     }
+
+    /**
+     * The preview's preferences, which the Preferences dialog applies at once
+     * to the loaded preview; the view type it opens with waits for the next
+     * G-code.
+     */
+    fun setDisplay(display: ToolpathsDisplay) = request { this.display = display }
 
     /** The legend's toggle of a feature type. */
     fun setRoleVisible(role: ToolpathsRole, visible: Boolean) = request { roleVisibility[role] = visible }
@@ -206,6 +216,7 @@ class ToolpathsLayer private constructor(
         drawnClippingPlane = plane
         NativeToolpaths.setSegmentBudget(viewer, if (moving) MOVING_SEGMENTS else 0)
         NativeToolpaths.render(viewer, view, projection)
+        hasTranslucent = NativeToolpaths.hasTranslucent(viewer)
         drawnInPart = moving
         // While a finger holds the view the whole print waits for it to let go;
         // a change without one, as of the layer slider or the mouse wheel, for
@@ -214,6 +225,16 @@ class ToolpathsLayer private constructor(
             settler.removeCallbacks(settle)
             settler.postDelayed(settle, SETTLE_MILLIS)
         }
+    }
+
+    /** The last [draw] left out the toolpaths of translucent filaments, which [drawTranslucent] draws. */
+    private var hasTranslucent = false
+
+    override fun hasTranslucent(): Boolean = hasTranslucent
+
+    @Synchronized
+    override fun drawTranslucent(view: FloatArray, projection: FloatArray) {
+        if (viewer != 0L && hasTranslucent) NativeToolpaths.renderTranslucent(viewer, view, projection)
     }
 
     /** What is requested of the viewer when the GL thread applies it. */
@@ -230,21 +251,19 @@ class ToolpathsLayer private constructor(
         if (!loaded) {
             loaded = true
             val first = NativeToolpaths.snapshot(viewer)
-            // GCodeViewer::load(): a print of several filaments shows in their
-            // colours (ColorPrint) and a print of one by the feature type, once
-            // the count of filaments changes; within the same count the user's
-            // view type stays.
+            // GCodeViewer::load(): the view type the preview opens with.
             synchronized(requests) {
                 synchronized(memory) {
-                    val count = if (first.usedExtruders.size > 1) 2 else 1
-                    if (memory.lastExtruderCountDefaultApplied != count) {
-                        viewType = if (count == 2) ToolpathsViewType.ColorPrint else ToolpathsViewType.FeatureType
-                        memory.lastExtruderCountDefaultApplied = count
-                    }
+                    applyDefaultViewType(first.usedExtruders.size > 1)
                     // update_layers_slider(): the span stays at its heights while the top height does.
                     if (layerRange == null) layerRange = spanAfterReload(memory.span, first.layersZs.toList())
                 }
             }
+        }
+        val shownDisplay = synchronized(requests) { display }
+        if (appliedDisplay != shownDisplay) {
+            NativeToolpaths.setDisplay(viewer, shownDisplay.translucentFilaments, shownDisplay.dimPreviousLayers, 0.01f * shownDisplay.dimBrightness)
+            appliedDisplay = shownDisplay
         }
         val (type, mode) = synchronized(requests) { viewType to timeMode }
         if (appliedViewType != type) {
@@ -300,8 +319,31 @@ class ToolpathsLayer private constructor(
         markerShown = markerShown || !snapshot.atEnd
         // The widget keeps the data it was last given (set_actual_speed_data()).
         snapshot.speedProfile()?.let { speedProfile = it }
-        mutableView.value = snapshot.toView(markerShown).copy(speedProfile = speedProfile)
+        mutableView.value = snapshot.toView(markerShown, shownDisplay.translucentFilaments).copy(speedProfile = speedProfile)
         return rangesMoved
+    }
+
+    /**
+     * GCodeViewer::apply_default_view_type(), with the requests and the memory
+     * locked: a fixed view type, the one picked last ("last"), or Filament for
+     * a print of several filaments and Line Type for one ("auto"); applied only
+     * when it changes, so a view type picked by hand survives a reslice.
+     */
+    private fun applyDefaultViewType(multiMaterial: Boolean) {
+        val preference = display.defaultViewType
+        var key = preference
+        val type = if (preference == "last") {
+            viewTypeOfConfigName(display.lastViewType) ?: ToolpathsViewType.FeatureType
+        } else {
+            // "auto", or an unknown value written by a newer version.
+            viewTypeOfConfigName(preference) ?: run {
+                key = if (multiMaterial) "auto_multi_material" else "auto_single_material"
+                if (multiMaterial) ToolpathsViewType.ColorPrint else ToolpathsViewType.FeatureType
+            }
+        }
+        if (memory.appliedDefaultViewTypeKey == key) return
+        memory.appliedDefaultViewTypeKey = key
+        viewType = type
     }
 
     /** What the next G-code starts from: the viewer's settings and the slider's span now. */
@@ -341,6 +383,8 @@ class ToolpathsLayer private constructor(
         appliedTimeMode = null
         appliedLayerRange = null
         appliedVisibleMoves = null
+        appliedDisplay = null
+        hasTranslucent = false
         synchronized(requests) { dirty = true }
     }
 
@@ -357,7 +401,7 @@ class ToolpathsLayer private constructor(
          * Reads the toolpaths the engine wrote to [path], which start from what
          * [memory] kept of the G-code before; null when the file cannot be read.
          */
-        suspend fun load(path: ScenePath, memory: ToolpathsMemory = ToolpathsMemory()): ToolpathsLayer? {
+        suspend fun load(path: ScenePath, memory: ToolpathsMemory = ToolpathsMemory(), display: ToolpathsDisplay = ToolpathsDisplay()): ToolpathsLayer? {
             // The read finishes even when the caller is cancelled, so the data is freed here, not lost.
             val layer = withContext(Dispatchers.IO + NonCancellable) {
                 val box = FloatArray(BOUNDS_SIZE)
@@ -374,6 +418,7 @@ class ToolpathsLayer private constructor(
                         ),
                         statistics = NativeToolpaths.statistics(data).toStatistics(),
                         memory = memory,
+                        display = display,
                     )
                 }
             }
@@ -421,7 +466,7 @@ private fun NativeToolpathsStatistics.toStatistics(): ToolpathsStatistics {
     )
 }
 
-private fun NativeToolpathsSnapshot.toView(markerShown: Boolean): ToolpathsView {
+private fun NativeToolpathsSnapshot.toView(markerShown: Boolean, translucentFilaments: Boolean): ToolpathsView {
     // GCodeViewer::render_legend()'s append_range(): highest value first.
     val range = when {
         rangeValues.isEmpty() || rangePalette.isEmpty() -> emptyList()
@@ -447,7 +492,8 @@ private fun NativeToolpathsSnapshot.toView(markerShown: Boolean): ToolpathsView 
         range = range,
         moves = moves.toList(),
         lastVisibleMove = lastVisibleMove,
-        toolColors = toolColors.toList(),
+        // GCodeViewer::shown_filament_color(): opaque unless the filaments are drawn translucent.
+        toolColors = toolColors.map { if (translucentFilaments) it else it or OPAQUE },
         usedExtruders = usedExtruders.toList(),
         currentLine = currentLine,
         marker = markerPosition.takeIf { markerShown && it.size == 3 }?.let { Vector3(it[0].toDouble(), it[1].toDouble(), it[2].toDouble()) },
@@ -493,6 +539,9 @@ private fun NativeToolpathsSnapshot.speedProfile(): ActualSpeedProfile? {
         levels = speedLevels.indices.map { speedLevels[it] to speedLevelColors.getOrElse(it) { 0 } },
     )
 }
+
+/** The alpha of an opaque ARGB colour. */
+private const val OPAQUE = 0xFF000000.toInt()
 
 private const val VERTEX_VALUES = 15
 private const val VERTEX_KINDS = 6

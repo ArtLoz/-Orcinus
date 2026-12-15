@@ -91,6 +91,12 @@ class AppPreferences(private val store: AppConfigStore) {
             axes = values[AppConfigKeys.SHOW_AXES]?.let { it == "true" } ?: true,
             gridlines = values[AppConfigKeys.SHOW_PLATE_GRIDLINES]?.let(AppConfigKeys::bool) ?: true,
             gcodeWindow = values[AppConfigKeys.SHOW_GCODE_WINDOW]?.let(AppConfigKeys::bool) ?: true,
+            previewDefaultViewType = values[AppConfigKeys.PREVIEW_DEFAULT_VIEW_TYPE].orEmpty().ifEmpty { "auto" },
+            previewLastViewType = values[AppConfigKeys.PREVIEW_LAST_VIEW_TYPE].orEmpty(),
+            dimPreviousLayers = AppConfigKeys.bool(values[AppConfigKeys.PREVIEW_DIM_PREVIOUS_LAYERS]),
+            // AppConfig::set_defaults(): 40, a stored value kept within 0..99.
+            dimPreviousLayersBrightness = (values[AppConfigKeys.PREVIEW_DIM_PREVIOUS_LAYERS_BRIGHTNESS]?.toIntOrNull() ?: 40).coerceIn(0, 99),
+            translucentFilaments = values[AppConfigKeys.PREVIEW_TRANSLUCENT_FILAMENTS]?.let(AppConfigKeys::bool) ?: true,
         )
     }
 }

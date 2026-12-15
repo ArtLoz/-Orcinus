@@ -21,6 +21,17 @@ interface PlateLayer {
     /** Draws with the camera's column-major view and projection matrices. */
     fun draw(view: FloatArray, projection: FloatArray)
 
+    /**
+     * Whether the last [draw] left something see-through out, which
+     * [drawTranslucent] draws over the finished scene, as GLCanvas3D draws
+     * the toolpaths of translucent filaments after the SSAO pass
+     * (_render_gcode_translucent()).
+     */
+    fun hasTranslucent(): Boolean = false
+
+    /** Draws what [draw] left out, over the scene and in its depth. */
+    fun drawTranslucent(view: FloatArray, projection: FloatArray) {}
+
     /** Frees what the layer holds. */
     fun release()
 

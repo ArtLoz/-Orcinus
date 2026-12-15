@@ -443,7 +443,8 @@ private fun ColorPrint(view: ToolpathsView, statistics: ToolpathsStatistics, imp
     }
     OrcaLegendSection(viewTypeName(ToolpathsViewType.ColorPrint)) {
         view.usedExtruders.forEachIndexed { index, extruder ->
-            FilamentRow(view.toolColors.getOrNull(extruder)?.let(::rgb) ?: Color.Gray, (extruder + 1).toString(), usages[index])
+            // ARGB, as GCodeViewer::shown_filament_color() gives it.
+            FilamentRow(view.toolColors.getOrNull(extruder)?.let(::Color) ?: Color.Gray, (extruder + 1).toString(), usages[index])
         }
         // The sum of all rows, for more than one extruder.
         if (view.usedExtruders.size > 1) {

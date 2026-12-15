@@ -375,6 +375,7 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
         target?.bind()
         frame.layerEditing?.let(::updateLayerTexture)
         renderScene(programs, frame)
+        if (target == null) renderTranslucent(programs, frame)
         if (target != null) {
             // GLCanvas3D::render(): the SSAO pass, then the FXAA pass.
             if (frame.ssao) {
@@ -382,12 +383,25 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
                 target.bind()
                 renderSsao(programs, frame, target)
             }
+            renderTranslucent(programs, frame)
             target.resolve()
             if (fxaa) renderFxaa(programs.fxaa, target) else renderFrame(programs.flatTexture, target)
         }
         // GLCanvas3D::_render_overlays(): the variable layer height's bar.
         frame.layerEditing?.let { renderLayerBar(programs.variableLayerHeight, it) }
         measureFps()
+    }
+
+    /**
+     * GLCanvas3D::_render_gcode_translucent(), after the SSAO pass: what the
+     * layer left see-through, then the tool marker, which renderScene() leaves
+     * for after it, as its depth would hide what is behind it
+     * (GCodeViewer::render_translucent_toolpaths()).
+     */
+    private fun renderTranslucent(programs: Programs, frame: SceneFrame) {
+        val layer = layer?.takeIf { it.hasTranslucent() } ?: return
+        layer.drawTranslucent(frame.view.toFloatArray(), frame.projection)
+        renderToolMarker(programs.gouraudLight, frame)
     }
 
     /** The frame drawn off screen at the view's size, made again when the view changes size. */
@@ -591,7 +605,8 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
         // GCodeViewer::render() drawing its shells before the toolpaths.
         renderShells(programs.gouraudLight, frame)
         layer?.draw(frame.view.toFloatArray(), frame.projection)
-        renderToolMarker(programs.gouraudLight, frame)
+        // GCodeViewer::render(): the marker writes depth, which would hide the translucent toolpaths behind it.
+        if (layer?.hasTranslucent() != true) renderToolMarker(programs.gouraudLight, frame)
         // GLCanvas3D::_render_objects(): "phong" in the realistic view with Phong shading, "gouraud" otherwise.
         renderObjects(if (frame.phong) programs.phong else programs.gouraud, frame)
         frame.section?.let { section ->
@@ -1104,8 +1119,10 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
         // GLCanvas3D::_render_objects() with the variable layer height on:
         // the model parts of its object are drawn by render_volumes().
         // GLVolumeCollection::render(): the opaque volumes first, then the
-        // transparent ones blended over them, with the depth buffer kept.
-        for (sceneObject in shown.filterNot(SceneObject::transparent).filterNot(SceneObject::overlay)) {
+        // transparent ones blended over them, with the depth buffer kept. A
+        // part of a translucent filament is transparent by its render colour.
+        fun SceneObject.drawnTransparent() = transparent || VolumeColors.translucentFilament(this)
+        for (sceneObject in shown.filterNot(SceneObject::drawnTransparent).filterNot(SceneObject::overlay)) {
             drawVolume(program, frame, sceneObject)
         }
         if (layerEditing != null) {
@@ -1114,7 +1131,7 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
         }
         // The painted triangles lie on the object's own surface, so they are
         // drawn with a bias that keeps them in front of it.
-        val painted = shown.filter { it.overlay && !it.transparent }
+        val painted = shown.filter { it.overlay && !it.drawnTransparent() }
         if (painted.isNotEmpty()) {
             GLES30.glEnable(GLES30.GL_POLYGON_OFFSET_FILL)
             GLES30.glPolygonOffset(-1f, -1f)
@@ -1123,7 +1140,8 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
             }
             GLES30.glDisable(GLES30.GL_POLYGON_OFFSET_FILL)
         }
-        val transparent = shown.filter(SceneObject::transparent)
+        // The farthest first: sorted by the nearest depth of their boxes in the view.
+        val transparent = shown.filter { it.drawnTransparent() }.sortedBy { it.bounds.transformed(frame.view).max.z }
         if (transparent.isNotEmpty()) {
             GLES30.glEnable(GLES30.GL_BLEND)
             GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
@@ -1134,9 +1152,15 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
                     GLES30.glEnable(GLES30.GL_POLYGON_OFFSET_FILL)
                     GLES30.glPolygonOffset(-1f, -1f)
                 }
+                val translucentFilament = VolumeColors.translucentFilament(sceneObject)
+                program.setBoolean("translucent_filament", translucentFilament)
+                GLES30.glBlendFunc(if (translucentFilament) GLES30.GL_ONE else GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
                 drawVolume(program, frame, sceneObject)
                 if (sceneObject.overlay) GLES30.glDisable(GLES30.GL_POLYGON_OFFSET_FILL)
             }
+            // The program is shared, so it is left as the other users expect.
+            program.setBoolean("translucent_filament", false)
+            GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
             GLES30.glDepthMask(true)
             GLES30.glDisable(GLES30.GL_BLEND)
         }

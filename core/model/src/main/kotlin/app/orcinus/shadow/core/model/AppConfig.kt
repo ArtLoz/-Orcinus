@@ -63,6 +63,16 @@ data class CanvasPreferences(
     val gridlines: Boolean = true,
     /** show_gcode_window: the preview's G-code window, which the legend's button toggles. */
     val gcodeWindow: Boolean = true,
+    /** preview_default_view_type: the view type the preview opens with, "auto", "last" or a view type's name. */
+    val previewDefaultViewType: String = "auto",
+    /** preview_last_view_type: the view type picked last in the legend, which "last" opens with. */
+    val previewLastViewType: String = "",
+    /** preview_dim_previous_layers: the layers below the slider's top one are darkened. */
+    val dimPreviousLayers: Boolean = false,
+    /** preview_dim_previous_layers_brightness: how bright they stay, in percent (0..99). */
+    val dimPreviousLayersBrightness: Int = 40,
+    /** preview_translucent_filaments: the toolpaths of a partly transparent filament are see-through. */
+    val translucentFilaments: Boolean = true,
 )
 
 /** GizmoObjectManipulation's conversions, with which the canvas shows imperial units. */
@@ -113,6 +123,11 @@ object AppConfigKeys {
     const val SHOW_AXES = "show_axes"
     const val SHOW_PLATE_GRIDLINES = "show_plate_gridlines"
     const val SHOW_GCODE_WINDOW = "show_gcode_window"
+    const val PREVIEW_DEFAULT_VIEW_TYPE = "preview_default_view_type"
+    const val PREVIEW_LAST_VIEW_TYPE = "preview_last_view_type"
+    const val PREVIEW_DIM_PREVIOUS_LAYERS = "preview_dim_previous_layers"
+    const val PREVIEW_DIM_PREVIOUS_LAYERS_BRIGHTNESS = "preview_dim_previous_layers_brightness"
+    const val PREVIEW_TRANSLUCENT_FILAMENTS = "preview_translucent_filaments"
 
     /** DailyTipsPanel's expanded state (AppConfig::set_defaults(): false). */
     const val SHOW_HINTS = "show_hints"
@@ -206,6 +221,11 @@ object AppConfigKeys {
         SHOW_AXES,
         SHOW_PLATE_GRIDLINES,
         SHOW_GCODE_WINDOW,
+        PREVIEW_DEFAULT_VIEW_TYPE,
+        PREVIEW_LAST_VIEW_TYPE,
+        PREVIEW_DIM_PREVIOUS_LAYERS,
+        PREVIEW_DIM_PREVIOUS_LAYERS_BRIGHTNESS,
+        PREVIEW_TRANSLUCENT_FILAMENTS,
         USE_FREE_CAMERA,
         OPENGL_ANTIALIASING_SAMPLES,
         OPENGL_FXAA_ENABLED,

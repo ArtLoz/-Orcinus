@@ -33,6 +33,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -144,10 +145,13 @@ import app.orcinus.shadow.core.ui.shortcuts.rememberShortcutCanvas
 import app.orcinus.shadow.core.ui.shortcuts.shortcutCanvas
 import app.orcinus.shadow.domain.plate.PlateSliceState
 import app.orcinus.shadow.render.gcode.GcodeLines
+import app.orcinus.shadow.render.gcode.ToolpathsDisplay
 import app.orcinus.shadow.render.gcode.ToolpathsLayer
 import app.orcinus.shadow.render.gcode.ToolpathsMemory
 import app.orcinus.shadow.render.gcode.ToolpathsMoveType
 import app.orcinus.shadow.render.gcode.ToolpathsTimeMode
+import app.orcinus.shadow.render.gcode.ToolpathsViewType
+import app.orcinus.shadow.render.gcode.configName
 import app.orcinus.shadow.render.scene.LayerBounds
 import app.orcinus.shadow.render.scene.PlateGraphics
 import app.orcinus.shadow.render.scene.PlateNavigator
@@ -456,13 +460,29 @@ internal fun PreviewScreen(
     val gcodeLines by produceState<GcodeLines?>(null, gcodePath) {
         value = if (inspection) null else gcodePath?.let { GcodeLines.open(it) }
     }
+    // The G-code Preview preferences: the view type the next G-code opens with,
+    // and what the loaded one shows at once (translucent filaments, dimmed layers).
+    val display = ToolpathsDisplay(
+        defaultViewType = canvas.previewDefaultViewType,
+        lastViewType = canvas.previewLastViewType,
+        translucentFilaments = canvas.translucentFilaments,
+        dimPreviousLayers = canvas.dimPreviousLayers,
+        dimBrightness = canvas.dimPreviousLayersBrightness,
+    )
+    val loadDisplay by rememberUpdatedState(display)
     // The plate view owns the layer once it has it; it starts from what the G-code before left.
     val layer by produceState<ToolpathsLayer?>(null, toolpaths) {
-        value = if (inspection) null else toolpaths?.let { ToolpathsLayer.load(it, PreviewToolpathsMemory) }?.also {
+        value = if (inspection) null else toolpaths?.let { ToolpathsLayer.load(it, PreviewToolpathsMemory, loadDisplay) }?.also {
             it.keepTimeMode(it.statistics.keepsTimeMode())
         }
     }
     val shown = layer
+    LaunchedEffect(shown, display) { shown?.setDisplay(display) }
+    // The legend's view type combo: GCodeViewer remembers the pick for the "Last used" default (preview_last_view_type).
+    val onViewTypeChange: (ToolpathsViewType) -> Unit = { type ->
+        shown?.setViewType(type)
+        type.configName?.let { onSetCanvas(AppConfigKeys.PREVIEW_LAST_VIEW_TYPE, it) }
+    }
     val view = shown?.view?.collectAsStateWithLifecycle()?.value
     // The File menu's "Export toolpaths as OBJ" writes what the preview shows, while it shows
     // an extrusion (MainFrame::can_export_toolpaths()).
@@ -871,7 +891,7 @@ internal fun PreviewScreen(
                                 view = view,
                                 statistics = shown.statistics,
                                 imperial = canvas.imperialUnits,
-                                onViewTypeChange = shown::setViewType,
+                                onViewTypeChange = onViewTypeChange,
                                 onRoleVisibleChange = shown::setRoleVisible,
                                 onOptionVisibleChange = shown::setOptionVisible,
                                 expanded = legendExpanded,
@@ -961,7 +981,7 @@ internal fun PreviewScreen(
                         view = view,
                         statistics = shown.statistics,
                         imperial = canvas.imperialUnits,
-                        onViewTypeChange = shown::setViewType,
+                        onViewTypeChange = onViewTypeChange,
                         onRoleVisibleChange = shown::setRoleVisible,
                         onOptionVisibleChange = shown::setOptionVisible,
                         gcodeWindow = canvas.gcodeWindow,
