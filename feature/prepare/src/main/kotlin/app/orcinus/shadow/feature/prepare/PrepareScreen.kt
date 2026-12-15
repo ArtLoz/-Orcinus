@@ -1046,6 +1046,7 @@ internal fun PrepareScreen(
             simplify = simplifyActions,
             setCanvas = onSetCanvas,
             askClone = { cloning = it },
+            askPlateName = { renamingPlate = it },
         )
         PrepareShortcuts(state, canvas, viewCamera, shortcutActions)
         // Previews have no OpenGL; they show the canvas colour.

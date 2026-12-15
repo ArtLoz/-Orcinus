@@ -34,6 +34,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -99,6 +100,7 @@ import app.orcinus.shadow.core.model.BedShape
 import app.orcinus.shadow.core.model.BedShapeOutcome
 import app.orcinus.shadow.core.model.BedTypeChoice
 import app.orcinus.shadow.core.model.BonjourReply
+import app.orcinus.shadow.core.model.CalibrationKind
 import app.orcinus.shadow.core.model.CalibrationParams
 import app.orcinus.shadow.core.model.CalibrationPrinterOutcome
 import app.orcinus.shadow.core.model.CanvasPreferences
@@ -232,6 +234,7 @@ import app.orcinus.shadow.core.ui.settings.rememberSettingsTab
 import app.orcinus.shadow.core.ui.settings.settingsTabItems
 import app.orcinus.shadow.core.ui.shareDocument
 import app.orcinus.shadow.core.ui.shortcuts.LocalKeyboardShortcuts
+import app.orcinus.shadow.core.ui.shortcuts.ShortcutHandler
 import app.orcinus.shadow.domain.plate.AddLayerRangeUseCase
 import app.orcinus.shadow.domain.plate.AddModelToPlateUseCase
 import app.orcinus.shadow.domain.plate.AddObjectPartUseCase
@@ -1599,17 +1602,13 @@ private fun ProjectTitle(
     prepareShown: Boolean = true,
     /** Plater::is_view3D_shown(), which every item of the Calibration menu wants. */
     view3DShown: Boolean = true,
+    /** The dialogs the Calibration menu opens, which stand outside the sidebar's list. */
+    calibration: CalibrationSheetState = CalibrationSheetState(),
+    /** GUI_App::open_speed_dial(): the File menu's "Open Speed Dial" (MainFrame's File menu on a Mac); null for none. */
+    onOpenSpeedDial: (() -> Unit)? = null,
 ) {
     var fileMenu by remember { mutableStateOf(false) }
     var calibrationMenu by remember { mutableStateOf(false) }
-    var temperature by remember { mutableStateOf(false) }
-    var rangeTest by remember { mutableStateOf<RangeTest?>(null) }
-    var pressureAdvance by remember { mutableStateOf(false) }
-    var pressureAdvanceChoice by CalibrationDialogs::pressureAdvance
-    var flowRate by remember { mutableStateOf(false) }
-    var flowRateChoice by CalibrationDialogs::flowRate
-    var printerTest by remember { mutableStateOf<PrinterTest?>(null) }
-    var calibrationPrinter by remember { mutableStateOf<CalibrationPrinterOutcome?>(null) }
     // Plater::priv::update_title_dirty_status()
     val title = (if (dirty) "*" else "") + (name ?: orcaString("Untitled"))
     OrcaSidebarTitle(title, DesignR.drawable.orca_open_project) {
@@ -1632,11 +1631,11 @@ private fun ProjectTitle(
                     enabled = canStartProject,
                     view3D = view3DShown,
                     dismiss = { calibrationMenu = false },
-                    onTemperature = { temperature = true },
-                    onRange = { rangeTest = it },
-                    onPressureAdvance = { pressureAdvance = true },
-                    onFlowRate = { flowRate = true },
-                    onPrinterTest = { printerTest = it },
+                    onTemperature = { calibration.temperature = true },
+                    onRange = { calibration.rangeTest = it },
+                    onPressureAdvance = { calibration.pressureAdvance = true },
+                    onFlowRate = { calibration.flowRate = true },
+                    onPrinterTest = { calibration.printerTest = it },
                 )
             }
         }
@@ -1738,45 +1737,92 @@ private fun ProjectTitle(
                     },
                     enabled = actions.exportToolpaths != null,
                 )
+                // MainFrame's File menu on a Mac: a separator, then "Open Speed Dial".
+                onOpenSpeedDial?.let { open ->
+                    OrcaMenuSeparator()
+                    OrcaMenuItem(
+                        text = orcaString("Open Speed Dial"),
+                        onClick = {
+                            fileMenu = false
+                            open()
+                        },
+                    )
+                }
             }
         }
     }
-    if (temperature) {
+}
+
+/**
+ * The Calibration menu's dialogs (MainFrame::run_calibration()), which the
+ * menu and the Speed Dial's calibration commands open ([CalibrationSheetState.open]).
+ */
+@Stable
+internal class CalibrationSheetState {
+    var temperature by mutableStateOf(false)
+    var rangeTest by mutableStateOf<RangeTest?>(null)
+    var pressureAdvance by mutableStateOf(false)
+    var flowRate by mutableStateOf(false)
+    var printerTest by mutableStateOf<PrinterTest?>(null)
+
+    /** CalibKind's dialog, as the menu's item of it opens it. */
+    fun open(kind: CalibrationKind) {
+        when (kind) {
+            CalibrationKind.TEMPERATURE -> temperature = true
+            CalibrationKind.MAX_VOLUMETRIC -> rangeTest = RangeTest.MAX_FLOWRATE
+            CalibrationKind.PRESSURE_ADVANCE -> pressureAdvance = true
+            CalibrationKind.FLOW_RATIO -> flowRate = true
+            CalibrationKind.RETRACTION -> rangeTest = RangeTest.RETRACTION
+            CalibrationKind.CORNERING -> printerTest = PrinterTest.CORNERING
+            CalibrationKind.INPUT_SHAPING_FREQUENCY -> printerTest = PrinterTest.INPUT_SHAPING_FREQUENCY
+            CalibrationKind.INPUT_SHAPING_DAMPING -> printerTest = PrinterTest.INPUT_SHAPING_DAMPING
+            CalibrationKind.VFA -> rangeTest = RangeTest.VFA
+        }
+    }
+}
+
+/** The dialogs [calibration] has open, each starting its test's project through [actions]. */
+@Composable
+private fun CalibrationSheets(calibration: CalibrationSheetState, actions: ProjectActions) {
+    var pressureAdvanceChoice by CalibrationDialogs::pressureAdvance
+    var flowRateChoice by CalibrationDialogs::flowRate
+    var calibrationPrinter by remember { mutableStateOf<CalibrationPrinterOutcome?>(null) }
+    if (calibration.temperature) {
         TemperatureCalibrationSheet(
-            onDismiss = { temperature = false },
+            onDismiss = { calibration.temperature = false },
             onStart = { params ->
-                temperature = false
+                calibration.temperature = false
                 actions.calibrate(params)
             },
         )
     }
-    if (pressureAdvance) {
+    if (calibration.pressureAdvance) {
         PressureAdvanceSheet(
             choice = pressureAdvanceChoice,
             onChoice = { pressureAdvanceChoice = it },
-            onDismiss = { pressureAdvance = false },
+            onDismiss = { calibration.pressureAdvance = false },
             onStart = { params ->
-                pressureAdvance = false
+                calibration.pressureAdvance = false
                 actions.calibrate(params)
             },
         )
     }
-    if (flowRate) {
+    if (calibration.flowRate) {
         FlowRateSheet(
             choice = flowRateChoice,
             onChoice = { flowRateChoice = it },
-            onDismiss = { flowRate = false },
+            onDismiss = { calibration.flowRate = false },
             onStart = { test ->
-                flowRate = false
+                calibration.flowRate = false
                 actions.calibrateFlowRate(test)
             },
         )
     }
     // The dialogs of Input Shaping and Cornering, once they read the printer.
-    printerTest?.let { test ->
+    calibration.printerTest?.let { test ->
         LaunchedEffect(test) { calibrationPrinter = actions.describeCalibrationPrinter() }
         val close = {
-            printerTest = null
+            calibration.printerTest = null
             calibrationPrinter = null
         }
         val start = { params: CalibrationParams ->
@@ -1800,12 +1846,12 @@ private fun ProjectTitle(
             }
         }
     }
-    rangeTest?.let { test ->
+    calibration.rangeTest?.let { test ->
         RangeCalibrationSheet(
             test = test,
-            onDismiss = { rangeTest = null },
+            onDismiss = { calibration.rangeTest = null },
             onStart = { params ->
-                rangeTest = null
+                calibration.rangeTest = null
                 actions.calibrate(params)
             },
         )
@@ -1966,6 +2012,8 @@ fun PlateSidebar(
      */
     createPrinterPending: Boolean = false,
     onCreatePrinterTaken: () -> Unit = {},
+    /** GUI_App::open_speed_dial(), which the top menu's and the File menu's "Open Speed Dial" run; null for none. */
+    onOpenSpeedDial: (() -> Unit)? = null,
 ) {
     val viewModel = viewModel { createViewModel() }
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -2345,6 +2393,7 @@ fun PlateSidebar(
         autoArrange = canvas.autoArrange,
         onImportConfig = { configPicker.launch(arrayOf("*/*")) },
         onExportConfig = { exporting = true },
+        onOpenSpeedDial = onOpenSpeedDial,
         project = ProjectActions(
             save = { if (viewModel.projectNeedsDocument) saveProjectAs() else viewModel.saveProject() },
             saveAs = saveProjectAs,
@@ -2511,12 +2560,37 @@ internal fun PlateSidebarContent(
     onOpenNetworkTest: () -> Unit = {},
     /** filaments_area_preferred_count, up to which the filament title leaves out the count. */
     filamentsPreferredCount: Int = AppConfigKeys.filamentsAreaPreferredCount(null),
+    /** GUI_App::open_speed_dial() of the top menu and the File menu; null for none. */
+    onOpenSpeedDial: (() -> Unit)? = null,
 ) {
     // DiffPresetDialog, which the compare button of the process panel opens.
     var comparing by rememberSaveable { mutableStateOf(false) }
     // Plater::PopupObjectTable()'s "Not available" of a printer with several extruders.
     var tableUnavailable by rememberSaveable { mutableStateOf(false) }
     var showingTips by rememberSaveable { mutableStateOf(false) }
+    // The Calibration menu's dialogs, outside the list, which the Speed Dial opens too.
+    val calibration = remember { CalibrationSheetState() }
+    // The Speed Dial's commands of the File menu, the top menu and Help that the sidebar holds,
+    // each when its item is enabled; a calibration on the Prepare tab's 3D view alone.
+    ShortcutHandler { action ->
+        when (action) {
+            is ShortcutAction.Calibrate -> {
+                if (!prepareShown || !view3DShown) return@ShortcutHandler false
+                if (state.canStartProject) calibration.open(action.kind)
+            }
+            ShortcutAction.ShowTipOfTheDay -> showingTips = true
+            ShortcutAction.OpenPresetBundles -> onOpenPresetBundles()
+            ShortcutAction.ImportConfigs -> onImportConfig()
+            ShortcutAction.ExportPresetBundle -> onExportConfig()
+            ShortcutAction.ExportGcode -> if (state.canExportSliced) project.exportGcode()
+            ShortcutAction.ExportAllSlicedFiles -> if (state.canExportAllSliced) project.exportSliced(true)
+            is ShortcutAction.ExportMeshes -> if (state.canExportModel) project.exportMeshes(action.format, action.multi)
+            ShortcutAction.ExportGeneric3mf -> if (state.canExportModel) project.exportGeneric()
+            ShortcutAction.ExportToolpaths -> project.exportToolpaths?.invoke()
+            else -> return@ShortcutHandler false
+        }
+        true
+    }
     // Search::SearchDialog, which the search button of the panel opens.
     var searching by rememberSaveable { mutableStateOf(false) }
     // PhysicalPrinterDialog, which the Connection button of the printer opens
@@ -2662,6 +2736,8 @@ internal fun PlateSidebarContent(
                 canStartProject = state.canStartProject,
                 prepareShown = prepareShown,
                 view3DShown = view3DShown,
+                calibration = calibration,
+                onOpenSpeedDial = onOpenSpeedDial,
             )
         }
 
@@ -3044,6 +3120,8 @@ internal fun PlateSidebarContent(
         SidebarAction(DesignR.drawable.orca_save, orcaString("Export Preset Bundle"), onExportConfig)
         // The top menu's Preferences (MainFrame's ConfigMenuPreferences).
         SidebarAction(DesignR.drawable.orca_cog, orcaString("Preferences"), onOpenPreferences)
+        // Its "Open Speed Dial", between Preferences and Preset Bundle (MainFrame's top menu).
+        onOpenSpeedDial?.let { SidebarAction(DesignR.drawable.orca_search, orcaString("Open Speed Dial"), it) }
         // Its Preset Bundle, after Preferences (MainFrame's top menu).
         SidebarAction(DesignR.drawable.orca_menu_edit_preset, orcaString("Preset Bundle"), onOpenPresetBundles)
         // Help's "Keyboard Shortcuts" (GUI_App::keyboard_shortcuts()), first of generate_help_menu()'s items.
@@ -3061,6 +3139,7 @@ internal fun PlateSidebarContent(
     })
 
     SettingsTabDialogs(tab)
+    CalibrationSheets(calibration, project)
 
     if (showingTips) {
         DailyTipsWindow(onDismiss = { showingTips = false })

@@ -8,6 +8,9 @@ enum class ShortcutKey {
 
     /** The characters '+', '-' and '?', wherever the keyboard has them. */
     PLUS, MINUS, QUESTION_MARK,
+
+    /** WXK_SPACE, which opens the Speed Dial (Shortcut::SpeedDial). */
+    SPACE,
     ;
 
     /** The digit of a digit key, null for any other. */
@@ -184,6 +187,76 @@ sealed interface ShortcutAction {
 
     /** Shortcut::ToggleBeltRawGcode: GCodeViewer::toggle_belt_show_designed() of a belt G-code. */
     data object ToggleBeltRawGcode : ShortcutAction
+
+    // Shortcut::SpeedDial, and the commands of the Speed Dial's catalog (NativeCommands.cpp) that
+    // run what a menu, a toolbar or a tool's window of the page shown runs. A page that cannot
+    // do one says why through KeyboardShortcuts.report(), as the command's AppActionRunResult.
+    /** Space: GUI_App::open_speed_dial(). */
+    data object OpenSpeedDial : ShortcutAction
+
+    /** obj_mirror_x, _y and _z: Plater::mirror() of the selection. */
+    data class MirrorSelection(val axis: Axis) : ShortcutAction
+
+    /** obj_split_objects and obj_split_parts: Plater::split_object() and split_volume(). */
+    data class SplitSelection(val toObjects: Boolean) : ShortcutAction
+
+    /** obj_center: Plater::center_selection(). */
+    data object CenterSelection : ShortcutAction
+
+    /** obj_drop: Plater::drop_selection(). */
+    data object DropSelection : ShortcutAction
+
+    /** add_primitive_*: ObjectList::load_generic_subobject() of the shape named by its msgid ("Cube"). */
+    data class AddPrimitive(val shape: String) : ShortcutAction
+
+    /** add_primitive_text and add_primitive_svg: MenuFactory::add_text_volume() and add_svg_volume() of a new object. */
+    data object AddText : ShortcutAction
+    data object AddSvg : ShortcutAction
+
+    /** add_handy_*: MenuFactory::load_handy_model(). */
+    data class AddHandyModel(val model: HandyModel) : ShortcutAction
+
+    /** plate_add, plate_duplicate, plate_delete, plate_rename and plate_toggle_lock, of the current plate. */
+    data object AddPlate : ShortcutAction
+    data object DuplicatePlate : ShortcutAction
+    data object DeletePlate : ShortcutAction
+    data object RenamePlate : ShortcutAction
+    data object TogglePlateLock : ShortcutAction
+
+    /** plate_goto: Plater::select_plate() of the plate at [index], kept within the plates. */
+    data class SelectPlate(val index: Int) : ShortcutAction
+
+    /** view_fit_bed: GLCanvas3D::zoom_to_bed(). */
+    data object FitBedToView : ShortcutAction
+
+    /** view_toggle_perspective: Camera::select_next_type(). */
+    data object TogglePerspective : ShortcutAction
+
+    /** go_to_layer: the layer slider's upper thumb at [percent] of its range (NativeCommands' go_to_layer()). */
+    data class GoToLayerPercent(val percent: Double) : ShortcutAction
+
+    /** calib_*: MainFrame::run_calibration(), the Calibration menu's dialog of [kind]. */
+    data class Calibrate(val kind: CalibrationKind) : ShortcutAction
+
+    /** export_gcode, export_all_sliced_file, export_stl, export_stl_multi, export_drc_*, export_3mf and export_toolpaths_obj. */
+    data object ExportGcode : ShortcutAction
+    data object ExportAllSlicedFiles : ShortcutAction
+    data class ExportMeshes(val format: MeshFormat, val multi: Boolean) : ShortcutAction
+    data object ExportGeneric3mf : ShortcutAction
+    data object ExportToolpaths : ShortcutAction
+
+    /** export_config: MainFrame::export_config(), the Export Preset Bundle dialog. */
+    data object ExportPresetBundle : ShortcutAction
+
+    /** import_zip_archive and import_configs: Plater::import_zip_archive() and MainFrame::load_config_file(). */
+    data object ImportZipArchive : ShortcutAction
+    data object ImportConfigs : ShortcutAction
+
+    /** preset_bundle: GUI_App::open_presetbundledialog(). */
+    data object OpenPresetBundles : ShortcutAction
+
+    /** help_tip_of_the_day: DailyTipsWindow::open(). */
+    data object ShowTipOfTheDay : ShortcutAction
 }
 
 /** How a row of the shortcuts list names its keys. */
@@ -238,6 +311,10 @@ object OrcaKeyboardShortcuts {
                 row(combo(ShortcutKey.TAB, ctrl = true), "Switch table page"),
                 row(combo(ShortcutKey.DELETE), "Delete selected"),
                 row(combo(ShortcutKey.QUESTION_MARK), "Show keyboard shortcuts list"),
+                // The Speed Dial section: Shortcut::SpeedDial, and the keys the dial takes while it is open.
+                row(combo(ShortcutKey.SPACE), "Open the Speed Dial"),
+                row("1-9, 0", "Run favorite 1 to 10", ALT),
+                row(combo(ShortcutKey.B, ctrl = true), "Pin or unpin the selected action"),
             ),
         ),
         ShortcutGroup(
@@ -377,6 +454,7 @@ object OrcaKeyboardShortcuts {
             ShortcutKey.PAGE_DOWN -> "Page Down"
             ShortcutKey.PLUS -> "+"
             ShortcutKey.MINUS -> "-"
+            ShortcutKey.SPACE -> "Space"
             else -> "?"
         }
     }

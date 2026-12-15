@@ -212,6 +212,7 @@ import app.orcinus.shadow.domain.preferences.AppPreferences
 import app.orcinus.shadow.domain.preferences.ColorPickerPreferences
 import app.orcinus.shadow.domain.preferences.RecentSendChoicesUseCase
 import app.orcinus.shadow.domain.preferences.SetPreferenceUseCase
+import app.orcinus.shadow.domain.preferences.SpeedDialPreferences
 import app.orcinus.shadow.feature.about.NoticeViewModel
 import app.orcinus.shadow.feature.about.NetworkTestViewModel
 import app.orcinus.shadow.feature.about.ThirdPartyViewModel
@@ -252,6 +253,7 @@ import app.orcinus.shadow.storage.android.AppProjectBackupFiles
 import app.orcinus.shadow.storage.android.AppProjectInfoFiles
 import app.orcinus.shadow.storage.android.AppSceneFiles
 import app.orcinus.shadow.storage.android.ContentResolverModelFileImporter
+import app.orcinus.shadow.ui.SpeedDialViewModel
 import java.io.File
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
@@ -398,6 +400,10 @@ class AppContainer(context: Context) : AboutViewModelFactory {
     val startEngine = StartEngineUseCase(GetEngineStatusUseCase(engine), engine, platePresets, sceneFiles, plateCache, plateRepository, appPreferences) {
         profileUpdates.syncAtStartup()
         applicationScope.launch { arrangeSettings.load() }
+        // GUI_App::on_init_inner(): Space opens the Speed Dial by default, which the Preferences then show.
+        applicationScope.launch {
+            if (appPreferences[AppConfigKeys.ENABLE_SPEED_DIAL].isEmpty()) appPreferences.set(AppConfigKeys.ENABLE_SPEED_DIAL, "true")
+        }
     }
     // The desktop app renders the G-code thumbnails with its 3D view's
     // renderer; the app's renderer draws them offscreen before it slices.
@@ -912,6 +918,19 @@ class AppContainer(context: Context) : AboutViewModelFactory {
     val appLanguage = AndroidAppLanguage(applicationContext)
 
     fun preferencesViewModel() = PreferencesViewModel(appPreferences, setPreference, appLanguage)
+
+    /** The Speed Dial's pins, run history and footer state, in OrcaSlicer.conf's "speed_dial" section. */
+    private val speedDialPreferences = SpeedDialPreferences(engine)
+
+    fun speedDialViewModel() = SpeedDialViewModel(
+        preferences = speedDialPreferences,
+        appPreferences = appPreferences,
+        setPreference = setPreference,
+        settingsTabs = settingsTabs,
+        recentProjects = recentProjects,
+        addModelToPlate = addModelToPlate,
+        observePlate = observePlate,
+    )
 
     fun sidebarViewModel() = SidebarViewModel(
         observePlate = observePlate,

@@ -231,6 +231,15 @@ object AppConfigKeys {
     /** "Update built-in presets automatically.": the system profiles' updates are checked (AppConfig's default "true"). */
     const val SYNC_SYSTEM_PRESET = "sync_system_preset"
 
+    /**
+     * "Open the Speed Dial from the keyboard": Space opens the Speed Dial;
+     * GUI_App::on_init_inner() writes "true" while it is empty.
+     */
+    const val ENABLE_SPEED_DIAL = "enable_speed_dial"
+
+    /** SETTING_SPEED_DIAL_RECENT_COUNT, "Recent actions": the recents the Speed Dial shows (SpeedDialModel.recentCount()). */
+    const val SPEED_DIAL_RECENT_COUNT = "speed_dial_recent_count"
+
     /** StepMeshDialog's values, which its OK writes (the desktop app's spelling). */
     const val IS_SPLIT_COMPOUND = "is_split_compound"
     const val LINEAR_DEFLETION = "linear_defletion"
@@ -303,6 +312,8 @@ object AppConfigKeys {
         STEALTH_MODE,
         SHOW_SPLASH_SCREEN,
         SYNC_SYSTEM_PRESET,
+        ENABLE_SPEED_DIAL,
+        SPEED_DIAL_RECENT_COUNT,
         DO_NOT_SHOW_MODIFIER_TIPS,
         DO_NOT_SHOW_OBJECT_PROCESS_TIPS,
         FILAMENTS_AREA_PREFERRED_COUNT,

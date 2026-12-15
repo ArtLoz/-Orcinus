@@ -13,4 +13,7 @@ parcelable SearchOptionParcel {
     OrcaTextParcel[] label;
     /** The SettingsMode's name. */
     String mode;
+    /** Search::Option::tooltip and wiki_path. */
+    OrcaTextParcel[] tooltip;
+    String labelPath;
 }

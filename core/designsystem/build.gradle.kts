@@ -181,6 +181,11 @@ val orcaIconNames = listOf(
     "menu_precise_seam_enforced", "menu_precise_seam_blocked", "menu_precise_seam_neutral",
     // Sidebar::update_presets(): the filament section of a pellet printer; ParamsPanel's arrow at the mode switch.
     "pellets", "tips_arrow",
+    // The Speed Dial's tiles (NativeCommands' icons), and its placeholder for an action without one (DEFAULT_ICON).
+    "media_play", "menu_open", "menu_save", "param_temperature", "param_volumetric_speed",
+    "param_flow_ratio_and_pressure_advance", "param_resonance_avoidance",
+    "menu_obj_cube", "menu_obj_cylinder", "menu_obj_sphere", "menu_obj_cone", "menu_obj_disc", "menu_obj_torus",
+    "menu_copy", "go_next_plate", "info", "link_wiki_img", "action_default",
 )
 // Toolbar icons, whose dark variant OrcaSlicer loads from <icon>_dark.svg
 // (GLCanvas3D::_init_main_toolbar, GLGizmosManager::init).

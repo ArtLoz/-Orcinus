@@ -503,6 +503,8 @@ internal fun SearchCatalogOutcome.toParcel() = SearchCatalogParcel().also { parc
                 it.group = option.group.toParcels()
                 it.label = option.label.toParcels()
                 it.mode = option.mode.name
+                it.tooltip = option.tooltip.toParcels()
+                it.labelPath = option.labelPath
             }
         }.toTypedArray()
     }
@@ -520,6 +522,8 @@ internal fun SearchCatalogParcel.toSearchCatalogOutcome(): SearchCatalogOutcome 
                 group = option.group.toTexts(),
                 label = option.label.toTexts(),
                 mode = SettingsMode.valueOf(option.mode),
+                tooltip = option.tooltip.toTexts(),
+                labelPath = option.labelPath.orEmpty(),
             )
         },
     )

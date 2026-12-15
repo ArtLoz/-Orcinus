@@ -30,6 +30,10 @@ class ResolveShortcutUseCase {
         if (context.typing) return null
         // Help's "Keyboard Shortcuts", whose accelerator is "?".
         if (press.key == ShortcutKey.QUESTION_MARK && !press.ctrl && !press.alt) return ShortcutAction.ShowShortcuts
+        // Shortcut::SpeedDial, a GLOBAL shortcut: Space alone on any page; a text field keeps it (focus_keeps_space()).
+        if (press.key == ShortcutKey.SPACE && !press.ctrl && !press.alt && !press.shift) {
+            return ShortcutAction.OpenSpeedDial.takeIf { press.repeat == 0 }
+        }
         if (context.page == ShortcutPage.OTHER) return null
         val prepare = context.page == ShortcutPage.PREPARE
         // GLCanvas3D::on_key(): the open gizmo's keys first (GLGizmosManager::on_key()).

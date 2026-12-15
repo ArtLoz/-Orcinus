@@ -317,6 +317,8 @@ internal fun NativeSearchCatalog.toOutcome(): SearchCatalogOutcome {
                 group = option.group.map { it.toText() },
                 label = option.label.map { it.toText() },
                 mode = SettingsMode.entries.getOrElse(option.mode.toInt()) { SettingsMode.SIMPLE },
+                tooltip = option.tooltip.map { it.toText() },
+                labelPath = option.labelPath,
             )
         },
     )

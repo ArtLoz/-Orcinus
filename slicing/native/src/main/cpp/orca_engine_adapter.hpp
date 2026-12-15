@@ -4468,6 +4468,10 @@ struct SearchOption {
     std::vector<UiText> label;
     // The settings mode the setting belongs to (ConfigOptionDef::mode).
     SettingsMode mode{SettingsMode::simple};
+    // Search::Option::tooltip and wiki_path, which the Speed Dial's footer
+    // shows: ConfigOptionDef::tooltip, and the label_path of the line.
+    std::vector<UiText> tooltip;
+    std::string label_path;
 };
 
 struct SearchCatalog {

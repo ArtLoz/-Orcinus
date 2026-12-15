@@ -1320,6 +1320,11 @@ SearchCatalog search_catalog()
                             // as OptionsSearcher takes the option's own label.
                             found.label = {UiText{{}, option.label.empty() ? line.label : option.label, {}, 0, {}, false}};
                             found.mode = static_cast<SettingsMode>(definition->mode);
+                            // SettingsIndex's Option::tooltip and wiki_path, for the Speed Dial.
+                            if (!definition->tooltip.empty()) {
+                                found.tooltip = {UiText{{}, definition->tooltip, {}, 0, {}, false}};
+                            }
+                            found.label_path = line.label_path;
                         }
                     }
                 }

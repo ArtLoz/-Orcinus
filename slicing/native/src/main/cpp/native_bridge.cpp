@@ -3453,7 +3453,8 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_searchCatalog(JNIEnv
                 "(JLjava/lang/String;Ljava/lang/String;"
                 "[Lapp/orcinus/shadow/slicing/nativebridge/NativeUiText;"
                 "[Lapp/orcinus/shadow/slicing/nativebridge/NativeUiText;"
-                "[Lapp/orcinus/shadow/slicing/nativebridge/NativeUiText;J)V"
+                "[Lapp/orcinus/shadow/slicing/nativebridge/NativeUiText;J"
+                "[Lapp/orcinus/shadow/slicing/nativebridge/NativeUiText;Ljava/lang/String;)V"
             );
             return option_env->NewObject(
                 option_class,
@@ -3464,7 +3465,9 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_searchCatalog(JNIEnv
                 to_java(option_env, option.page),
                 to_java(option_env, option.group),
                 to_java(option_env, option.label),
-                static_cast<jlong>(option.mode)
+                static_cast<jlong>(option.mode),
+                to_java(option_env, option.tooltip),
+                to_java(option_env, option.label_path)
             );
         }
     );

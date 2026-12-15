@@ -443,6 +443,8 @@ internal fun PreviewScreen(
             send()
         }.takeIf { printPlateEnabled },
         toggleBeltRawGcode = toggleBeltRawGcode,
+        plateCount = state.plateOrigins.size,
+        onSelectPlate = onSelectPlate,
     )
     // PrintHostQueueDialog: the uploads, which go on behind the screen, and the sheet that lists them.
     val uploadJobs by printers.jobs.collectAsStateWithLifecycle()

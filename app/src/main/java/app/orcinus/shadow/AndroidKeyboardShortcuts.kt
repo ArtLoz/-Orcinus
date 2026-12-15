@@ -60,6 +60,7 @@ private val NAMED_KEYS = mapOf(
     KeyEvent.KEYCODE_PAGE_DOWN to ShortcutKey.PAGE_DOWN,
     KeyEvent.KEYCODE_NUMPAD_ADD to ShortcutKey.PLUS,
     KeyEvent.KEYCODE_NUMPAD_SUBTRACT to ShortcutKey.MINUS,
+    KeyEvent.KEYCODE_SPACE to ShortcutKey.SPACE,
 )
 
 /**

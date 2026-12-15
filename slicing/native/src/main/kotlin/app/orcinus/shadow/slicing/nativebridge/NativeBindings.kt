@@ -741,6 +741,8 @@ internal class NativeSearchOption(
     @JvmField val group: Array<NativeUiText>,
     @JvmField val label: Array<NativeUiText>,
     @JvmField val mode: Long,
+    @JvmField val tooltip: Array<NativeUiText>,
+    @JvmField val labelPath: String,
 )
 
 internal class NativeSearchCatalog(

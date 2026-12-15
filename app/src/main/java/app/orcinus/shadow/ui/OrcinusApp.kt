@@ -70,6 +70,8 @@ import app.orcinus.shadow.core.model.SettingsDialog
 import app.orcinus.shadow.core.model.SettingsItem
 import app.orcinus.shadow.core.model.ShortcutPage
 import app.orcinus.shadow.core.model.SliceMode
+import app.orcinus.shadow.core.model.SpeedDialAction
+import app.orcinus.shadow.core.model.SpeedDialTab
 import app.orcinus.shadow.core.model.StepMeshChoice
 import app.orcinus.shadow.core.model.TexturePreviewMode
 import app.orcinus.shadow.core.model.notificationLevel
@@ -694,6 +696,20 @@ private fun Workspace(
         }
     }
     val tabIndex = destinations.indexOf(backStack.lastOrNull()).coerceAtLeast(0)
+    // The Speed Dial (GUI_App::open_speed_dial()), with the notebook's pages by their ids for "Go to tab...".
+    val speedDial = viewModel { container.speedDialViewModel() }
+    val speedDialKeyboard by speedDial.keyboardEnabled.collectAsStateWithLifecycle()
+    val tabIds = listOf(TAB_HOME, TAB_PREPARE, TAB_PREVIEW, TAB_MONITOR, TAB_PROJECT)
+    val deviceTitle = orcaString("Device")
+    val speedDialTabs = listOf(
+        // MainFrame adds the Home page without a label.
+        SpeedDialTab(TAB_HOME, ""),
+        SpeedDialTab(TAB_PREPARE, tabs[1].title),
+        SpeedDialTab(TAB_PREVIEW, tabs[2].title),
+        // tab_options()'s English label of the Device page, whose id is no English name.
+        SpeedDialTab(TAB_MONITOR, deviceTitle, SpeedDialAction.alias("Device", deviceTitle)),
+        SpeedDialTab(TAB_PROJECT, tabs[4].title),
+    )
     WorkspaceShortcuts(
         page = when (shownTab) {
             PrepareNavKey -> ShortcutPage.PREPARE
@@ -709,9 +725,24 @@ private fun Workspace(
             container.slicePlate()
         },
         onOpenPreferences = onOpenPreferences,
+        speedDialEnabled = speedDialKeyboard,
+        onOpenSpeedDial = speedDial::open,
     )
     // The File menu's shortcuts, which work with the sidebar collapsed too.
     ProjectShortcuts(createViewModel = container::sidebarViewModel)
+    SpeedDialHost(
+        viewModel = speedDial,
+        shownTab = tabIds.getOrNull(destinations.indexOf(shownTab)).orEmpty(),
+        tabs = speedDialTabs,
+        onShowTab = { id -> tabIds.indexOf(id).takeIf { it >= 0 }?.let(selectTab) },
+        onShowSidebar = { showSidebar(true) },
+        onOpenSetting = onOpenSetting,
+        onOpenPreferences = onOpenPreferences,
+        onOpenSetupWizard = { onOpenWizard(PresetWizardPage.GUIDE) },
+        onOpenTroubleshoot = onOpenTroubleshoot,
+        onOpenNetworkTest = onOpenNetworkTest,
+        onOpenAbout = onOpenAbout,
+    )
 
     OrcaSidebarLayout(
         modifier = Modifier.dragAndDropTarget(shouldStartDragAndDrop = { true }, target = fileDrop),
@@ -784,6 +815,10 @@ private fun Workspace(
                 },
                 createPrinterPending = createPrinterPending,
                 onCreatePrinterTaken = onCreatePrinterTaken,
+                onOpenSpeedDial = {
+                    sidebarOpened = false
+                    speedDial.open()
+                },
             )
         },
     ) {

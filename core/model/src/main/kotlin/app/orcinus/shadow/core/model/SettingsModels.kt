@@ -75,7 +75,15 @@ data class SearchOption(
     val group: List<OrcaText>,
     val label: List<OrcaText>,
     val mode: SettingsMode,
-)
+    /** Search::Option::tooltip: ConfigOptionDef::tooltip, which the Speed Dial's footer shows. */
+    val tooltip: List<OrcaText> = emptyList(),
+    /** Search::Option::wiki_path: the label_path of the setting's line, "" for none. */
+    val labelPath: String = "",
+) {
+    /** OptionsGroup::get_url() of [labelPath]; null without one. */
+    val wikiUrl: String?
+        get() = labelPath.takeIf(String::isNotEmpty)?.let { "https://www.orcaslicer.com/wiki/$it" }
+}
 
 /** ParamType of OrcaSlicer's EditGCodeDialog: how a placeholder is written into G-code. */
 enum class GcodePlaceholderType {

@@ -2,6 +2,7 @@ package app.orcinus.shadow.feature.preferences
 
 import app.orcinus.shadow.core.model.AppConfigKeys
 import app.orcinus.shadow.core.model.ShadowMode
+import app.orcinus.shadow.core.model.SpeedDialModel
 
 /**
  * An item of PreferencesDialog::create_items(), with OrcaSlicer's msgids: its
@@ -227,6 +228,23 @@ internal val PREFERENCE_PAGES = listOf(
                         "Group user filament presets",
                         "Group user filament presets based on selection",
                         labels = listOf("All", "None", "By type", "By vendor"),
+                    ),
+                ),
+            ),
+            PreferenceSection(
+                "Features",
+                listOf(
+                    PreferenceItem.Check(
+                        AppConfigKeys.ENABLE_SPEED_DIAL,
+                        "Open the Speed Dial from the keyboard",
+                        "When enabled, the Speed Dial keyboard shortcut (Space by default) opens the action search from any page.",
+                    ),
+                    PreferenceItem.Spin(
+                        AppConfigKeys.SPEED_DIAL_RECENT_COUNT,
+                        "Recent actions",
+                        "How many recently launched actions to show at the top of the Speed Dial. Set to 0 to hide recent actions.",
+                        range = SpeedDialModel.RECENT_COUNT_MIN..SpeedDialModel.RECENT_COUNT_MAX,
+                        unit = "actions",
                     ),
                 ),
             ),

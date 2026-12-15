@@ -1041,6 +1041,11 @@ class PlateViewCamera internal constructor(
         controller?.zoomToFit()
     }
 
+    /** GLCanvas3D::zoom_to_bed(), the Speed Dial's "Fit Bed to View": the plate framed, the view kept. */
+    fun zoomToBed() {
+        controller?.zoomToBed()
+    }
+
     /** GLCanvas3D::zoom_to_selection(): the camera frames the selection as it looks; nothing without one. */
     fun zoomToSelection() {
         controller?.zoomToSelection()
@@ -3990,7 +3995,7 @@ internal class PlateViewController(private val surface: GLSurfaceView, private v
     }
 
     /** GLCanvas3D::zoom_to_bed(): the current plate's build volume at z = 0 (DefaultCameraZoomToBedMarginFactor). */
-    private fun zoomToBed() {
+    fun zoomToBed() {
         camera.sceneBox = sceneBox()
         currentPlateBox()?.let { camera.zoomToBox(it, ZOOM_TO_BED_MARGIN_FACTOR) }
         invalidate()
