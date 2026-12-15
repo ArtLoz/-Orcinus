@@ -134,6 +134,7 @@ import app.orcinus.shadow.core.model.PaintedFacets
 import app.orcinus.shadow.core.model.PaintedSurface
 import app.orcinus.shadow.core.model.PaintingOutcome
 import app.orcinus.shadow.core.model.PlacedModel
+import app.orcinus.shadow.core.model.PlateBox
 import app.orcinus.shadow.core.model.PlateCircle
 import app.orcinus.shadow.core.model.PlateDescription
 import app.orcinus.shadow.core.model.PlateDescriptionOutcome
@@ -418,6 +419,8 @@ class NativeSlicerEngine(context: Context) :
                         },
                     ),
                     exclusionColors = colorsOf(plate.exclusionExtruderColors),
+                    beltOpenY = plate.beltOpenY,
+                    gravityUp = plate.gravityUp.takeIf { it.size == 3 }?.let { Vector3(it[0], it[1], it[2]) },
                 ),
                 filamentColor = decodeColor(plate.filamentColour),
                 hotendModel = plate.hotendModelMesh.ifBlank { null }?.let(::ScenePath),
@@ -1959,6 +1962,9 @@ class NativeSlicerEngine(context: Context) :
                     if (tower.flushIntoInfill) add(FlushOption.INFILL)
                     if (tower.flushIntoObjects) add(FlushOption.OBJECTS)
                     if (tower.flushIntoSupport) add(FlushOption.SUPPORT)
+                },
+                beltPurgeTower = tower.beltPurgeTower.toList().chunked(6) { box ->
+                    PlateBox(Vector3(box[0], box[1], box[2]), Vector3(box[3], box[4], box[5]))
                 },
             ),
         )

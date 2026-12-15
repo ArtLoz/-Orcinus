@@ -424,6 +424,16 @@ internal fun PreviewScreen(
     // not name the file shows its error, and nothing is saved or sent.
     var nameError by remember { mutableStateOf<String?>(null) }
     val send = { gcodeNameError()?.let { nameError = it } ?: openSending() }
+    // GCodeViewer::m_belt_show_designed, which the one viewer keeps while the app runs.
+    var beltShowDesigned by remember { mutableStateOf(PreviewToolpathsMemory.beltShowDesigned) }
+    // GCodeViewer::toggle_belt_show_designed() of belt G-code (is_belt_view()), and
+    // Preview::refresh_belt_view(): the toolpaths load again in the other view.
+    val toggleBeltRawGcode = {
+        if (PreviewToolpathsMemory.beltView) {
+            beltShowDesigned = !beltShowDesigned
+            PreviewToolpathsMemory.beltShowDesigned = beltShowDesigned
+        }
+    }
     PreviewShortcuts(
         camera = viewCamera,
         canvas = canvas,
@@ -432,6 +442,7 @@ internal fun PreviewScreen(
             sendingAll = false
             send()
         }.takeIf { printPlateEnabled },
+        toggleBeltRawGcode = toggleBeltRawGcode,
     )
     // PrintHostQueueDialog: the uploads, which go on behind the screen, and the sheet that lists them.
     val uploadJobs by printers.jobs.collectAsStateWithLifecycle()
@@ -474,8 +485,8 @@ internal fun PreviewScreen(
     )
     val loadDisplay by rememberUpdatedState(display)
     // The plate view owns the layer once it has it; it starts from what the G-code before left.
-    val layer by produceState<ToolpathsLayer?>(null, toolpaths) {
-        value = if (inspection) null else toolpaths?.let { ToolpathsLayer.load(it, PreviewToolpathsMemory, loadDisplay) }?.also {
+    val layer by produceState<ToolpathsLayer?>(null, toolpaths, beltShowDesigned) {
+        value = if (inspection) null else toolpaths?.let { ToolpathsLayer.load(it, PreviewToolpathsMemory, loadDisplay, beltShowDesigned) }?.also {
             it.keepTimeMode(it.statistics.keepsTimeMode())
         }
     }
@@ -652,6 +663,8 @@ internal fun PreviewScreen(
                     // Preview::load_print_as_fff(): the shells, more see-through once the G-code shows.
                     shells = PlateShells(state.shells, if (view != null) SHELL_ALPHA_GCODE else SHELL_ALPHA),
                     toolMarker = view?.marker,
+                    // ORCA Tilt the marker to the layer normal of the designed belt view.
+                    toolMarkerAxis = shown?.belt?.takeIf { it.designedShown }?.nozzleAxis,
                     // GCodeViewer::render_markers(): the secondary carriages of the plate's parallel mode, coloured by
                     // filament in the Filament view (EViewType::ColorPrint) and by carriage elsewhere.
                     imexMarkers = state.imexMarkerPlan?.let { plan ->
@@ -723,6 +736,9 @@ internal fun PreviewScreen(
                         section = section,
                         sectionActions = sectionActions,
                         imex = state.imexPrinter,
+                        // Belt printers: the raw machine-frame G-code instead of the designed view.
+                        beltRawGcode = shown?.belt?.let { !beltShowDesigned },
+                        onToggleBeltRawGcode = toggleBeltRawGcode,
                     )
                 }
                 if (legendBeside) {

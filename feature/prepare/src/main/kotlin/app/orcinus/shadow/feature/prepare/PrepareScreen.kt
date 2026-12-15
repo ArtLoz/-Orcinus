@@ -1054,6 +1054,8 @@ internal fun PrepareScreen(
                 wipeTower = state.wipeTower,
                 filamentColors = state.filamentColors,
                 builtWipeTower = state.builtWipeTower,
+                // ensure_belt_purge_tower(): the purge prism a belt printer's plate is sliced with.
+                beltPurgeTower = state.flushing.beltPurgeTower,
                 onMoveWipeTower = onMoveWipeTower,
                 painting = state.painting?.let {
                     // The brush alone keeps to a column or a row (ToolType::BRUSH).

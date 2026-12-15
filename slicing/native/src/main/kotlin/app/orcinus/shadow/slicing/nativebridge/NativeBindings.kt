@@ -130,6 +130,10 @@ internal class NativePlateDescription(
     @JvmField val exclusionVolumeCounts: IntArray,
     @JvmField val exclusionVolumePoints: FloatArray,
     @JvmField val exclusionExtruderColors: FloatArray,
+    /** PartPlate::belt_open_y(): the plates are open along Y for the containment tests. */
+    @JvmField val beltOpenY: Boolean,
+    /** build_plate_tilt_up_direction() of a tilted plate, x, y, z; empty for none. */
+    @JvmField val gravityUp: DoubleArray,
 )
 
 /** Constructed by the native bridge; see WipeTowerState in orca_engine_adapter.hpp. */
@@ -150,6 +154,8 @@ internal class NativeWipeTower(
     @JvmField val flushIntoInfill: Boolean,
     @JvmField val flushIntoObjects: Boolean,
     @JvmField val flushIntoSupport: Boolean,
+    /** The belt purge prism's islands, each its box: min x, y, z, max x, y, z. */
+    @JvmField val beltPurgeTower: DoubleArray,
 )
 
 /** Constructed by the native bridge; see FlushVolumes in orca_engine_adapter.hpp. */

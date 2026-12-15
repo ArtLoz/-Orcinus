@@ -358,7 +358,21 @@ data class PlateGeometry(
      * nozzles do not own their volumes.
      */
     val exclusionColors: List<ColorRgba> = emptyList(),
+    /**
+     * PartPlate::belt_open_y(): a belt printer with an infinite Y axis
+     * (belt_printer_infinite_y), whose plates are open along Y for the
+     * containment tests; the drawn plate keeps its shape.
+     */
+    val beltOpenY: Boolean = false,
+    /**
+     * Bed3D::render_gravity_arrow(): the way the layers lean on a plate the
+     * printer tilts (build_plate_tilt_up_direction()); null for a level plate.
+     */
+    val gravityUp: Vector3? = null,
 )
+
+/** A box on the plates, in millimetres: its lowest and highest corners. */
+data class PlateBox(val min: Vector3, val max: Vector3)
 
 /**
  * A picture PartPlate::render_logo() lays on a Bambu Lab printer's current
@@ -427,6 +441,12 @@ data class WipeTower(
     val primeTower: Boolean = false,
     /** The flush options the edited process preset enables, which an object follows unless it sets them. */
     val flushInto: Set<FlushOption> = emptySet(),
+    /**
+     * ensure_belt_purge_tower(): the islands of the purge prism a belt
+     * printer's plate is sliced with instead of a wipe tower, on the plate;
+     * empty when it needs none. Drawn translucent in its filament's colour.
+     */
+    val beltPurgeTower: List<PlateBox> = emptyList(),
 )
 
 /**

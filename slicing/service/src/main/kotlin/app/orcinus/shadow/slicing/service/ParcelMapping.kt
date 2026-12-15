@@ -106,6 +106,7 @@ import app.orcinus.shadow.core.model.PaintedSurface
 import app.orcinus.shadow.core.model.PaintingOutcome
 import app.orcinus.shadow.core.model.PlacedInstance
 import app.orcinus.shadow.core.model.PlacedModel
+import app.orcinus.shadow.core.model.PlateBox
 import app.orcinus.shadow.core.model.PlateCircle
 import app.orcinus.shadow.core.model.PlateDescription
 import app.orcinus.shadow.core.model.PlateDescriptionOutcome
@@ -1147,6 +1148,7 @@ internal fun WipeTowerOutcome.toParcel() = WipeTowerParcel().also {
             it.filaments = filaments.toIntArray()
             it.primeTower = primeTower
             it.flushInto = flushInto.map(FlushOption::name).toTypedArray()
+            it.beltPurgeTower = beltPurgeTower.flatMap { box -> listOf(box.min.x, box.min.y, box.min.z, box.max.x, box.max.y, box.max.z) }.toDoubleArray()
         }
     }
 }
@@ -1165,6 +1167,9 @@ internal fun WipeTowerParcel.toOutcome(): WipeTowerOutcome = error?.let(WipeTowe
             filaments = filaments?.toList().orEmpty(),
             primeTower = primeTower,
             flushInto = flushInto.orEmpty().mapNotNullTo(mutableSetOf()) { name -> FlushOption.entries.firstOrNull { it.name == name } },
+            beltPurgeTower = (beltPurgeTower ?: DoubleArray(0)).toList().chunked(6) { box ->
+                PlateBox(Vector3(box[0], box[1], box[2]), Vector3(box[3], box[4], box[5]))
+            },
         ),
     )
 
@@ -1221,6 +1226,8 @@ internal fun PlateDescriptionOutcome.toParcel() = PlateDescriptionParcel().also 
             it.exclusionVolumeCounts = geometry.exclusionVolumes.cornerCounts()
             it.exclusionVolumePoints = geometry.exclusionVolumes.corners().toCoordinates()
             it.exclusionColors = geometry.exclusionColors.toComponents()
+            it.beltOpenY = geometry.beltOpenY
+            it.gravityUp = geometry.gravityUp?.let { up -> doubleArrayOf(up.x, up.y, up.z) }
         }
     }
 }
@@ -1272,6 +1279,8 @@ internal fun PlateDescriptionParcel.toPlateDescriptionOutcome(): PlateDescriptio
                     exclusionVolumePoints.toPoints(),
                 ),
                 exclusionColors = colorsOf(exclusionColors ?: FloatArray(0)),
+                beltOpenY = beltOpenY,
+                gravityUp = gravityUp?.takeIf { it.size == 3 }?.let { Vector3(it[0], it[1], it[2]) },
             ),
             filamentColor = ColorRgba(color[0], color[1], color[2], color[3]),
             hotendModel = hotendModel?.let(::ScenePath),

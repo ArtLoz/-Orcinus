@@ -676,6 +676,12 @@ struct PlateDescription {
     // ... and the colour of every extruder's border, r, g, b, a each:
     // preview_colors of the project's filament map, decoded, or the fallback.
     std::vector<float> exclusion_extruder_colors;
+    // PartPlate::belt_open_y(): a belt printer with belt_printer_infinite_y, whose
+    // plates are open along Y for the containment tests (the drawn plate keeps its shape).
+    bool belt_open_y{false};
+    // Bed3D::render_gravity_arrow(): build_plate_tilt_up_direction(), the way the
+    // layers lean on a tilted plate, x, y, z; empty for a plate that is not tilted.
+    std::vector<double> gravity_up;
 };
 
 // What a zone of PartPlate::render_imex_zones() is: a secondary tool's copy
@@ -1023,6 +1029,11 @@ struct WipeTowerState {
     bool flush_into_infill{false};
     bool flush_into_objects{false};
     bool flush_into_support{false};
+    // ensure_belt_purge_tower(): the islands of the purge prism a belt printer's
+    // plate is sliced with, side by side across the belt, each its box on the
+    // plate (min x, y, z, max x, y, z); none when the plate needs none. GLCanvas3D
+    // draws the prism translucent in its filament's colour, like a wipe tower.
+    std::vector<double> belt_purge_tower;
 };
 
 // Describes the wipe tower of the plate. Without wipe_tower_x and wipe_tower_y

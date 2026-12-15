@@ -14,6 +14,7 @@ add_library(orca_engine_adapter STATIC
     emboss.cpp
     measure.cpp
     mixed_filaments.cpp
+    belt.cpp
     brim_ears.cpp
     layer_editing.cpp
     engine_context.cpp

@@ -6,11 +6,18 @@ internal object NativeToolpaths {
         System.loadLibrary("orcinus_toolpaths")
     }
 
-    /** Reads a toolpaths file; [bounds] receives min x, y, z then max x, y, z. Returns 0 when it cannot be read. */
-    external fun read(path: String, bounds: FloatArray): Long
+    /**
+     * Reads a toolpaths file; [bounds] receives min x, y, z then max x, y, z. A belt G-code
+     * shows its designed (upright) view when [designed], else its raw machine-frame G-code.
+     * Returns 0 when it cannot be read.
+     */
+    external fun read(path: String, bounds: FloatArray, designed: Boolean): Long
 
     /** The legend's figures of data that was read and not yet loaded. */
     external fun statistics(data: Long): NativeToolpathsStatistics
+
+    /** The belt view of data that was read and not yet loaded; null unless it is belt G-code (GCodeViewer::is_belt_view()). */
+    external fun belt(data: Long): NativeToolpathsBelt?
 
     external fun destroyData(data: Long)
 
@@ -126,10 +133,22 @@ internal class NativeToolpathsStatistics(
     @JvmField val extruderFilament: DoubleArray,
 )
 
+/** Constructed by the native bridge; see Belt in toolpaths_file.hpp. */
+internal class NativeToolpathsBelt(
+    @JvmField val angle: Float,
+    /** The designed view maps the toolpaths (apply_belt). */
+    @JvmField val designed: Boolean,
+    /** The tool marker's axis in the designed view, x, y, z. */
+    @JvmField val nozzleAxis: FloatArray,
+    /** m_belt_layer_zs: the print Z of every layer. */
+    @JvmField val layerZs: FloatArray,
+)
+
 /** Constructed by the native bridge: what the viewer shows after the commands so far. */
 internal class NativeToolpathsSnapshot(
     @JvmField val viewType: Int,
-    @JvmField val layersZs: FloatArray,
+    /** The belt view's print Z of every layer replaces the toolpaths' heights (ToolpathsLayer.snapshot()). */
+    @JvmField var layersZs: FloatArray,
     /** Lower and upper visible layer. */
     @JvmField val layersRange: IntArray,
     @JvmField val roles: IntArray,

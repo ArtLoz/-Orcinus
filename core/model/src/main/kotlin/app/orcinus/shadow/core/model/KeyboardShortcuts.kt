@@ -181,6 +181,9 @@ sealed interface ShortcutAction {
 
     /** IMSlider::show_go_to_layer() */
     data object GoToLayer : ShortcutAction
+
+    /** Shortcut::ToggleBeltRawGcode: GCodeViewer::toggle_belt_show_designed() of a belt G-code. */
+    data object ToggleBeltRawGcode : ShortcutAction
 }
 
 /** How a row of the shortcuts list names its keys. */
@@ -328,6 +331,7 @@ object OrcaKeyboardShortcuts {
                 row(combo(ShortcutKey.RIGHT), "Horizontal slider - Move active thumb Right"),
                 row(combo(ShortcutKey.L), "On/Off one layer mode of the vertical slider"),
                 row(combo(ShortcutKey.C), "On/Off G-code window"),
+                row(combo(ShortcutKey.B), "Show raw G-code (belt only)"),
                 row(combo(ShortcutKey.TAB), "Switch between Prepare/Preview"),
                 row("Any arrow", "Move slider 5x faster", SHIFT),
                 row("Mouse wheel", "Move slider 5x faster", SHIFT),

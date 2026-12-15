@@ -29,6 +29,7 @@ struct ImexArrangeInput;
 struct GCodeProcessorResult;
 namespace arrangement {
 struct ArrangePolygon;
+struct ArrangeParams;
 }
 }
 
@@ -308,6 +309,40 @@ void check_exclusion_volumes(
     const Slic3r::DynamicPrintConfig& plate_config,
     const ModelSettings& plate_settings,
     PlateValidation& result
+);
+
+// GCodeViewer::load_as_gcode()'s belt view of a sliced or loaded G-code (belt.cpp).
+struct BeltView {
+    // m_belt_view_enabled and m_belt_angle_deg: the G-code's belt header tilt.
+    bool enabled{false};
+    float angle{0.f};
+    // is_belt: belt G-code of a belt printer's config.
+    bool belt{false};
+    // apply_belt and belt_inv: the designed view's back-transform, anchored on the model.
+    bool designed{false};
+    Slic3r::Transform3d transform{Slic3r::Transform3d::Identity()};
+    // The marker's nozzle axis in the designed view.
+    Slic3r::Vec3d nozzle_axis{Slic3r::Vec3d::UnitZ()};
+    // m_belt_layer_zs before its check against the viewer's layer count.
+    std::vector<float> layer_zs;
+};
+BeltView belt_view(const Slic3r::GCodeProcessorResult& gcode_result, const Slic3r::Print& print);
+bool belt_open_y(const Slic3r::DynamicPrintConfig& printer);
+Slic3r::Vec3d build_plate_tilt_up_direction(const Slic3r::DynamicPrintConfig& cfg);
+bool is_belt_purge_prism(const Slic3r::ModelObject& object);
+bool ensure_belt_purge_tower(Slic3r::Model& model, const Slic3r::DynamicPrintConfig& full_cfg, const Slic3r::Vec2d& plate_origin);
+std::vector<Slic3r::BoundingBoxf3> belt_purge_tower_boxes(
+    const Slic3r::Model& model,
+    const Slic3r::DynamicPrintConfig& full_cfg,
+    const Slic3r::Vec2d& plate_origin
+);
+void set_belt_arrange_params(Slic3r::arrangement::ArrangeParams& params, const Slic3r::PrintConfig& print_config);
+void add_belt_regions(
+    std::vector<Slic3r::arrangement::ArrangePolygon>& unselected,
+    const std::vector<Slic3r::arrangement::ArrangePolygon>& selected,
+    const Slic3r::DynamicPrintConfig& config,
+    const Slic3r::arrangement::ArrangeParams& params,
+    int num_plates
 );
 
 }  // namespace orcinus::orca::detail

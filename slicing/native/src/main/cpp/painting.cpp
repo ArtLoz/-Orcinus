@@ -939,23 +939,6 @@ PaintingState begin_painting(
     }
 }
 
-namespace {
-
-// build_plate_tilt_up_direction() of GUI_App.cpp: the up direction overhangs
-// are measured against on a plate the printer tilts (build_plate_tilt_x/y).
-Slic3r::Vec3f build_plate_tilt_up_direction(const Slic3r::DynamicPrintConfig& cfg)
-{
-    const auto* opt_x = cfg.option<Slic3r::ConfigOptionFloat>("build_plate_tilt_x");
-    const auto* opt_y = cfg.option<Slic3r::ConfigOptionFloat>("build_plate_tilt_y");
-    const double tilt_x = opt_x != nullptr ? opt_x->value : 0.;
-    const double tilt_y = opt_y != nullptr ? opt_y->value : 0.;
-    if (tilt_x == 0. && tilt_y == 0.)
-        return Slic3r::Vec3f::UnitZ();
-    return Slic3r::Vec3d(std::tan(Slic3r::Geometry::deg2rad(tilt_y)), std::tan(Slic3r::Geometry::deg2rad(tilt_x)), 1.).normalized().cast<float>();
-}
-
-}  // namespace
-
 PaintingState paint(const PaintStroke& stroke, const std::string& mesh_prefix)
 {
     PaintingState result;
@@ -1059,7 +1042,7 @@ PaintingState paint(const PaintStroke& stroke, const std::string& mesh_prefix)
         const auto overhang_angle = stroke.overhang_angle > 0. ? std::min(static_cast<float>(stroke.overhang_angle) + 1.f, 90.f) : 0.f;
         // get_tilt_up_direction()
         const Slic3r::Vec3f up_direction = detail::engine().bundle != nullptr ?
-                                               build_plate_tilt_up_direction(detail::engine().bundle->printers.get_edited_preset().config) :
+                                               Slic3r::Vec3f(detail::build_plate_tilt_up_direction(detail::engine().bundle->printers.get_edited_preset().config).cast<float>()) :
                                                Slic3r::Vec3f::UnitZ();
 
         if (stroke.tool == PaintTool::gap_fill) {

@@ -18,6 +18,16 @@ class ToolpathsMemory {
 
     /** The slider's span the last G-code showed; null before any. */
     internal var span: LayerSpan? = null
+
+    /**
+     * GCodeViewer::m_belt_view_enabled of the G-code loaded last: belt
+     * G-code (is_belt_view()), whose designed view the View menu and the B key toggle.
+     */
+    var beltView: Boolean = false
+        internal set
+
+    /** GCodeViewer::m_belt_show_designed: belt G-code shows its designed (upright) view, else its raw G-code. */
+    var beltShowDesigned: Boolean = true
 }
 
 /**

@@ -51,9 +51,11 @@ data class EnginePlate(val index: Int = 0, val count: Int = 1)
  * plate is as wide and deep as the area in whole millimetres (reset_size), with
  * a fifth of that between plates (LOGICAL_PART_PLATE_GAP). The first plate
  * stands at the origin, the next ones to its right, row after row towards the
- * front, in rows of [columns] plates (compute_colum_count).
+ * front, in rows of [columns] plates (compute_colum_count). A belt printer
+ * with an infinite Y axis opens its plates along Y for the containment tests
+ * ([openY], PartPlate::belt_open_y()).
  */
-class PlateGrid(printableArea: List<Point2>) {
+class PlateGrid(printableArea: List<Point2>, private val openY: Boolean = false) {
     private val minX = printableArea.minOfOrNull(Point2::x) ?: 0.0
     private val minY = printableArea.minOfOrNull(Point2::y) ?: 0.0
     private val maxX = printableArea.maxOfOrNull(Point2::x) ?: 0.0
@@ -108,23 +110,30 @@ class PlateGrid(printableArea: List<Point2>) {
      * Whether the copy lies inside the plate at [origin] whole
      * (PartPlate::check_outside()): of a copy sinking below the plate only the
      * part above it counts, as ModelInstance::calc_print_volume_state() takes
-     * it against the rectangular plate.
+     * it against the rectangular plate. A plate open along Y (open_belt_y())
+     * takes any Y but in the build volume's own test of a sinking copy.
      */
     fun contains(inspection: ModelInspection, origin: Point2, height: Double): Boolean {
-        val (plateMin, max) = box(origin, height)
+        val (volumeMin, max) = box(origin, height)
+        val (plateMin, plateMax) = if (openY) {
+            Vector3(volumeMin.x, -OPEN_Y, volumeMin.z) to Vector3(max.x, OPEN_Y, max.z)
+        } else {
+            volumeMin to max
+        }
         val center = inspection.boxCenter
         val half = inspection.dimensions
         val min = Vector3(center.x - half.widthMillimeters / 2, center.y - half.depthMillimeters / 2, center.z - half.heightMillimeters / 2)
         val top = Vector3(center.x + half.widthMillimeters / 2, center.y + half.depthMillimeters / 2, center.z + half.heightMillimeters / 2)
         // Not considering outside if sinking.
         val bottom = if (top.z > plateMin.z) plateMin.z + min.z else plateMin.z
-        val insideXy = min.x >= plateMin.x && top.x <= max.x && min.y >= plateMin.y && top.y <= max.y
         if (min.z < -SINKING_Z_THRESHOLD) {
-            val crosses = plateMin.x < top.x && max.x > min.x && plateMin.y < top.y && max.y > min.y && bottom < top.z && max.z > min.z
+            val crosses = plateMin.x < top.x && plateMax.x > min.x && plateMin.y < top.y && plateMax.y > min.y && bottom < top.z && plateMax.z > min.z
             // BuildVolume::object_state() without the plate's bottom.
-            return crosses && insideXy && top.z <= max.z
+            val insideVolume = min.x >= volumeMin.x && top.x <= max.x && min.y >= volumeMin.y && top.y <= max.y
+            return crosses && insideVolume && top.z <= max.z
         }
-        return insideXy && min.z >= bottom && top.z <= max.z
+        val insideXy = min.x >= plateMin.x && top.x <= plateMax.x && min.y >= plateMin.y && top.y <= plateMax.y
+        return insideXy && min.z >= bottom && top.z <= plateMax.z
     }
 
     companion object {
@@ -133,6 +142,9 @@ class PlateGrid(printableArea: List<Point2>) {
 
         private const val LOGICAL_PART_PLATE_GAP = 1.0 / 5.0
         private const val SCENE_EPSILON = 1e-4
+
+        /** open_belt_y(): how far an open plate reaches along Y either way. */
+        private const val OPEN_Y = 1e5
 
         /** SINKING_Z_THRESHOLD of libslic3r, as a distance below the plate. */
         private const val SINKING_Z_THRESHOLD = 0.001
@@ -147,7 +159,7 @@ class PlateGrid(printableArea: List<Point2>) {
 }
 
 /** The layout of the plates for the printer the plate was described for; null until then. */
-val PlateState.plateGrid: PlateGrid? get() = plate?.let { PlateGrid(it.geometry.printableArea) }
+val PlateState.plateGrid: PlateGrid? get() = plate?.let { PlateGrid(it.geometry.printableArea, it.geometry.beltOpenY) }
 
 /** Where every plate stands, in their order; the first alone at the origin until the plate is described. */
 fun PlateState.plateOrigins(): List<Point2> {

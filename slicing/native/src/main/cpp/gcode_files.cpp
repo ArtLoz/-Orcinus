@@ -76,6 +76,12 @@ GcodeLoad load_gcode(
     }
     print.set_plate_origin(Slic3r::to_3d(origin, 0.));
     print.set_plate_index(plate_index);
+    // current_print.apply_config_for_render(processor.export_config_for_render()): the
+    // belt view and its back-transform follow the file's own belt keys and bed, not the
+    // selected printer. Taken for belt G-code alone, which is all the belt view reads it for.
+    if (gcode_result.belt_tilt_angle > 0.f) {
+        print.apply_config_for_render(processor.export_config_for_render());
+    }
 
     //BBS: add cost info when drag in gcode
     // The densities and costs of the G-code's own configuration. Orca leaves

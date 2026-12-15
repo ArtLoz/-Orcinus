@@ -319,7 +319,11 @@ PlateTower plate_tower(const Slic3r::Model& model, const Slic3r::DynamicPrintCon
     }();
     const bool need_tower = timelapse || config_bool(config, "enable_wrapping_detection");
     const std::size_t filament_count = engine().bundle->filament_presets.size();
+    // Belt printers replace the classic wipe tower with the auto-generated belt
+    // purge prism (a real model object), so never draw the tower widget.
+    const bool is_belt_printer = config_bool(config, "belt_printer");
     tower.shown = enabled
+        && !is_belt_printer
         && (need_tower || filament_count > 1)
         && !model.objects.empty()
         && (need_tower || tower.filaments.size() > 1);
@@ -419,6 +423,11 @@ WipeTowerState describe_wipe_tower(
         result.filaments = tower.filaments;
         result.height = tower.height;
         result.shown = tower.shown;
+        // ensure_belt_purge_tower(): the purge prism a belt printer's plate is sliced with.
+        const Slic3r::Vec2d origin = detail::plate_origin(config, detail::engine().plate_index, detail::engine().plate_count);
+        for (const Slic3r::BoundingBoxf3& box : detail::belt_purge_tower_boxes(model, detail::engine().bundle->full_config(), origin)) {
+            result.belt_purge_tower.insert(result.belt_purge_tower.end(), {box.min.x(), box.min.y(), box.min.z(), box.max.x(), box.max.y(), box.max.z()});
+        }
         if (!result.shown) {
             return result;
         }

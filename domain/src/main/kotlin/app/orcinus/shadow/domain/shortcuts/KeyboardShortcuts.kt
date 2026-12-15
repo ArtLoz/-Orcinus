@@ -202,6 +202,8 @@ class ResolveShortcutUseCase {
             ShortcutKey.L -> ShortcutAction.ToggleOneLayer.takeIf { preview && !press.shift && press.repeat == 0 }
             // GLCanvas3D::on_key(): Shift+G (Ctrl+G is the char hook's export) asks for a layer to go to.
             ShortcutKey.G -> ShortcutAction.GoToLayer.takeIf { preview && press.shift && press.repeat == 0 }
+            // Shortcut::ToggleBeltRawGcode, the preview's B: the raw G-code of a belt print or its designed view.
+            ShortcutKey.B -> ShortcutAction.ToggleBeltRawGcode.takeIf { preview && !press.shift && press.repeat == 0 }
             else -> press.key.digit?.let { digit -> ShortcutAction.FilamentDigit(digit).takeIf { view3D && press.repeat == 0 } }
         }
     }

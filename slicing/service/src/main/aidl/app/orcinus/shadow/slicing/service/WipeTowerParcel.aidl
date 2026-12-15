@@ -16,4 +16,6 @@ parcelable WipeTowerParcel {
     boolean primeTower;
     /** The names of the FlushOption entries the process preset enables. */
     @nullable String[] flushInto;
+    /** The belt purge prism's islands, each min x, y, z, max x, y, z. */
+    @nullable double[] beltPurgeTower;
 }

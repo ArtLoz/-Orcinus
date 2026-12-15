@@ -20,15 +20,32 @@ import app.orcinus.shadow.render.scene.gl.GlVertexArray
 import app.orcinus.shadow.render.scene.math.Affine3
 import app.orcinus.shadow.render.scene.math.Box3
 import app.orcinus.shadow.render.scene.math.Matrix4
+import app.orcinus.shadow.render.scene.math.Quaternion
 import app.orcinus.shadow.render.scene.math.Vec3
 import javax.microedition.khronos.egl.EGLConfig
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.acos
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
+
+/**
+ * The rotation that turns [from] onto [to], as Bed3D::render_gravity_arrow()
+ * builds it (rotation axis = cross(from, to), angle = acos(dot(from, to))).
+ */
+private fun rotationBetween(from: Vec3, to: Vec3): Quaternion {
+    val target = to.normalized()
+    val dot = from.dot(target)
+    return when {
+        // Nearly opposite -- rotate 180 degrees around X
+        dot < -0.9999 -> Quaternion.angleAxis(PI, Vec3.UNIT_X)
+        dot < 0.9999 -> Quaternion.angleAxis(acos(dot.coerceIn(-1.0, 1.0)), from.cross(target).normalized())
+        else -> Quaternion(1.0, 0.0, 0.0, 0.0)
+    }
+}
 
 /** What one frame shows from where: computed on the main thread from the camera. */
 /** Marker::init()'s colour alpha and m_model_z_offset. */
@@ -235,9 +252,16 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
     private var pendingMarkerMesh: MeshData? = null
     private var pendingMarkerPosition: Vec3? = null
     private var pendingImexMarkers: ImexMarkers? = null
+    private var pendingMarkerAxis: Vec3? = null
     private var markerChanged = false
     private var gpuMarker: Pair<MeshData, GlVertexArray>? = null
     private var markerPosition: Vec3? = null
+    /** Marker::m_nozzle_axis: the nozzle's direction, tilted in a belt print's designed view; null for straight down. */
+    private var markerAxis: Vec3? = null
+
+    /** The belt purge prism's islands on the current plate (ensure_belt_purge_tower()), and their filament's colour. */
+    @Volatile
+    private var beltPurgeTower: Pair<List<Box3>, ColorRgba>? = null
     /** GCodeViewer::m_imex_secondary_markers and the toolhead boxes: the carriages of the current plate's mode. */
     private var imexMarkers: ImexMarkers? = null
 
@@ -343,11 +367,20 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
         shellsChanged = true
     }
 
-    fun setToolMarker(mesh: MeshData?, position: Vec3?, imex: ImexMarkers? = null) = synchronized(lock) {
+    fun setToolMarker(mesh: MeshData?, position: Vec3?, imex: ImexMarkers? = null, axis: Vec3? = null) = synchronized(lock) {
         pendingMarkerMesh = mesh
         pendingMarkerPosition = position
         pendingImexMarkers = imex
+        pendingMarkerAxis = axis
         markerChanged = true
+    }
+
+    /**
+     * GLCanvas3D::reload_scene(): the belt purge prism, an object of its own in
+     * OrcaSlicer, drawn like a wipe tower — see-through in its filament's colour.
+     */
+    fun setBeltPurgeTower(islands: List<Box3>, color: ColorRgba) {
+        beltPurgeTower = islands.takeIf { it.isNotEmpty() }?.let { it to color }
     }
 
     fun setImexGhosts(ghosts: SceneImexGhosts?) {
@@ -641,6 +674,7 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
                 if (bed.model != null) renderBedModel(programs.hotbed, bed, frame, plates.currentOrigin)
                 else if (bed.scene.defaultBed) renderDefaultBed(programs.flat, bed, frame, plates.currentOrigin)
             }
+            renderGravityArrow(programs.flat, bed, frame)
             // PartPlateList::render()
             plates.origins.forEachIndexed { index, origin ->
                 renderPlate(
@@ -713,6 +747,7 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
                 newMarker = pendingMarkerMesh
                 markerPosition = pendingMarkerPosition
                 imexMarkers = pendingImexMarkers
+                markerAxis = pendingMarkerAxis
                 markerChanged = false
             }
             bed = if (bedChanged) pendingBed else null
@@ -794,10 +829,17 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
         light.use()
         light.setFloat("emission_factor", 0f)
         light.setMatrix4("projection_matrix", frame.projection)
+        // ORCA Tilt the model around the nozzle tip: the nozzle axis of a belt print's designed view.
+        val tilt = markerAxis?.let { axis -> rotationBetween(Vec3.UNIT_Z, axis) }
         carriages.forEachIndexed { index, at ->
             // Marker::default_color() when no parallel mode is active.
             val color = imex?.colors?.getOrNull(index) ?: ColorRgba(1f, 1f, 1f, MARKER_ALPHA)
-            val world = Affine3.assemble(Vec3(at.x, at.y, at.z + MARKER_Z_OFFSET + height), Vec3(Math.PI, 0.0, 0.0), Vec3(1.0, 1.0, 1.0))
+            val world = if (tilt == null) {
+                Affine3.assemble(Vec3(at.x, at.y, at.z + MARKER_Z_OFFSET + height), Vec3(Math.PI, 0.0, 0.0), Vec3(1.0, 1.0, 1.0))
+            } else {
+                Affine3.fromPositionOrientation(at, tilt) *
+                    Affine3.assemble(Vec3(0.0, 0.0, MARKER_Z_OFFSET + height), Vec3(Math.PI, 0.0, 0.0), Vec3(1.0, 1.0, 1.0))
+            }
             light.setVec4("uniform_color", color.red, color.green, color.blue, color.alpha)
             light.setMatrix4("view_model_matrix", (frame.view * world).toFloatArray())
             light.setMatrix3("view_normal_matrix", normalMatrix(frame.view, world))
@@ -1073,6 +1115,55 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
     }
 
     /**
+     * Bed3D::render_gravity_arrow(): on a plate the printer tilts, a plain yellow
+     * line from the axes' origin along the tilted "up" — the way the layers lean,
+     * i.e. the gantry — drawn like the bed axes and shorter than them.
+     */
+    private fun renderGravityArrow(program: GlProgram, bed: GpuBed, frame: SceneFrame) {
+        val up = bed.scene.gravityUp ?: return
+        val arrow = bed.gravityArrow ?: return
+        // The cylinder model points along +Z: the rotation that aligns it with up.
+        val rotation = rotationBetween(Vec3.UNIT_Z, up)
+        val world = Affine3.fromPositionOrientation(Vec3(0.0, 0.0, GROUND_Z.toDouble()), rotation)
+        GLES30.glEnable(GLES30.GL_DEPTH_TEST)
+        program.use()
+        program.setMatrix4("projection_matrix", frame.projection)
+        program.setMatrix4("view_model_matrix", (frame.view * world).toFloatArray())
+        program.setVec4("uniform_color", GRAVITY_ARROW_COLOR[0], GRAVITY_ARROW_COLOR[1], GRAVITY_ARROW_COLOR[2], GRAVITY_ARROW_COLOR[3])
+        arrow.draw()
+    }
+
+    /**
+     * The belt purge prism of the current plate as GLCanvas3D draws its volume:
+     * gouraud_light in the filament's colour at alpha 0.66, blended, after the
+     * opaque volumes.
+     */
+    private fun renderBeltPurgeTower(light: GlProgram, frame: SceneFrame) {
+        val (islands, color) = beltPurgeTower ?: return
+        val cube = grabberCube ?: meshArray(GrabberMeshes.cube).also { grabberCube = it }
+        GLES30.glEnable(GLES30.GL_DEPTH_TEST)
+        GLES30.glEnable(GLES30.GL_CULL_FACE)
+        GLES30.glCullFace(GLES30.GL_BACK)
+        GLES30.glEnable(GLES30.GL_BLEND)
+        GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+        GLES30.glDepthMask(false)
+        light.use()
+        light.setFloat("emission_factor", 0f)
+        light.setMatrix4("projection_matrix", frame.projection)
+        light.setVec4("uniform_color", color.red, color.green, color.blue, BELT_PURGE_TOWER_ALPHA)
+        for (island in islands) {
+            // The grabber's unit cube is centred on its origin.
+            val world = Affine3.assemble(island.center(), Vec3.ZERO, island.size())
+            light.setMatrix4("view_model_matrix", (frame.view * world).toFloatArray())
+            light.setMatrix3("view_normal_matrix", normalMatrix(frame.view, world))
+            cube.draw()
+        }
+        GLES30.glDepthMask(true)
+        GLES30.glDisable(GLES30.GL_BLEND)
+        GLES30.glDisable(GLES30.GL_CULL_FACE)
+    }
+
+    /**
      * GLCanvas3D::_render_shadows(): in the realistic view with shadows, the
      * depth of the shadow casters as the light sees them, into a map fitted
      * to them and to their shadow on the plate, which the objects and the
@@ -1116,10 +1207,11 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
             }
             // Only the enabled layers are drawn, so fitting the map to the whole print wastes
             // its depth range and makes contact shadows shift as the slider moves. The z = 0
-            // shadow is enclosed separately below, so the plate shadow is unaffected. (A belt
-            // print keeps the whole print in OrcaSlicer; the app has no belt view.)
+            // shadow is enclosed separately below, so the plate shadow is unaffected. A belt
+            // print's layers are tilted and its layer Zs are print Zs, which bound none of its
+            // toolpaths in either view, so it keeps the whole print.
             val layerZs = toolpaths.layerZs
-            if (layerZs.isNotEmpty() && objBox != null) {
+            if (layerZs.isNotEmpty() && objBox != null && !toolpaths.beltView) {
                 val top = min(toolpaths.layersRange.getOrElse(1) { layerZs.size - 1 }, layerZs.size - 1)
                 val bottom = min(toolpaths.layersRange.getOrElse(0) { 0 }, top)
                 // Layer Z drops back down for each object in a by object print, so take the highest enabled layer.
@@ -1571,6 +1663,11 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
         // bed shows (not under a painting tool), in the 3D view alone.
         if (!frame.assembly && !frame.platesHidden) {
             programs?.let { renderExclusionVolumeIntersections(it.flat, frame) }
+            program.use()
+        }
+        // The belt purge prism, translucent like the wipe tower, before the transparent volumes.
+        if (!frame.assembly) {
+            programs?.let { renderBeltPurgeTower(it.gouraudLight, frame) }
             program.use()
         }
         // The farthest first: sorted by the nearest depth of their boxes in the view.
@@ -2250,6 +2347,12 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
             GLES30.GL_TRIANGLES,
         )
 
+        /** Bed3D::m_gravity_arrow: smooth_cylinder(16, length / 75, length), 0.6 of the axes' length. */
+        val gravityArrow = scene.gravityUp?.let {
+            val length = (0.6 * scene.axisLength).toFloat()
+            GlVertexArray(GlVertexArray.floatBuffer(smoothCylinder(AXIS_RESOLUTION, length / 75f, length)), listOf(GlProgram.POSITION to 3), GLES30.GL_TRIANGLES)
+        }
+
         /** The pictures of a Bambu Lab plate, each its texture, which plate types may share, and rectangle. */
         private val logoTextures = scene.logos.map(SceneBedLogo::image).distinct().associateWith { GlTexture(it.width, it.height, it.rgba) }
         val logos = scene.logos.map { logo ->
@@ -2319,6 +2422,7 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
         fun release() {
             model?.release()
             texture?.release()
+            gravityArrow?.release()
             logoTextures.values.forEach(GlTexture::release)
             logos.forEach { logo -> logo.triangles.release() }
             imexZones.forEach { zone -> zone.triangles.release() }
@@ -2381,6 +2485,12 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
         val AXIS_Y_COLOR = floatArrayOf(100 / 255f, 200 / 255f, 24 / 255f, 1f)
         val AXIS_Z_COLOR = floatArrayOf(47 / 255f, 136 / 255f, 233 / 255f, 1f)
         const val AXIS_RESOLUTION = 16
+
+        /** Bed3D::render_gravity_arrow(): yellow. */
+        val GRAVITY_ARROW_COLOR = floatArrayOf(1f, 0.85f, 0f, 1f)
+
+        /** GLCanvas3D::reload_scene(): the belt purge prism's alpha. */
+        const val BELT_PURGE_TOWER_ALPHA = 0.66f
 
         // Transform3d::Identity(), column-major.
         val IDENTITY = floatArrayOf(1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)

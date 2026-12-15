@@ -103,4 +103,6 @@ class LayerShadowCasters(
     val layersRange: IntArray,
     /** GCodeViewer::shadow_casters_signature(): changes whenever the casters do. */
     val signature: Long,
+    /** GCodeViewer::is_belt_view(): the layers are tilted and their Zs are print Zs, which bound none of the toolpaths. */
+    val beltView: Boolean = false,
 )

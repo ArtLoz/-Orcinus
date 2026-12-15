@@ -41,6 +41,10 @@ class ToolpathsLayer private constructor(
     private val memory: ToolpathsMemory,
     /** The preview's preferences when the G-code was loaded. */
     private var display: ToolpathsDisplay,
+    /** A belt G-code shows its designed (upright) view, else its raw machine-frame G-code. */
+    private val designed: Boolean,
+    /** GCodeViewer::is_belt_view(): the belt view of a belt G-code; null for any other. */
+    val belt: ToolpathsBelt?,
 ) : PlateLayer {
     private var viewer = 0L
 
@@ -205,7 +209,7 @@ class ToolpathsLayer private constructor(
     override fun prepare(view: FloatArray, projection: FloatArray) {
         prepared = true
         if (viewer == 0L) {
-            if (data == 0L) data = NativeToolpaths.read(path.value, FloatArray(BOUNDS_SIZE))
+            if (data == 0L) data = NativeToolpaths.read(path.value, FloatArray(BOUNDS_SIZE), designed)
             if (data == 0L) return
             viewer = NativeToolpaths.createViewer()
             if (viewer == 0L) return
@@ -275,6 +279,7 @@ class ToolpathsLayer private constructor(
             ),
             layerZs = state.layersZs,
             layersRange = state.layersRange,
+            beltView = belt != null,
             signature = NativeToolpaths.shadowCastersSignature(viewer, bounds, appliedClippingPlane, segmentBudget),
         )
     }
@@ -327,7 +332,7 @@ class ToolpathsLayer private constructor(
         var rangesMoved = false
         if (!loaded) {
             loaded = true
-            val first = NativeToolpaths.snapshot(viewer)
+            val first = snapshot()
             // GCodeViewer::load(): the view type the preview opens with.
             synchronized(requests) {
                 synchronized(memory) {
@@ -351,7 +356,7 @@ class ToolpathsLayer private constructor(
             NativeToolpaths.setTimeMode(viewer, mode.ordinal)
             appliedTimeMode = mode
         }
-        var snapshot = NativeToolpaths.snapshot(viewer)
+        var snapshot = snapshot()
         val requested = synchronized(requests) {
             if (resetVisible) {
                 resetVisible = false
@@ -389,7 +394,7 @@ class ToolpathsLayer private constructor(
             rangesMoved = rangesMoved || moves != appliedVisibleMoves
             appliedVisibleMoves = moves
         }
-        snapshot = NativeToolpaths.snapshot(viewer)
+        snapshot = snapshot()
         applied = snapshot
         remember(snapshot)
         // GCodeViewer::render(): m_show_marker stays on from the first time the
@@ -399,6 +404,16 @@ class ToolpathsLayer private constructor(
         snapshot.speedProfile()?.let { speedProfile = it }
         mutableView.value = snapshot.toView(markerShown, shownDisplay.translucentFilaments).copy(speedProfile = speedProfile)
         return rangesMoved
+    }
+
+    /**
+     * The viewer's state; a belt G-code's layers are told by their print Z
+     * (GCodeViewer::get_layers_zs() returns m_belt_layer_zs), which the slider
+     * labels and the codes on the layers use, while there is one per layer.
+     */
+    private fun snapshot(): NativeToolpathsSnapshot = NativeToolpaths.snapshot(viewer).also { snapshot ->
+        val zs = belt?.layerZs
+        if (zs != null && zs.isNotEmpty() && zs.size == snapshot.layersZs.size) snapshot.layersZs = zs.toFloatArray()
     }
 
     /**
@@ -481,12 +496,19 @@ class ToolpathsLayer private constructor(
         /**
          * Reads the toolpaths the engine wrote to [path], which start from what
          * [memory] kept of the G-code before; null when the file cannot be read.
+         * A belt G-code shows its designed view while [designed], else its raw
+         * machine-frame G-code (the View menu's "Show raw G-code (belt only)").
          */
-        suspend fun load(path: ScenePath, memory: ToolpathsMemory = ToolpathsMemory(), display: ToolpathsDisplay = ToolpathsDisplay()): ToolpathsLayer? {
+        suspend fun load(
+            path: ScenePath,
+            memory: ToolpathsMemory = ToolpathsMemory(),
+            display: ToolpathsDisplay = ToolpathsDisplay(),
+            designed: Boolean = true,
+        ): ToolpathsLayer? {
             // The read finishes even when the caller is cancelled, so the data is freed here, not lost.
             val layer = withContext(Dispatchers.IO + NonCancellable) {
                 val box = FloatArray(BOUNDS_SIZE)
-                val data = NativeToolpaths.read(path.value, box)
+                val data = NativeToolpaths.read(path.value, box, designed)
                 if (data == 0L) {
                     null
                 } else {
@@ -500,6 +522,15 @@ class ToolpathsLayer private constructor(
                         statistics = NativeToolpaths.statistics(data).toStatistics(),
                         memory = memory,
                         display = display,
+                        designed = designed,
+                        belt = NativeToolpaths.belt(data)?.let { belt ->
+                            ToolpathsBelt(
+                                angle = belt.angle,
+                                designedShown = designed && belt.designed,
+                                nozzleAxis = Vector3(belt.nozzleAxis[0].toDouble(), belt.nozzleAxis[1].toDouble(), belt.nozzleAxis[2].toDouble()),
+                                layerZs = belt.layerZs.toList(),
+                            )
+                        },
                     )
                 }
             }
@@ -509,6 +540,7 @@ class ToolpathsLayer private constructor(
                 layer?.release()
                 throw cancellation
             }
+            if (layer != null) synchronized(memory) { memory.beltView = layer.belt != null }
             return layer
         }
     }

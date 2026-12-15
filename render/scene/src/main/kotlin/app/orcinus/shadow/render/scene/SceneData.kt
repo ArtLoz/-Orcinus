@@ -123,6 +123,8 @@ internal class SceneBed(
     val imexTheme: ImexVizTheme = ImexVizTheme.STANDARD,
     /** The printer's toolhead collision volumes, which every plate shows; null for none. */
     val exclusionVolumes: SceneExclusionVolumes? = null,
+    /** Bed3D::render_gravity_arrow(): the way the layers lean on a tilted plate; null for a level one. */
+    val gravityUp: Vec3? = null,
 ) {
     /** Bed3D::update_model_offset(): the model's origin at the plate centre, below the texture. */
     val modelOffset = Vec3(buildVolume.center().x, buildVolume.center().y, BED_MODEL_Z.toDouble())
@@ -543,6 +545,7 @@ internal object SceneLoader {
                     volumes = volumes,
                 )
             },
+            gravityUp = geometry.gravityUp?.let { Vec3(it.x, it.y, it.z) },
         )
     }
 

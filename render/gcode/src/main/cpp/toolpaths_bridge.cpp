@@ -37,6 +37,7 @@ constexpr const char* LOG_TAG = "OrcinusToolpaths";
 struct ToolpathsData {
     libvgcode::GCodeInputData input;
     orcinus::toolpaths::Statistics statistics;
+    orcinus::toolpaths::Belt belt;
 };
 
 libvgcode::Viewer& viewer_of(jlong viewer)
@@ -134,16 +135,30 @@ bool has_color_range(libvgcode::EViewType type)
 extern "C" {
 
 JNIEXPORT jlong JNICALL
-Java_app_orcinus_shadow_render_gcode_NativeToolpaths_read(JNIEnv* env, jobject, jstring path, jfloatArray bounds)
+Java_app_orcinus_shadow_render_gcode_NativeToolpaths_read(JNIEnv* env, jobject, jstring path, jfloatArray bounds, jboolean designed)
 {
     auto data = std::make_unique<ToolpathsData>();
     try {
-        if (!orcinus::toolpaths::read_file(to_string(env, path), data->input, data->statistics)) {
+        if (!orcinus::toolpaths::read_file(to_string(env, path), data->input, data->statistics, data->belt)) {
             return 0;
         }
     } catch (const std::exception& error) {
         __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, "Unable to read toolpaths: %s", error.what());
         return 0;
+    }
+    // GCodeViewer::load_as_gcode(): the designed (upright) view of a belt G-code maps
+    // every vertex's display position by the belt back-transform, as libvgcode::convert()
+    // does with belt_xform; the raw view keeps the machine-frame positions.
+    if (designed == JNI_TRUE && data->belt.designed) {
+        const std::array<double, 16>& m = data->belt.transform;
+        for (libvgcode::PathVertex& vertex : data->input.vertices) {
+            const double x = vertex.position[0];
+            const double y = vertex.position[1];
+            const double z = vertex.position[2];
+            for (std::size_t row = 0; row < 3; ++row) {
+                vertex.position[row] = static_cast<float>(m[row] * x + m[4 + row] * y + m[8 + row] * z + m[12 + row]);
+            }
+        }
     }
     // Every move but no-ops, as Viewer::get_bounding_box() takes them.
     std::array<float, 6> box{FLT_MAX, FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX, -FLT_MAX};
@@ -222,6 +237,26 @@ Java_app_orcinus_shadow_render_gcode_NativeToolpaths_statistics(JNIEnv* env, job
         int_array(env, extruders),
         int_array(env, extruder_listed),
         double_array(env, extruder_filament)
+    );
+}
+
+JNIEXPORT jobject JNICALL
+Java_app_orcinus_shadow_render_gcode_NativeToolpaths_belt(JNIEnv* env, jobject, jlong data)
+{
+    // GCodeViewer::is_belt_view(): belt G-code with a tilt; null for any other.
+    const orcinus::toolpaths::Belt& belt = reinterpret_cast<ToolpathsData*>(data)->belt;
+    if (!belt.enabled || belt.angle <= 0.0f) {
+        return nullptr;
+    }
+    const jclass type = env->FindClass("app/orcinus/shadow/render/gcode/NativeToolpathsBelt");
+    const jmethodID constructor = env->GetMethodID(type, "<init>", "(FZ[F[F)V");
+    return env->NewObject(
+        type,
+        constructor,
+        belt.angle,
+        belt.designed ? JNI_TRUE : JNI_FALSE,
+        float_array(env, std::vector<float>(belt.nozzle_axis.begin(), belt.nozzle_axis.end())),
+        float_array(env, belt.layer_zs)
     );
 }
 

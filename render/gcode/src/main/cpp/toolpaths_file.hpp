@@ -10,7 +10,8 @@
 // (u64), every PathVertex field by field in declaration order (weight is
 // always present, zero unless libvgcode keeps it), the tool colours and the
 // colour print colours, each as a count (u32) and RGBA bytes, then Statistics
-// field by field in declaration order, vectors as a count (u32) and items.
+// field by field in declaration order, vectors as a count (u32) and items,
+// then Belt field by field, its vector as a count (u32) and items.
 
 #include "libvgcode/include/GCodeInputData.hpp"
 
@@ -26,7 +27,7 @@
 namespace orcinus::toolpaths {
 
 inline constexpr std::array<char, 4> FILE_MAGIC{'O', 'T', 'P', 'F'};
-inline constexpr std::uint32_t FILE_VERSION = 4;
+inline constexpr std::uint32_t FILE_VERSION = 5;
 
 inline constexpr std::size_t MOVE_TYPES_COUNT = static_cast<std::size_t>(libvgcode::EMoveType::COUNT);
 
@@ -66,6 +67,28 @@ struct Statistics {
     std::array<std::uint32_t, MOVE_TYPES_COUNT> move_counts{};
     std::array<std::array<float, 2>, MOVE_TYPES_COUNT> move_times{};
     std::array<float, MOVE_TYPES_COUNT> move_distances{};
+};
+
+// GCodeViewer::load_as_gcode()'s belt view of the G-code. The vertices keep
+// the machine-frame (raw G-code) positions; the designed (upright) view maps
+// them by transform, as libvgcode::convert() does with belt_xform, so the view
+// menu's "Show raw G-code (belt only)" only reads the file again.
+struct Belt {
+    // m_belt_view_enabled and m_belt_angle_deg: the tilt the G-code's belt
+    // header names (belt_tilt_angle), above zero only for belt G-code.
+    bool enabled{false};
+    float angle{0.0f};
+    // apply_belt: the back-transform to the designed view (build_gcode_back_transform(),
+    // less belt_z_origin, anchored on the model's box), column-major; designed
+    // is false when it would change nothing.
+    bool designed{false};
+    std::array<double, 16> transform{1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0};
+    // The tool marker's axis in the designed view (Marker::set_nozzle_axis()).
+    std::array<float, 3> nozzle_axis{0.0f, 0.0f, 1.0f};
+    // m_belt_layer_zs: the print Z of every layer as libvgcode numbers them,
+    // which the layer slider shows instead of the toolpaths' heights; empty
+    // unless the printer is a belt printer.
+    std::vector<float> layer_zs;
 };
 
 namespace detail {
@@ -184,10 +207,41 @@ inline bool get_statistics(std::FILE* file, Statistics& statistics)
         get(file, statistics.move_counts) && get(file, statistics.move_times) && get(file, statistics.move_distances);
 }
 
+inline bool put_belt(std::FILE* file, const Belt& belt)
+{
+    bool ok = put(file, static_cast<std::uint8_t>(belt.enabled ? 1 : 0)) && put(file, belt.angle) &&
+        put(file, static_cast<std::uint8_t>(belt.designed ? 1 : 0)) && put(file, belt.transform) && put(file, belt.nozzle_axis) &&
+        put(file, static_cast<std::uint32_t>(belt.layer_zs.size()));
+    for (const float z : belt.layer_zs) {
+        ok = ok && put(file, z);
+    }
+    return ok;
+}
+
+inline bool get_belt(std::FILE* file, Belt& belt)
+{
+    std::uint8_t enabled = 0;
+    std::uint8_t designed = 0;
+    std::uint32_t layers = 0;
+    if (!get(file, enabled) || !get(file, belt.angle) || !get(file, designed) || !get(file, belt.transform) ||
+        !get(file, belt.nozzle_axis) || !get(file, layers) || layers > (1u << 24)) {
+        return false;
+    }
+    belt.enabled = enabled != 0;
+    belt.designed = designed != 0;
+    belt.layer_zs.resize(layers);
+    for (float& z : belt.layer_zs) {
+        if (!get(file, z)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 } // namespace detail
 
-// Writes data and statistics to path; false when the file cannot be written completely.
-inline bool write_file(const std::string& path, const libvgcode::GCodeInputData& data, const Statistics& statistics)
+// Writes data, statistics and the belt view to path; false when the file cannot be written completely.
+inline bool write_file(const std::string& path, const libvgcode::GCodeInputData& data, const Statistics& statistics, const Belt& belt = {})
 {
     using detail::put;
     const detail::File file{std::fopen(path.c_str(), "wb")};
@@ -218,13 +272,13 @@ inline bool write_file(const std::string& path, const libvgcode::GCodeInputData&
             put(out, vertex.pressure_advance) && put(out, vertex.acceleration) && put(out, vertex.jerk);
     }
     ok = ok && detail::put_palette(out, data.tools_colors) && detail::put_palette(out, data.color_print_colors) &&
-        detail::put_statistics(out, statistics);
+        detail::put_statistics(out, statistics) && detail::put_belt(out, belt);
     return ok && std::fflush(out) == 0;
 }
 
 // Reads a file written by write_file(); false when it is missing, of another
 // format version, or cut short.
-inline bool read_file(const std::string& path, libvgcode::GCodeInputData& data, Statistics& statistics)
+inline bool read_file(const std::string& path, libvgcode::GCodeInputData& data, Statistics& statistics, Belt& belt)
 {
     using detail::get;
     const detail::File file{std::fopen(path.c_str(), "rb")};
@@ -260,12 +314,14 @@ inline bool read_file(const std::string& path, libvgcode::GCodeInputData& data, 
 #endif
     }
     Statistics result_statistics;
+    Belt result_belt;
     if (!detail::get_palette(in, result.tools_colors) || !detail::get_palette(in, result.color_print_colors) ||
-        !detail::get_statistics(in, result_statistics)) {
+        !detail::get_statistics(in, result_statistics) || !detail::get_belt(in, result_belt)) {
         return false;
     }
     data = std::move(result);
     statistics = std::move(result_statistics);
+    belt = std::move(result_belt);
     return true;
 }
 

@@ -56,4 +56,8 @@ parcelable PlateDescriptionParcel {
     @nullable int[] exclusionVolumeCounts;
     @nullable double[] exclusionVolumePoints;
     @nullable float[] exclusionColors;
+    /** PartPlate::belt_open_y(). */
+    boolean beltOpenY;
+    /** build_plate_tilt_up_direction() of a tilted plate, x, y, z; null for a level one. */
+    @nullable double[] gravityUp;
 }

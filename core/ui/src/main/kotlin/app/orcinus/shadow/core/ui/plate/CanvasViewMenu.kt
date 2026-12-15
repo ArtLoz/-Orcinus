@@ -86,6 +86,14 @@ fun CanvasViewButtons(
     sectionActions: SectionViewActions = SectionViewActions.NONE,
     /** The printer is an IDEX/IQEX one (is_imex), whose toolhead the preview's menu shows or hides. */
     imex: Boolean = false,
+    /**
+     * The preview shows belt G-code (GCodeViewer::is_belt_view()): whether it
+     * shows the raw machine-frame G-code rather than the designed view; null
+     * for any other G-code.
+     */
+    beltRawGcode: Boolean? = null,
+    /** GCodeViewer::toggle_belt_show_designed() and Preview::refresh_belt_view(). */
+    onToggleBeltRawGcode: () -> Unit = {},
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
     // SectionView::panel_open; Esc closing it is the Back gesture here.
@@ -127,6 +135,8 @@ fun CanvasViewButtons(
             preview = preview,
             assembly = assembly,
             imex = imex,
+            beltRawGcode = beltRawGcode,
+            onToggleBeltRawGcode = onToggleBeltRawGcode,
             onView = { view ->
                 open = false
                 onView(view)
@@ -217,6 +227,8 @@ private fun CanvasViewSheet(
     preview: Boolean,
     assembly: Boolean,
     imex: Boolean,
+    beltRawGcode: Boolean?,
+    onToggleBeltRawGcode: () -> Unit,
     onView: (CameraView?) -> Unit,
     onSet: (key: String, value: String) -> Unit,
     onDismiss: () -> Unit,
@@ -292,6 +304,12 @@ private fun CanvasViewSheet(
                 canvas.collisionVolumes,
                 enabled = !preview && !assembly,
             ) { onSet(AppConfigKeys.SHOW_COLLISION_VOLUMES, it.toString()) }
+            // Belt printers, G-code preview only: show the raw machine-frame G-code instead of
+            // the designed (upright) view; lit for the raw G-code.
+            if (preview && beltRawGcode != null) {
+                HorizontalDivider(color = colors.separator)
+                SwitchRow(orcaString("Show raw G-code (belt only)"), null, beltRawGcode) { onToggleBeltRawGcode() }
+            }
             Spacer(Modifier.padding(bottom = 8.dp))
         }
     }

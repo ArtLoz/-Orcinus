@@ -81,6 +81,7 @@ import app.orcinus.shadow.core.model.Manipulation
 import app.orcinus.shadow.core.model.PaintKind
 import app.orcinus.shadow.core.model.PaintRay
 import app.orcinus.shadow.core.model.PaintState
+import app.orcinus.shadow.core.model.PlateBox
 import app.orcinus.shadow.core.model.PlateDescription
 import app.orcinus.shadow.core.model.PlateInstanceId
 import app.orcinus.shadow.core.model.PlateObject
@@ -169,6 +170,12 @@ fun PlateView(
     filamentColors: List<ColorRgba> = emptyList(),
     /** The tower the last slice built, which replaces the estimated box. */
     builtWipeTower: ScenePath? = null,
+    /**
+     * The belt purge prism a belt printer's current plate is sliced with
+     * (ensure_belt_purge_tower()), drawn like a wipe tower in the first
+     * filament's colour; empty for none.
+     */
+    beltPurgeTower: List<PlateBox> = emptyList(),
     /** GLCanvas3D::WipeTowerInfo::apply_wipe_tower(): the tower was dragged to that corner. */
     onMoveWipeTower: (x: Double, y: Double) -> Unit = { _, _ -> },
     /** The painting tool open on an object: a finger on it paints instead of moving it. */
@@ -303,6 +310,8 @@ fun PlateView(
     shells: PlateShells? = null,
     /** GCodeViewer's tool marker, the plate's hotend model standing at this point; null while it hides. */
     toolMarker: Vector3? = null,
+    /** Marker::set_nozzle_axis(): the nozzle's axis, tilted in a belt print's designed view; null for straight down. */
+    toolMarkerAxis: Vector3? = null,
     /**
      * GCodeViewer::render_markers()' IDEX/IQEX carriages: the markers of the
      * secondary carriages beside [toolMarker] and the toolhead boxes, while the
@@ -510,7 +519,9 @@ fun PlateView(
         val hotend by produceState<MeshData?>(null, hotendPath) {
             value = hotendPath?.let { path -> withContext(Dispatchers.IO) { runCatching { MeshFiles.read(File(path.value)) }.getOrNull() } }
         }
-        LaunchedEffect(hotend, toolMarker, imexMarkers) { controller.setToolMarker(hotend, toolMarker?.let { Vec3(it.x, it.y, it.z) }, imexMarkers) }
+        LaunchedEffect(hotend, toolMarker, imexMarkers, toolMarkerAxis) {
+            controller.setToolMarker(hotend, toolMarker?.let { Vec3(it.x, it.y, it.z) }, imexMarkers, toolMarkerAxis?.let { Vec3(it.x, it.y, it.z) })
+        }
         LaunchedEffect(shells, color, filamentColors, smoothNormals) {
             val loaded = withContext(Dispatchers.IO) {
                 shellMeshes.smoothNormals = smoothNormals
@@ -528,6 +539,11 @@ fun PlateView(
                 wipeTower?.takeUnless { inAssembly }?.let { SceneLoader.loadWipeTower(it, filamentColors, builtWipeTower, towerOrigin, smoothNormals) }.orEmpty()
             }
             controller.setWipeTower(tower)
+        }
+        // GLCanvas3D::reload_scene(): the belt purge prism in its filament's colour (extruder 1), not in the assembly view.
+        LaunchedEffect(beltPurgeTower, filamentColors, inAssembly) {
+            val islands = beltPurgeTower.takeUnless { inAssembly }.orEmpty().map { Box3(Vec3(it.min.x, it.min.y, it.min.z), Vec3(it.max.x, it.max.y, it.max.z)) }
+            controller.setBeltPurgeTower(islands, filamentColors.firstOrNull() ?: ColorRgba(1f, 1f, 1f))
         }
         val paintedByTool = painting?.takeIf { it.kind != PaintKind.COLOR }?.mesh
         val hiddenCopies = assembly?.hidden.orEmpty()
@@ -1992,8 +2008,13 @@ internal class PlateViewController(private val surface: GLSurfaceView, private v
         invalidate()
     }
 
-    fun setToolMarker(mesh: MeshData?, position: Vec3?, imex: ImexMarkers? = null) {
-        renderer.setToolMarker(mesh, position, imex)
+    fun setToolMarker(mesh: MeshData?, position: Vec3?, imex: ImexMarkers? = null, axis: Vec3? = null) {
+        renderer.setToolMarker(mesh, position, imex, axis)
+        invalidate()
+    }
+
+    fun setBeltPurgeTower(islands: List<Box3>, color: ColorRgba) {
+        renderer.setBeltPurgeTower(islands, color)
         invalidate()
     }
 

@@ -1648,7 +1648,11 @@ TEST_CASE("Bundled K2 Plus profiles slice the calibration cube into Orca G-code"
     CHECK_FALSE(fs::exists(toolpaths + ".part"));
     libvgcode::GCodeInputData data;
     orcinus::toolpaths::Statistics statistics;
-    REQUIRE(orcinus::toolpaths::read_file(toolpaths, data, statistics));
+    orcinus::toolpaths::Belt belt;
+    REQUIRE(orcinus::toolpaths::read_file(toolpaths, data, statistics, belt));
+    // No belt view of a printer without a belt.
+    CHECK_FALSE(belt.enabled);
+    CHECK(belt.layer_zs.empty());
     // Layer i of the 0.2 mm process extrudes at (i + 1) * 0.2 mm, within float rounding.
     std::set<std::uint32_t> extrusion_layers;
     float worst_height_error = 0.0f;
@@ -9887,7 +9891,8 @@ TEST_CASE("A G-code file and a sliced plate's .gcode.3mf open in the preview, as
     }
     libvgcode::GCodeInputData data;
     orcinus::toolpaths::Statistics statistics;
-    REQUIRE(orcinus::toolpaths::read_file(toolpaths, data, statistics));
+    orcinus::toolpaths::Belt belt;
+    REQUIRE(orcinus::toolpaths::read_file(toolpaths, data, statistics, belt));
     REQUIRE_FALSE(data.vertices.empty());
     CHECK(data.vertices.back().layer_id + 1 == opened.layer_count);
     CHECK(statistics.total_cost == Catch::Approx(opened.total_cost));
@@ -9907,7 +9912,7 @@ TEST_CASE("A G-code file and a sliced plate's .gcode.3mf open in the preview, as
     const std::string second = output_path("opened-second.toolpaths");
     REQUIRE(orca::load_gcode(gcode, second, {}, 1, 2, false).toolpaths_written);
     libvgcode::GCodeInputData moved;
-    REQUIRE(orcinus::toolpaths::read_file(second, moved, statistics));
+    REQUIRE(orcinus::toolpaths::read_file(second, moved, statistics, belt));
     CHECK(min_x(moved) == Catch::Approx(min_x(data) + 420.0f).margin(0.01));
 
     // "does not contain valid G-code.": a file without moves has no layers.
@@ -10507,4 +10512,144 @@ TEST_CASE("A collision volume shows on the plate, marks the copies in it and kee
     const orca::PresetSettings area_undone = orca::reset_settings(printer, basic, {"bed_exclude_area"}, {});
     CHECK(setting(area_undone, "bed_exclude_area").value == area);
     CHECK_FALSE(area_undone.dirty);
+}
+
+// The belt printers of OrcaSlicer 2.5 on the Custom vendor's MyBeltPrinter (rotation about X
+// by 45 degrees, G-code axes remapped): a slice raises none of the out-of-bed and over-height
+// errors the machine-frame moves would (GCodeViewer::load_as_gcode(),
+// GLCanvas3D::_set_warning_notification_if_needed()), its toolpaths carry the designed view
+// that lays them back onto the model, the purge prism replaces the wipe tower
+// (ensure_belt_purge_tower()), and the infinite Y axis (belt_printer_infinite_y, on by
+// default and left so by the profile) opens the plate along Y (PartPlate::belt_open_y()).
+TEST_CASE("A belt printer slices without false errors, shows its designed view and makes its purge prism", "[Adapter][Belt]")
+{
+    require_engine();
+    REQUIRE(orca::apply_setup({"Creality K2 Plus", "Generic Belt Printer"}, {"Generic PLA @K2 Plus-all", "Generic PLA @System", "Generic PETG @System"}).status
+            == orca::SceneStatus::success);
+    orca::select_plate(0, 1);
+    const orca::PresetState selected = orca::select_preset(orca::PresetChoice::printer, "MyBeltPrinter 0.4 nozzle");
+    INFO(selected.message);
+    REQUIRE(selected.status == orca::SceneStatus::success);
+    orca::ProfileSelection belt = orca::describe_presets().selection;
+    REQUIRE(belt.printer == "MyBeltPrinter 0.4 nozzle");
+    const std::string plate_dir = (fs::path(device_dir) / "tmp" / "belt").string();
+
+    // The bed's gravity arrow leans with build_plate_tilt_x = 45; the plate is open along Y.
+    const orca::PlateDescription plate = orca::describe_plate(belt, plate_dir);
+    INFO(plate.message);
+    REQUIRE(plate.status == orca::SceneStatus::success);
+    CHECK(plate.belt_open_y);
+    REQUIRE(plate.gravity_up.size() == 3);
+    CHECK(plate.gravity_up[0] == Catch::Approx(0.0).margin(1e-6));
+    CHECK(plate.gravity_up[1] == Catch::Approx(std::sqrt(0.5)));
+    CHECK(plate.gravity_up[2] == Catch::Approx(std::sqrt(0.5)));
+
+    // The 20 mm calibration cube in the middle of the 350 x 350 bed.
+    const orca::ModelInspection cube = orca::inspect_model({}, belt, output_path("belt-cube.mesh"), {});
+    INFO(cube.message);
+    REQUIRE(cube.status == orca::SceneStatus::success);
+    const auto at = [&cube](const double x, const double y) {
+        std::vector<double> placement = matrix_of(cube);
+        placement[12] = x;
+        placement[13] = y;
+        return placement;
+    };
+    const std::string output = output_path("belt-cube.gcode");
+    const std::string toolpaths = output_path("belt-cube.toolpaths");
+    const orca::SliceResult sliced = orca::slice("belt-cube", plate_of({}, at(175.0, 175.0)), output, toolpaths, belt, {}, nullptr);
+    INFO(sliced.message);
+    REQUIRE(sliced.status == orca::SliceStatus::success);
+    for (const orca::SliceNotice& notice : sliced.notices) {
+        for (const orca::UiText& text : notice.text) {
+            INFO(text.msgid);
+            CHECK(text.msgid != "A G-code path goes beyond the max print height.");
+            CHECK(text.msgid != "A G-code path goes beyond the plate boundaries.");
+        }
+    }
+
+    // The toolpaths keep the machine-frame moves and carry the belt view: the designed view's
+    // back-transform lays the cube's walls back onto the cube, and the layers are told by their print Z.
+    REQUIRE(sliced.toolpaths_written);
+    libvgcode::GCodeInputData data;
+    orcinus::toolpaths::Statistics statistics;
+    orcinus::toolpaths::Belt view;
+    REQUIRE(orcinus::toolpaths::read_file(toolpaths, data, statistics, view));
+    CHECK(view.enabled);
+    CHECK(view.angle == Catch::Approx(45.0f));
+    REQUIRE(view.designed);
+    REQUIRE_FALSE(view.layer_zs.empty());
+    const std::array<double, 16>& m = view.transform;
+    std::array<double, 3> low{1e9, 1e9, 1e9};
+    std::array<double, 3> high{-1e9, -1e9, -1e9};
+    for (const libvgcode::PathVertex& vertex : data.vertices) {
+        if (vertex.type != libvgcode::EMoveType::Extrude || vertex.layer_id < 1 ||
+            (vertex.role != libvgcode::EGCodeExtrusionRole::ExternalPerimeter && vertex.role != libvgcode::EGCodeExtrusionRole::Perimeter)) {
+            continue;
+        }
+        for (std::size_t row = 0; row < 3; ++row) {
+            const double value = m[row] * vertex.position[0] + m[4 + row] * vertex.position[1] + m[8 + row] * vertex.position[2] + m[12 + row];
+            low[row] = std::min(low[row], value);
+            high[row] = std::max(high[row], value);
+        }
+    }
+    INFO("designed walls " << low[0] << ", " << low[1] << ", " << low[2] << " .. " << high[0] << ", " << high[1] << ", " << high[2]);
+    CHECK(low[0] == Catch::Approx(165.0).margin(1.5));
+    CHECK(low[1] == Catch::Approx(165.0).margin(1.5));
+    CHECK(high[0] == Catch::Approx(185.0).margin(1.5));
+    CHECK(high[1] == Catch::Approx(185.0).margin(1.5));
+    CHECK(high[2] == Catch::Approx(20.0).margin(1.5));
+
+    // Two cubes of two filaments with the belt purge tower on: no classic wipe tower, but a prism
+    // flush with the bed's far X edge, and the print no longer misses its purge tower object.
+    // The second filament joins the plate first (Sidebar::add_custom_filament()): a selection
+    // of other filaments is selected anew, which would drop the printer's unsaved change.
+    const orca::PresetState added = orca::add_filament({}, "Generic PETG @System");
+    INFO(added.message);
+    REQUIRE(added.status == orca::SceneStatus::success);
+    const std::string multimaterial = "Multimaterial";
+    const orca::PresetSettings purge = orca::change_setting(orca::PresetKind::printer, multimaterial, "enable_belt_purge_tower", "1", {});
+    INFO(purge.message);
+    REQUIRE(purge.status == orca::SceneStatus::success);
+    REQUIRE(purge.dirty);
+    belt = orca::describe_presets().selection;
+    REQUIRE(belt.filaments == std::vector<std::string>{"Generic PLA @System", "Generic PETG @System"});
+    std::vector<orca::PlateObject> two = plate_of({}, at(150.0, 175.0));
+    std::vector<orca::PlateObject> second = plate_of({}, at(200.0, 175.0));
+    second.front().settings.keys = {"extruder"};
+    second.front().settings.values = {"2"};
+    two.push_back(second.front());
+    const orca::WipeTowerState tower = orca::describe_wipe_tower(two, belt, {});
+    INFO(tower.message);
+    REQUIRE(tower.status == orca::SceneStatus::success);
+    CHECK_FALSE(tower.shown);
+    REQUIRE(tower.belt_purge_tower.size() == 6);
+    CHECK(tower.belt_purge_tower[3] == Catch::Approx(349.0).margin(0.01));
+    CHECK(tower.belt_purge_tower[2] == Catch::Approx(0.0).margin(0.01));
+    CHECK(tower.belt_purge_tower[5] >= 8.0 - 0.01);
+    CHECK(tower.belt_purge_tower[1] >= -0.01);
+    CHECK(tower.belt_purge_tower[4] <= 349.0 + 0.01);
+    const orca::PlateValidation validated = orca::validate_plate(two, belt, {});
+    REQUIRE(validated.read);
+    for (const orca::ValidationMessage& warning : validated.warnings) {
+        CHECK(warning.option != "enable_belt_purge_tower");
+    }
+
+    // The second cube past the plate's far Y edge stands on the plate open along Y, so it
+    // counts for the prism; with the infinite Y axis off it lies across the plate's edge, no
+    // longer wholly on the plate, which leaves one filament and no prism.
+    std::vector<orca::PlateObject> beyond = plate_of({}, at(150.0, 175.0));
+    std::vector<orca::PlateObject> far = plate_of({}, at(200.0, 345.0));
+    far.front().settings = second.front().settings;
+    beyond.push_back(far.front());
+    CHECK(orca::describe_wipe_tower(beyond, belt, {}).belt_purge_tower.size() == 6);
+    const orca::PresetSettings closed = orca::change_setting(orca::PresetKind::printer, "Basic information", "belt_printer_infinite_y", "0", {});
+    INFO(closed.message);
+    REQUIRE(closed.status == orca::SceneStatus::success);
+    belt = orca::describe_presets().selection;
+    CHECK_FALSE(orca::describe_plate(belt, plate_dir).belt_open_y);
+    CHECK(orca::describe_wipe_tower(beyond, belt, {}).belt_purge_tower.empty());
+
+    CHECK_FALSE(orca::reset_settings(orca::PresetKind::printer, "Basic information", {}, {}).dirty);
+    CHECK_FALSE(orca::reset_settings(orca::PresetKind::printer, multimaterial, {}, {}).dirty);
+    REQUIRE(orca::remove_filament(1).status == orca::SceneStatus::success);
 }

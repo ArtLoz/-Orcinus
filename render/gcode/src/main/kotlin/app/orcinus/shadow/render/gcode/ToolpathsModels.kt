@@ -67,6 +67,19 @@ data class ToolpathsDisplay(
     val dimBrightness: Int = 40,
 )
 
+/**
+ * GCodeViewer's belt view of a belt printer's G-code (is_belt_view()): the
+ * belt's tilt, whether the toolpaths show in the designed (upright) view, the
+ * tool marker's axis there (Marker::set_nozzle_axis()), and the print Z of
+ * every layer (m_belt_layer_zs).
+ */
+data class ToolpathsBelt(
+    val angle: Float,
+    val designedShown: Boolean,
+    val nozzleAxis: Vector3,
+    val layerZs: List<Float>,
+)
+
 /** libvgcode::EGCodeExtrusionRole, in its order. */
 enum class ToolpathsRole {
     None,

@@ -124,6 +124,7 @@ class KeyboardShortcutsTest {
         assertEquals(ShortcutAction.MovesTo(end = true), resolve(key(ShortcutKey.END), preview))
         assertEquals(ShortcutAction.ToggleOneLayer, resolve(key(ShortcutKey.L), preview))
         assertEquals(ShortcutAction.GoToLayer, resolve(key(ShortcutKey.G, shift = true), preview))
+        assertEquals(ShortcutAction.ToggleBeltRawGcode, resolve(key(ShortcutKey.B), preview))
     }
 
     @Test

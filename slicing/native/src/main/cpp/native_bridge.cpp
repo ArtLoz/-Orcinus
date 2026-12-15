@@ -1653,7 +1653,7 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_describeWipeTower(
         filaments.push_back(static_cast<double>(filament));
     }
     const jclass result_class = env->FindClass("app/orcinus/shadow/slicing/nativebridge/NativeWipeTower");
-    const jmethodID constructor = env->GetMethodID(result_class, "<init>", "(JLjava/lang/String;ZDDDDDDD[DZZZZ)V");
+    const jmethodID constructor = env->GetMethodID(result_class, "<init>", "(JLjava/lang/String;ZDDDDDDD[DZZZZ[D)V");
     return env->NewObject(
         result_class,
         constructor,
@@ -1671,7 +1671,8 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_describeWipeTower(
         tower.prime_tower ? JNI_TRUE : JNI_FALSE,
         tower.flush_into_infill ? JNI_TRUE : JNI_FALSE,
         tower.flush_into_objects ? JNI_TRUE : JNI_FALSE,
-        tower.flush_into_support ? JNI_TRUE : JNI_FALSE
+        tower.flush_into_support ? JNI_TRUE : JNI_FALSE,
+        to_java(env, tower.belt_purge_tower.data(), tower.belt_purge_tower.size())
     );
 }
 
@@ -2022,7 +2023,7 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_describePlate(
         "(JLjava/lang/String;[DD[F[F[F[FLjava/lang/String;Ljava/lang/String;Ljava/lang/String;I[DLjava/lang/String;ZZ[I[Ljava/lang/String;[D[Ljava/lang/String;"
         "[Ljava/lang/String;[I[I[FI"
         "[Ljava/lang/String;[I[F[I[I[F[Ljava/lang/String;[I[D"
-        "[I[D[I[F[F)V"
+        "[I[D[I[F[FZ[D)V"
     );
     const double circle[3] = {plate.circle_center_x, plate.circle_center_y, plate.circle_radius};
     const jintArray logo_kinds = env->NewIntArray(static_cast<jsize>(plate.logo_kinds.size()));
@@ -2070,7 +2071,9 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_describePlate(
         to_java(env, plate.exclusion_volume_ranges.data(), plate.exclusion_volume_ranges.size()),
         to_java_ints(env, std::vector<int>(plate.exclusion_volume_counts.begin(), plate.exclusion_volume_counts.end())),
         to_java(env, plate.exclusion_volume_points),
-        to_java(env, plate.exclusion_extruder_colors)
+        to_java(env, plate.exclusion_extruder_colors),
+        plate.belt_open_y ? JNI_TRUE : JNI_FALSE,
+        to_java(env, plate.gravity_up.data(), plate.gravity_up.size())
     );
 }
 

@@ -1369,6 +1369,9 @@ orcinus::toolpaths::Statistics toolpaths_statistics(const Slic3r::GCodeProcessor
 // from the G-code processor's moves, with the filament colours as the tool
 // colours and as the colour print colours, which Plater::get_colors_for_color_print()
 // extends only with colour changes the app does not have, and the legend's figures.
+// Of belt G-code the moves stay in the machine frame and the file carries the
+// designed view's back-transform (GCodeViewer::load_as_gcode()), which the preview
+// applies unless it shows the raw G-code.
 bool write_toolpaths(
     const Slic3r::GCodeProcessorResult& gcode_result,
     const Slic3r::Print& print,
@@ -1383,8 +1386,18 @@ bool write_toolpaths(
     // convert() takes the viewer it converts for, but reads nothing from it.
     const libvgcode::Viewer viewer;
     const libvgcode::GCodeInputData data = libvgcode::convert(gcode_result, tool_colors, tool_colors, viewer);
+    const detail::BeltView belt_view = detail::belt_view(gcode_result, print);
+    orcinus::toolpaths::Belt belt;
+    belt.enabled = belt_view.enabled;
+    belt.angle = belt_view.angle;
+    belt.designed = belt_view.designed;
+    std::copy(belt_view.transform.data(), belt_view.transform.data() + 16, belt.transform.begin());
+    for (int axis = 0; axis < 3; ++axis) {
+        belt.nozzle_axis[std::size_t(axis)] = float(belt_view.nozzle_axis[axis]);
+    }
+    belt.layer_zs = belt_view.layer_zs;
     const std::string temporary_path = path + ".part";
-    if (!orcinus::toolpaths::write_file(temporary_path, data, toolpaths_statistics(gcode_result, print.print_statistics()))) {
+    if (!orcinus::toolpaths::write_file(temporary_path, data, toolpaths_statistics(gcode_result, print.print_statistics()), belt)) {
         remove_file(temporary_path);
         return false;
     }
@@ -2048,6 +2061,10 @@ std::pair<std::int32_t, std::int32_t> plate_copy_of(const Slic3r::Model& model, 
         if (candidate.id() != object) {
             continue;
         }
+        // The belt purge prism the engine adds after the plate's objects is none of the app's.
+        if (detail::is_belt_purge_prism(candidate) && index + 1 == model.objects.size()) {
+            return {-1, -1};
+        }
         for (std::size_t copy = 0; copy < candidate.instances.size(); ++copy) {
             if (candidate.instances[copy]->id() == instance) {
                 return {std::int32_t(index), std::int32_t(copy)};
@@ -2090,7 +2107,8 @@ UiText ui_text(const std::string& msgid, std::vector<std::string> args = {})
 }
 
 // The warnings the plate's print holds, then GLCanvas3D::_update_slice_error_status()
-// of its G-code (GCodeViewer::load_as_gcode()'s judgement of the paths).
+// of its G-code (GCodeViewer::load_as_gcode()'s judgement of the paths). Belt
+// G-code is judged as the preview opens it, in its designed view.
 void add_slice_notices(const Slic3r::Print& print, const Slic3r::Model& model, const Slic3r::GCodeProcessorResult& result,
                        const Slic3r::BuildVolume& build_volume, std::vector<SliceNotice>& notices)
 {
@@ -2111,26 +2129,47 @@ void add_slice_notices(const Slic3r::Print& print, const Slic3r::Model& model, c
         return move.type == Slic3r::EMoveType::Extrude && move.extrusion_role != Slic3r::erCustom && move.extrusion_role != Slic3r::erNone &&
                move.width != 0.f && move.height != 0.f;
     };
+    // The designed view's paths are the moves back-transformed (libvgcode::convert()
+    // with belt_xform), and its layers' heights their print Z (m_belt_layer_zs).
+    const detail::BeltView belt = detail::belt_view(result, print);
     Slic3r::BoundingBoxf3 paths_bbox;
     std::vector<float> layer_zs;
     for (const Slic3r::GCodeProcessorResult::MoveVertex& move : result.moves) {
         if (!extrusion(move)) {
             continue;
         }
-        paths_bbox.merge(move.position.cast<double>());
+        paths_bbox.merge(belt.designed ? Slic3r::Vec3d(belt.transform * move.position.cast<double>()) : move.position.cast<double>());
         layer_zs.push_back(move.position.z());
     }
     if (layer_zs.empty()) {
         return;
     }
-    std::sort(layer_zs.begin(), layer_zs.end());
-    layer_zs.erase(std::unique(layer_zs.begin(), layer_zs.end(), [](const float a, const float b) { return std::abs(a - b) < 1e-4f; }), layer_zs.end());
-    const bool contained_in_bed = build_volume.all_paths_inside(result, paths_bbox);
+    if (belt.belt && !belt.layer_zs.empty()) {
+        layer_zs = belt.layer_zs;
+    } else {
+        std::sort(layer_zs.begin(), layer_zs.end());
+        layer_zs.erase(std::unique(layer_zs.begin(), layer_zs.end(), [](const float a, const float b) { return std::abs(a - b) < 1e-4f; }), layer_zs.end());
+    }
+    bool contained_in_bed = false;
+    if (belt.belt) {
+        // The moves are machine-frame coordinates (Z is belt travel), so the per-move
+        // test inside all_paths_inside() can never pass on a belt. Judge the
+        // back-transformed box instead, with room for the designed view's min-corner
+        // anchor, which is only accurate to a fraction of a millimetre.
+        Slic3r::BoundingBoxf3 bed = build_volume.bounding_volume();
+        bed.offset(1.);
+        contained_in_bed = !paths_bbox.defined || (bed.contains(paths_bbox.min) && bed.contains(paths_bbox.max));
+    } else {
+        contained_in_bed = build_volume.all_paths_inside(result, paths_bbox);
+    }
     const double top = layer_zs.back();
     const double max_print_height = result.printable_height;
 
     // _set_warning_notification(): EWarning::ToolHeightOutside and ToolpathOutside.
-    if (top - max_print_height >= 1e-6) {
+    // Belt printer with active post-gcode machine-frame transform: layer Z values
+    // live in the machine frame, not the build-volume frame, so the comparison
+    // against printable_height is meaningless. Suppress the warning entirely.
+    if (!result.machine_frame_transform_active && top - max_print_height >= 1e-6) {
         SliceNotice& notice = notices.emplace_back();
         notice.level = SliceNoticeLevel::error;
         notice.text.push_back(ui_text("A G-code path goes beyond the max print height."));
@@ -2453,6 +2492,9 @@ SliceResult slice(
             return failure(SliceStatus::model_read_failed, message);
         }
         keep_models_of(objects);
+        // Plater::priv::update_background_process(): ensure_belt_purge_tower() gives a
+        // belt printer's plate its purge prism before the print is applied.
+        detail::ensure_belt_purge_tower(model, engine().bundle->full_config(), plate_origin_of(config));
         if (std::string outside; !check_print_volume(model, config, outside)) {
             return failure(SliceStatus::invalid_print, outside);
         }
@@ -2771,6 +2813,9 @@ PlateValidation validate_plate(
                 copy_ids.push_back(id);
             }
         }
+        // ensure_belt_purge_tower(): the belt purge prism the plate is sliced with, an
+        // object of the engine's own that none of the app's stands for.
+        detail::ensure_belt_purge_tower(model, engine().bundle->full_config(), plate_origin_of(config));
         // update_print_volume_state(), then BackgroundSlicingProcess::apply() of the current plate.
         model.update_print_volume_state(build_volume_of(config));
         Slic3r::Print print;
@@ -2795,6 +2840,13 @@ PlateValidation validate_plate(
             Slic3r::DynamicPrintConfig plate_config = base_config;
             plate_config.apply(detail::model_config(plate_settings), true);
             detail::check_exclusion_volumes(model, base_config, plate_config, plate_settings, result);
+            // The belt purge prism the engine added after the plate's objects is none the app can mark.
+            for (std::size_t index = result.exclusion_colliding_objects.size(); index-- > 0;) {
+                if (std::size_t(result.exclusion_colliding_objects[index]) >= objects.size()) {
+                    result.exclusion_colliding_objects.erase(result.exclusion_colliding_objects.begin() + std::ptrdiff_t(index));
+                    result.exclusion_colliding_instances.erase(result.exclusion_colliding_instances.begin() + std::ptrdiff_t(index));
+                }
+            }
         }
         for (const Slic3r::PrintObject* print_object : print.objects()) {
             const auto found = objects.find(print_object->model_object()->id().id);
@@ -3024,6 +3076,12 @@ PlateDescription describe_plate(const ProfileSelection& profiles, const std::str
         detail::describe_imex_carriages(shape, result);
         // PartPlate::update_exclusion_volume_preview_models() of the toolhead collision volumes.
         detail::describe_exclusion_volumes(config, result);
+        result.belt_open_y = detail::belt_open_y(config);
+        // build_plate_tilt_{x,y} are kept in sync with the belt tilt (see TabPrinter), so
+        // reading them here covers both belt and non-belt tilted printers.
+        if (const Slic3r::Vec3d up_dir = detail::build_plate_tilt_up_direction(config); up_dir != Slic3r::Vec3d::UnitZ()) {
+            result.gravity_up = {up_dir.x(), up_dir.y(), up_dir.z()};
+        }
 
         // PartPlate::calc_gridlines()
         const Slic3r::BoundingBox plate_box = print_polygon.contour.bounding_box();
@@ -3567,6 +3625,7 @@ Slic3r::arrangement::ArrangeParams init_arrange_params(Slic3r::Model& model, con
     params.min_obj_distance = scaled(settings.distance);
     // _render_arrange_menu(): no alignment to the Y axis while rotation is allowed.
     params.align_to_y_axis = settings.align_to_y_axis && !settings.enable_rotation;
+    detail::set_belt_arrange_params(params, print_config);
     if (params.is_seq_print) {
         params.bed_shrink_x = BED_SHRINK_SEQ_PRINT;
         params.bed_shrink_y = BED_SHRINK_SEQ_PRINT;
@@ -3746,6 +3805,11 @@ void add_wipe_towers(
 {
     using namespace Slic3r;
     if (plate_settings.empty() || !config.opt_bool("enable_prime_tower") || params.is_seq_print) {
+        return;
+    }
+    // Belt printers have no classic wipe tower; purging goes into the belt purge
+    // prism, whose strip prepare_belt_regions() reserves.
+    if (params.is_belt) {
         return;
     }
     bool need_wipe_tower = false;
@@ -3941,6 +4005,8 @@ std::optional<int> arrange_plates(
         add_wipe_towers(unselected, selected, model, config, params, plate_settings, locked, plates);
     }
     add_exclude_areas(unselected, config, only_on_plate ? current + 1 : MAX_NUM_PLATES, 0.0f);
+    // prepare_belt_regions(): the strips a belt keeps free on every plate.
+    detail::add_belt_regions(unselected, selected, config, params, only_on_plate ? current + 1 : MAX_NUM_PLATES);
     // check_unprintable(): nothing without area or above the build height is
     // arranged, and an object without area is told of.
     for (auto it = selected.begin(); it != selected.end();) {
