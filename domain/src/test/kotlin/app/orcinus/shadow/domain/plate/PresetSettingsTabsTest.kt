@@ -281,6 +281,53 @@ class PresetSettingsTabsTest {
     }
 
     @Test
+    fun `the tabs the bed's presets describe again inside a request leave the next request free to run`() {
+        val repository = FakeRepository(READY)
+        val printer = STANDARD.copy(kind = PresetKind.PRINTER, preset = "printer", label = "printer")
+        val volumes = SettingState("bed_exclude_volumes", "bed_exclude_volumes", "", modified = false, system = true, enabled = true, visible = true)
+        val edited = printer.copy(
+            label = "* printer",
+            dirty = true,
+            settings = listOf(volumes.copy(value = "0..40;10x0,90x0,90x80,10x80", modified = true, system = false)),
+        )
+        val editor = FakeEditor { call ->
+            when {
+                call.kind != PresetKind.PRINTER -> PresetSettingsOutcome.Success(STANDARD.copy(kind = call.kind), emptyList())
+                call.request is SettingsRequest.Change -> PresetSettingsOutcome.Success(edited, emptyList())
+                call.request is SettingsRequest.Reset -> PresetSettingsOutcome.Success(printer.copy(settings = listOf(volumes)), emptyList())
+                else -> PresetSettingsOutcome.Success(printer.copy(settings = listOf(volumes)), emptyList())
+            }
+        }
+        lateinit var tabs: PresetSettingsTabs
+        // PlatePresets.apply() ends by describing the open tabs again (refresh()).
+        tabs = PresetSettingsTabs(editor, FakePresetManager(), NO_FLUSH_UPDATES, repository, scope) {
+            PresetsApplier { _, _ -> tabs.refresh() }
+        }
+        runSuspend { tabs.refresh() }
+        val printerTab = { repository.state.value.settingsTabs.getValue(PresetKind.PRINTER) }
+
+        // A collision volume, which builds the bed anew.
+        tabs.request(PresetKind.PRINTER, SettingsRequest.Change("bed_exclude_volumes", "0..40;10x0,90x0,90x80,10x80"))
+        assertEquals(SettingsRequest.Describe, editor.requests.last().request)
+        assertFalse(printerTab().changing)
+        editor.requests.clear()
+
+        // The field's undo button: the reset runs, and the tab shows the saved value.
+        tabs.request(PresetKind.PRINTER, SettingsRequest.Reset(listOf("bed_exclude_volumes")))
+        assertEquals(SettingsRequest.Reset(listOf("bed_exclude_volumes")), editor.requests.firstOrNull()?.request)
+        assertEquals(listOf(volumes), printerTab().settings?.settings)
+        assertFalse(printerTab().changing)
+
+        // ... and the preset's, after the same change again.
+        tabs.request(PresetKind.PRINTER, SettingsRequest.Change("bed_exclude_volumes", "0..40;10x0,90x0,90x80,10x80"))
+        editor.requests.clear()
+        tabs.request(PresetKind.PRINTER, SettingsRequest.Reset(emptyList()))
+        assertEquals(SettingsRequest.Reset(emptyList()), editor.requests.firstOrNull()?.request)
+        assertEquals(listOf(volumes), printerTab().settings?.settings)
+        assertFalse(printerTab().settings!!.dirty)
+    }
+
+    @Test
     fun `requests carry the page the tab shows, and the page follows the one the engine toggled`() {
         val repository = FakeRepository(READY)
         val editor = FakeEditor { call -> PresetSettingsOutcome.Success(STANDARD.copy(activePage = call.page), emptyList()) }
