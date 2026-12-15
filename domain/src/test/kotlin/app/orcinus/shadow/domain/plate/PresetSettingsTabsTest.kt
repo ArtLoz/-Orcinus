@@ -284,18 +284,18 @@ class PresetSettingsTabsTest {
     fun `the tabs the bed's presets describe again inside a request leave the next request free to run`() {
         val repository = FakeRepository(READY)
         val printer = STANDARD.copy(kind = PresetKind.PRINTER, preset = "printer", label = "printer")
-        val volumes = SettingState("bed_exclude_volumes", "bed_exclude_volumes", "", modified = false, system = true, enabled = true, visible = true)
+        val area = SettingState("bed_exclude_area", "bed_exclude_area", "", modified = false, system = true, enabled = true, visible = true)
         val edited = printer.copy(
             label = "* printer",
             dirty = true,
-            settings = listOf(volumes.copy(value = "0..40;10x0,90x0,90x80,10x80", modified = true, system = false)),
+            settings = listOf(area.copy(value = "0x0,10x0,10x10,0x10", modified = true, system = false)),
         )
         val editor = FakeEditor { call ->
             when {
                 call.kind != PresetKind.PRINTER -> PresetSettingsOutcome.Success(STANDARD.copy(kind = call.kind), emptyList())
                 call.request is SettingsRequest.Change -> PresetSettingsOutcome.Success(edited, emptyList())
-                call.request is SettingsRequest.Reset -> PresetSettingsOutcome.Success(printer.copy(settings = listOf(volumes)), emptyList())
-                else -> PresetSettingsOutcome.Success(printer.copy(settings = listOf(volumes)), emptyList())
+                call.request is SettingsRequest.Reset -> PresetSettingsOutcome.Success(printer.copy(settings = listOf(area)), emptyList())
+                else -> PresetSettingsOutcome.Success(printer.copy(settings = listOf(area)), emptyList())
             }
         }
         lateinit var tabs: PresetSettingsTabs
@@ -306,24 +306,24 @@ class PresetSettingsTabsTest {
         runSuspend { tabs.refresh() }
         val printerTab = { repository.state.value.settingsTabs.getValue(PresetKind.PRINTER) }
 
-        // A collision volume, which builds the bed anew.
-        tabs.request(PresetKind.PRINTER, SettingsRequest.Change("bed_exclude_volumes", "0..40;10x0,90x0,90x80,10x80"))
+        // An excluded bed area, which builds the bed anew.
+        tabs.request(PresetKind.PRINTER, SettingsRequest.Change("bed_exclude_area", "0x0,10x0,10x10,0x10"))
         assertEquals(SettingsRequest.Describe, editor.requests.last().request)
         assertFalse(printerTab().changing)
         editor.requests.clear()
 
         // The field's undo button: the reset runs, and the tab shows the saved value.
-        tabs.request(PresetKind.PRINTER, SettingsRequest.Reset(listOf("bed_exclude_volumes")))
-        assertEquals(SettingsRequest.Reset(listOf("bed_exclude_volumes")), editor.requests.firstOrNull()?.request)
-        assertEquals(listOf(volumes), printerTab().settings?.settings)
+        tabs.request(PresetKind.PRINTER, SettingsRequest.Reset(listOf("bed_exclude_area")))
+        assertEquals(SettingsRequest.Reset(listOf("bed_exclude_area")), editor.requests.firstOrNull()?.request)
+        assertEquals(listOf(area), printerTab().settings?.settings)
         assertFalse(printerTab().changing)
 
         // ... and the preset's, after the same change again.
-        tabs.request(PresetKind.PRINTER, SettingsRequest.Change("bed_exclude_volumes", "0..40;10x0,90x0,90x80,10x80"))
+        tabs.request(PresetKind.PRINTER, SettingsRequest.Change("bed_exclude_area", "0x0,10x0,10x10,0x10"))
         editor.requests.clear()
         tabs.request(PresetKind.PRINTER, SettingsRequest.Reset(emptyList()))
         assertEquals(SettingsRequest.Reset(emptyList()), editor.requests.firstOrNull()?.request)
-        assertEquals(listOf(volumes), printerTab().settings?.settings)
+        assertEquals(listOf(area), printerTab().settings?.settings)
         assertFalse(printerTab().settings!!.dirty)
     }
 
