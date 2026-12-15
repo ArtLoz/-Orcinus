@@ -1144,6 +1144,8 @@ internal fun PrepareScreen(
                 // GLCanvas3D::_render_imex_ghosts() of the current plate, whose tap is the ghost's click.
                 imexGhosts = state.imexGhosts?.takeIf { state.assemblyView == null },
                 onImexGhostTap = { head -> tappedGhost = head },
+                // PartPlate::render_exclusion_volume_previews(), whole with Plater::are_collision_volumes_shown().
+                exclusion = state.exclusion.copy(showAll = canvas.collisionVolumes),
                 orbitSpeed = canvas.orbitSpeed,
                 freeCamera = canvas.freeCamera,
                 zoomToFingers = canvas.zoomToMouse,

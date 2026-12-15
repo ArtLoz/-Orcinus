@@ -46,4 +46,14 @@ parcelable PlateDescriptionParcel {
     @nullable String[] imexGhostModes;
     @nullable int[] imexGhostHeads;
     @nullable double[] imexGhostTransforms;
+    /**
+     * The collision volumes: each one's extruder, z range (two values) and the
+     * corner counts of its outline, cap, ribbon and owner border; the corners,
+     * x and y; and every extruder's border colour, r, g, b, a.
+     */
+    @nullable int[] exclusionVolumeExtruders;
+    @nullable double[] exclusionVolumeRanges;
+    @nullable int[] exclusionVolumeCounts;
+    @nullable double[] exclusionVolumePoints;
+    @nullable float[] exclusionColors;
 }

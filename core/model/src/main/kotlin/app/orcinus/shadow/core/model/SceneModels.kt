@@ -346,6 +346,18 @@ data class PlateGeometry(
     val imexMarkerPlans: List<ImexMarkerPlan> = emptyList(),
     /** PartPlate::calc_imex_ghosts()' secondary heads of every mode, which the copies of a plate in it are ghosted for. */
     val imexGhostHeads: List<ImexGhostHead> = emptyList(),
+    /**
+     * PartPlate::update_exclusion_volume_preview_models() of the printer's
+     * toolhead collision volumes on a plate: every extruder's, but the first's
+     * alone in the Shared mode; none for a printer without them.
+     */
+    val exclusionVolumes: List<ExclusionVolume> = emptyList(),
+    /**
+     * The colour of every extruder's [ExclusionVolume.ownerBorder]
+     * (preview_colors) with the project's filament map; empty while the
+     * nozzles do not own their volumes.
+     */
+    val exclusionColors: List<ColorRgba> = emptyList(),
 )
 
 /**
@@ -730,6 +742,27 @@ data class PlateValidation(
      * the warning badge on its mode icon shows.
      */
     val imexConflict: Boolean = false,
+    /**
+     * PartPlate::max_broad_phase_intersecting_object_height() of every plate,
+     * by its index: the top of the tallest printable copy whose outline meets
+     * a footprint of the bed's excluded regions, up to which the prisms of its
+     * collision volumes rise (0 for none).
+     */
+    val exclusionHeights: List<Double> = emptyList(),
+    /**
+     * The parts of the copies inside an excluded region that applies to them
+     * (PartPlate::m_exclusion_volume_intersection_triangles of every plate),
+     * as triangles in the scene's coordinates, which the 3D view draws red.
+     */
+    val exclusionIntersections: List<Vector3> = emptyList(),
+    /**
+     * GLVolumeCollection::check_outside_state() on a printer with one
+     * extruder: the copies of the current plate a collision volume turns
+     * Colliding, as a copy across the plate's boundary is.
+     */
+    val exclusionColliding: List<CopyIndex> = emptyList(),
+    /** [PlateGeometry.exclusionColors] with the current plate's own filament map. */
+    val exclusionColors: List<ColorRgba> = emptyList(),
 )
 
 /**

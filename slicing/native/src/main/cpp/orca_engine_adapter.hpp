@@ -658,6 +658,24 @@ struct PlateDescription {
     std::vector<std::string> imex_ghost_modes;
     std::vector<std::int32_t> imex_ghost_heads;
     std::vector<double> imex_ghost_transforms;
+    // PartPlate::update_exclusion_volume_preview_models() of the printer's
+    // toolhead collision volumes (bed_exclude_volumes, extruder_bed_exclude_volumes)
+    // on a plate at the origin, one entry per collision region the preview
+    // draws (every extruder's but in the Shared mode, the first's alone): the
+    // extruder it belongs to; its z range, from 0 when it has none; and four
+    // corner counts with their corners (x, y) one after another in
+    // exclusion_volume_points: the footprint's outline (counter-clockwise),
+    // its triangles (the floor of a volume from the bed, the prism's cap),
+    // the 1.6 mm border ribbon of a volume above the bed, and the 0.55 mm
+    // border in its extruder's colour while the nozzles own their volumes
+    // (show_nozzle_ownership); none for a printer without collision volumes.
+    std::vector<std::int32_t> exclusion_volume_extruders;
+    std::vector<double> exclusion_volume_ranges;
+    std::vector<std::int32_t> exclusion_volume_counts;
+    std::vector<float> exclusion_volume_points;
+    // ... and the colour of every extruder's border, r, g, b, a each:
+    // preview_colors of the project's filament map, decoded, or the fallback.
+    std::vector<float> exclusion_extruder_colors;
 };
 
 // What a zone of PartPlate::render_imex_zones() is: a secondary tool's copy
@@ -1078,6 +1096,26 @@ struct PlateValidation {
     // parallel IDEX/IQEX mode with filaments Print::validate() refuses there,
     // which the warning badge on the plate's mode icon shows.
     bool imex_conflict{false};
+    // PartPlate::max_broad_phase_intersecting_object_height() of every plate,
+    // by its index: the top of the tallest printable copy on it whose outline
+    // meets a footprint of the bed's excluded regions, up to which the
+    // preview's prisms of its collision volumes rise (0 for none).
+    std::vector<double> exclusion_heights;
+    // PartPlate::m_exclusion_volume_intersection_triangles of every plate:
+    // the parts of the copies inside an excluded region that applies to them
+    // (ModelInstance::intersects_bed_exclude_region()), as triangles, x, y and
+    // z of every corner in the scene's coordinates.
+    std::vector<float> exclusion_intersections;
+    // GLVolumeCollection::check_outside_state() on a printer with one
+    // extruder: the copies of the current plate inside the build volume that
+    // meet a collision volume, which turns them Colliding as a copy across the
+    // plate's boundary is; their object's index and the copy's.
+    std::vector<std::int32_t> exclusion_colliding_objects;
+    std::vector<std::int32_t> exclusion_colliding_instances;
+    // The colour of every extruder's collision volume border on the current
+    // plate (PartPlate::update_exclusion_volume_preview_models()'s
+    // preview_colors of its filament map), r, g, b, a each.
+    std::vector<float> exclusion_extruder_colors;
 };
 
 // What a warning of the plate's filaments is about: EWarning::MixUsePLAAndPETG,

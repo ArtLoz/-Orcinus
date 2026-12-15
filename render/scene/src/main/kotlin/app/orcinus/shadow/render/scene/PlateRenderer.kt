@@ -244,6 +244,12 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
     /** PartPlate::get_imex_ghost_volumes() of the current plate; null for none. */
     @Volatile
     private var imexGhosts: SceneImexGhosts? = null
+
+    /** The plates' collision volume previews beside their geometry; null for none. */
+    @Volatile
+    private var exclusion: PlateExclusion? = null
+    /** PartPlate::m_exclusion_volume_intersection_triangles of every plate on the GPU, with the triangles they were made of. */
+    private var intersectionArray: Pair<List<*>, GlVertexArray>? = null
     /** Selection::m_box of every bracket drawn in the last frame, by its box and auto drop. */
     private val bracketArrays = HashMap<Pair<Box3, Boolean>, GlVertexArray>()
     private var grabberCone: GlVertexArray? = null
@@ -348,6 +354,10 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
         imexGhosts = ghosts
     }
 
+    fun setExclusion(exclusion: PlateExclusion?) {
+        this.exclusion = exclusion
+    }
+
     /** Frees the layers once the GL thread has ended: the context and its objects went with it. */
     fun releaseLayers() = synchronized(lock) {
         layer?.release()
@@ -388,6 +398,7 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
         shadowMapValid = false
         shadowMapKey = 0L
         clearanceArrays = null
+        intersectionArray = null
         layerTextureId = 0
         layerTextureOf = null
         layerBar = null
@@ -924,6 +935,7 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
             flat.setVec4("uniform_color", exclude[0], exclude[1], exclude[2], exclude[3])
             bed.excludeTriangles.draw()
             imexMode?.let { renderImexZones(flat, bed, it) }
+            renderExclusionVolumePreviews(flat, bed, index, selected)
             GLES30.glDepthMask(true)
         }
 
@@ -1555,6 +1567,12 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
             }
             GLES30.glDisable(GLES30.GL_POLYGON_OFFSET_FILL)
         }
+        // GLCanvas3D::_render(): the collision volumes' intersections after the opaque volumes, as the
+        // bed shows (not under a painting tool), in the 3D view alone.
+        if (!frame.assembly && !frame.platesHidden) {
+            programs?.let { renderExclusionVolumeIntersections(it.flat, frame) }
+            program.use()
+        }
         // The farthest first: sorted by the nearest depth of their boxes in the view.
         val transparent = shown.filter { it.drawnTransparent() }.sortedBy { it.bounds.transformed(frame.view).max.z }
         if (transparent.isNotEmpty()) {
@@ -2109,6 +2127,73 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
 
     private fun lineWidth(width: Float) = width.coerceIn(lineWidthRange[0].coerceAtLeast(1f), lineWidthRange[1].coerceAtLeast(1f))
 
+    /**
+     * PartPlate::render_exclusion_volume_previews() of the plate at [index]:
+     * the floors of the collision volumes from the bed, lighter on the
+     * current plate, the ribbons of those above it, every owned volume's
+     * border in its extruder's colour, and the prisms up to the height of the
+     * copies they meet, or of every volume whole with "Show all collision
+     * volumes"; blended without writing the depth.
+     */
+    private fun renderExclusionVolumePreviews(flat: GlProgram, bed: GpuBed, index: Int, selected: Boolean) {
+        val previews = bed.exclusion ?: return
+        val exclusion = exclusion
+        val floor = if (selected) EXCLUSION_FLOOR_COLOR else EXCLUSION_FLOOR_UNSELECTED_COLOR
+        flat.setVec4("uniform_color", floor[0], floor[1], floor[2], floor[3])
+        previews.floor.draw()
+        flat.setVec4("uniform_color", EXCLUSION_RIBBON_COLOR[0], EXCLUSION_RIBBON_COLOR[1], EXCLUSION_RIBBON_COLOR[2], EXCLUSION_RIBBON_COLOR[3])
+        previews.ribbons.draw()
+        for ((extruder, border) in previews.owners) {
+            val color = exclusion?.colors?.getOrNull(extruder) ?: EXCLUSION_FALLBACK_COLORS[extruder % EXCLUSION_FALLBACK_COLORS.size]
+            flat.setVec4("uniform_color", color.red, color.green, color.blue, color.alpha)
+            border.draw()
+        }
+        // Automatic previews stay limited to nearby objects. The View toggle lets
+        // profile authors inspect the complete configured height on an empty bed.
+        val showAll = exclusion?.showAll == true
+        val height = exclusion?.heights?.getOrNull(index) ?: 0.0
+        if (!showAll && height <= EXCLUSION_EPSILON) return
+        val prisms = bed.exclusionPrisms(if (showAll) null else height) ?: return
+        flat.setVec4("uniform_color", EXCLUSION_PRISM_COLOR[0], EXCLUSION_PRISM_COLOR[1], EXCLUSION_PRISM_COLOR[2], EXCLUSION_PRISM_COLOR[3])
+        prisms.draw()
+    }
+
+    /**
+     * PartPlateList::render_exclusion_volume_intersections(): the parts of the
+     * copies inside the collision volumes in red, blended over the scene's
+     * depth without writing it, pulled in front of the surfaces they lie on.
+     */
+    private fun renderExclusionVolumeIntersections(flat: GlProgram, frame: SceneFrame) {
+        val triangles = exclusion?.intersections?.takeIf { it.isNotEmpty() } ?: return
+        val array = intersectionArray?.takeIf { it.first === triangles }?.second ?: run {
+            intersectionArray?.second?.release()
+            val values = FloatArray(triangles.size * 3)
+            triangles.forEachIndexed { at, corner ->
+                values[at * 3] = corner.x.toFloat()
+                values[at * 3 + 1] = corner.y.toFloat()
+                values[at * 3 + 2] = corner.z.toFloat()
+            }
+            GlVertexArray(GlVertexArray.floatBuffer(values), listOf(GlProgram.POSITION to 3), GLES30.GL_TRIANGLES).also { intersectionArray = triangles to it }
+        }
+        flat.use()
+        flat.setMatrix4("view_model_matrix", frame.view.toFloatArray())
+        flat.setMatrix4("projection_matrix", frame.projection)
+        val culling = GLES30.glIsEnabled(GLES30.GL_CULL_FACE)
+        GLES30.glDisable(GLES30.GL_CULL_FACE)
+        GLES30.glEnable(GLES30.GL_DEPTH_TEST)
+        GLES30.glEnable(GLES30.GL_BLEND)
+        GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+        GLES30.glDepthMask(false)
+        GLES30.glEnable(GLES30.GL_POLYGON_OFFSET_FILL)
+        GLES30.glPolygonOffset(-1f, -1f)
+        flat.setVec4("uniform_color", EXCLUSION_INTERSECTION_COLOR[0], EXCLUSION_INTERSECTION_COLOR[1], EXCLUSION_INTERSECTION_COLOR[2], EXCLUSION_INTERSECTION_COLOR[3])
+        array.draw()
+        GLES30.glDisable(GLES30.GL_POLYGON_OFFSET_FILL)
+        GLES30.glDepthMask(true)
+        GLES30.glDisable(GLES30.GL_BLEND)
+        if (culling) GLES30.glEnable(GLES30.GL_CULL_FACE)
+    }
+
     private class Programs(assets: AssetManager) {
         val flat = GlProgram(assets, "flat")
         val flatClip = GlProgram(assets, "flat_clip")
@@ -2142,6 +2227,9 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
 
     /** A zone of an IDEX/IQEX mode on the GPU. */
     private class GpuImexZone(val mode: String, val kind: ImexZoneKind, val triangles: GlVertexArray)
+
+    /** The collision volume previews of a plate on the GPU (SceneExclusionVolumes). */
+    private class GpuExclusion(val floor: GlVertexArray, val ribbons: GlVertexArray, val owners: List<Pair<Int, GlVertexArray>>)
 
     /** A picture of a Bambu Lab plate on the GPU (PartPlateList::BedTextureInfo::TexturePart). */
     private class GpuLogo(val kind: BedLogoKind, val bedType: String, val texture: GlTexture, val triangles: GlVertexArray)
@@ -2178,6 +2266,32 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
             GpuImexZone(zone.mode, zone.kind, GlVertexArray(zone.triangles, listOf(GlProgram.POSITION to 3), GLES30.GL_TRIANGLES))
         }
 
+        /** PartPlate's collision volume floors, ribbons and nozzle borders. */
+        val exclusion = scene.exclusionVolumes?.let { volumes ->
+            GpuExclusion(
+                GlVertexArray(volumes.floor, listOf(GlProgram.POSITION to 3), GLES30.GL_TRIANGLES),
+                GlVertexArray(volumes.ribbons, listOf(GlProgram.POSITION to 3), GLES30.GL_TRIANGLES),
+                volumes.owners.map { (extruder, triangles) -> extruder to GlVertexArray(triangles, listOf(GlProgram.POSITION to 3), GLES30.GL_TRIANGLES) },
+            )
+        }
+
+        /** PartPlate::m_active_exclusion_volume_prisms, by the height they rise to (null for their full height). */
+        private val prismArrays = LinkedHashMap<Double?, GlVertexArray?>()
+
+        fun exclusionPrisms(height: Double?): GlVertexArray? {
+            val volumes = scene.exclusionVolumes?.volumes ?: return null
+            if (prismArrays.containsKey(height)) return prismArrays[height]
+            // A few plates' heights at a time: the oldest go first.
+            while (prismArrays.size >= MAX_PRISM_ARRAYS) {
+                val oldest = prismArrays.keys.first()
+                prismArrays.remove(oldest)?.release()
+            }
+            val triangles = ExclusionPrisms.triangles(volumes, height)
+            return triangles.takeIf { it.isNotEmpty() }
+                ?.let { GlVertexArray(GlVertexArray.floatBuffer(it), listOf(GlProgram.POSITION to 3), GLES30.GL_TRIANGLES) }
+                .also { prismArrays[height] = it }
+        }
+
         /** PartPlate's m_height_limit_common and m_height_limit_bottom together, and m_height_limit_top, for the heights they were made at. */
         private var heightLimitArrays: Triple<ExtruderClearance, GlVertexArray, GlVertexArray>? = null
 
@@ -2208,6 +2322,13 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
             logoTextures.values.forEach(GlTexture::release)
             logos.forEach { logo -> logo.triangles.release() }
             imexZones.forEach { zone -> zone.triangles.release() }
+            exclusion?.let {
+                it.floor.release()
+                it.ribbons.release()
+                it.owners.forEach { (_, border) -> border.release() }
+            }
+            prismArrays.values.forEach { it?.release() }
+            prismArrays.clear()
             heightLimitArrays?.let {
                 it.second.release()
                 it.third.release()
@@ -2304,6 +2425,23 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
                 floatArrayOf(0.000f, 1.000f, 0.200f, 0.60f),
             ),
         )
+        // PartPlate::render_exclusion_volume_previews(): the floor of the selected plate and the
+        // others', the ribbon and the prisms; render_exclusion_volume_intersections()'s red.
+        val EXCLUSION_FLOOR_COLOR = floatArrayOf(0.86f, 0.86f, 0.86f, 0.70f)
+        val EXCLUSION_FLOOR_UNSELECTED_COLOR = floatArrayOf(0.60f, 0.60f, 0.60f, 0.30f)
+        val EXCLUSION_RIBBON_COLOR = floatArrayOf(0.60f, 0.60f, 0.60f, 0.70f)
+        val EXCLUSION_PRISM_COLOR = floatArrayOf(0.52f, 0.52f, 0.52f, 0.38f)
+        val EXCLUSION_INTERSECTION_COLOR = floatArrayOf(0.68f, 0.02f, 0.02f, 0.58f)
+        // update_exclusion_volume_preview_models()'s fallback_colors of the nozzles' borders.
+        val EXCLUSION_FALLBACK_COLORS = listOf(
+            ColorRgba(0.18f, 0.52f, 0.95f, 0.92f), ColorRgba(0.95f, 0.35f, 0.22f, 0.92f),
+            ColorRgba(0.25f, 0.72f, 0.38f, 0.92f), ColorRgba(0.72f, 0.34f, 0.88f, 0.92f),
+            ColorRgba(0.95f, 0.68f, 0.16f, 0.92f), ColorRgba(0.18f, 0.76f, 0.78f, 0.92f),
+        )
+        // libslic3r.h EPSILON, above which a plate's prisms have height.
+        const val EXCLUSION_EPSILON = 1e-4
+        // The prisms of so many heights stay on the GPU.
+        const val MAX_PRISM_ARRAYS = 8
         // PartPlate::render_exclude_area() for the selected plate and the others
         val EXCLUDE_AREA_COLOR = floatArrayOf(0.9f, 0.86f, 0.82f, 0.7f)
         val EXCLUDE_AREA_UNSELECTED_COLOR = floatArrayOf(0.6f, 0.6f, 0.6f, 0.3f)

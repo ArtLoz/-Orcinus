@@ -10341,3 +10341,148 @@ TEST_CASE("An IDEX plate in a parallel mode keeps its objects in the primary zon
     REQUIRE(orca::apply_setup({"Creality K2 Plus"}, {"Generic PLA @K2 Plus-all"}).status == orca::SceneStatus::success);
     REQUIRE(orca::select_preset(orca::PresetChoice::printer, "Creality K2 Plus 0.4 nozzle").status == orca::SceneStatus::success);
 }
+
+// The toolhead collision volumes of OrcaSlicer 2.5 (bed_exclude_volumes), which no system
+// profile sets, on the K2 Plus: the printer tab's checks of their syntax
+// (Field::get_value_by_opt_type(), Tab::on_value_change()), a volume's preview on the plate
+// (PartPlate::update_exclusion_volume_preview_models()), the copies it meets (their red
+// intersections, the height its prism rises to, check_outside_state()'s Colliding copy), and
+// the arrangement that keeps clear of it (PartPlateList::preprocess_exclude_areas()).
+TEST_CASE("A collision volume shows on the plate, marks the copies in it and keeps the arrangement clear", "[Adapter][Collision]")
+{
+    require_engine();
+    REQUIRE(orca::select_preset(orca::PresetChoice::printer, "Creality K2 Plus 0.4 nozzle").status == orca::SceneStatus::success);
+    orca::select_plate(0, 1);
+    const auto printer = orca::PresetKind::printer;
+    const std::string basic = "Basic information";
+    const auto setting = [](const orca::PresetSettings& settings, const std::string& id) -> const orca::SettingState& {
+        const auto state = std::find_if(settings.settings.begin(), settings.settings.end(), [&id](const orca::SettingState& candidate) { return candidate.id == id; });
+        INFO(id);
+        REQUIRE(state != settings.settings.end());
+        return *state;
+    };
+    const auto told = [](const orca::PresetSettings& settings, const std::string& id) {
+        return std::any_of(settings.notices.begin(), settings.notices.end(), [&id](const orca::SettingsDialog& dialog) { return dialog.id == id; });
+    };
+    const std::string plate_dir = (fs::path(device_dir) / "tmp" / "collision").string();
+
+    // Field::get_value_by_opt_type(): a volume of two corners is refused, and the field keeps its value.
+    const orca::PresetSettings invalid = orca::change_setting(printer, basic, "bed_exclude_volumes", "0..40;0x0,80x0", {});
+    INFO(invalid.message);
+    REQUIRE(invalid.status == orca::SceneStatus::success);
+    CHECK(told(invalid, "bed_exclude_volumes"));
+    CHECK(setting(invalid, "bed_exclude_volumes").value.empty());
+
+    // A volume from the bed up to 40 mm over the plate's front left corner.
+    const std::string volume = "0..40;0x0,80x0,80x80,0x80";
+    const orca::PresetSettings set = orca::change_setting(printer, basic, "bed_exclude_volumes", volume, {});
+    INFO(set.message);
+    REQUIRE(set.status == orca::SceneStatus::success);
+    CHECK(setting(set, "bed_exclude_volumes").value == volume);
+    const orca::ProfileSelection profiles = orca::describe_presets().selection;
+
+    // The preview of the single extruder's volume: its outline and its floor, no ribbon, no nozzle border.
+    const orca::PlateDescription plate = orca::describe_plate(profiles, plate_dir);
+    INFO(plate.message);
+    REQUIRE(plate.status == orca::SceneStatus::success);
+    REQUIRE(plate.exclusion_volume_extruders == std::vector<std::int32_t>{0});
+    REQUIRE(plate.exclusion_volume_ranges.size() == 2);
+    CHECK(plate.exclusion_volume_ranges[0] == Catch::Approx(0.0));
+    CHECK(plate.exclusion_volume_ranges[1] == Catch::Approx(40.0));
+    REQUIRE(plate.exclusion_volume_counts == std::vector<std::int32_t>{4, 6, 0, 0});
+    REQUIRE(plate.exclusion_volume_points.size() == 20);
+    for (std::size_t corner = 0; corner < 10; ++corner) {
+        CHECK(plate.exclusion_volume_points[corner * 2] >= -0.01f);
+        CHECK(plate.exclusion_volume_points[corner * 2] <= 80.01f);
+        CHECK(plate.exclusion_volume_points[corner * 2 + 1] >= -0.01f);
+        CHECK(plate.exclusion_volume_points[corner * 2 + 1] <= 80.01f);
+    }
+    CHECK(plate.exclusion_extruder_colors.empty());
+
+    // The 20 mm calibration cube in the volume, and in the plate's centre.
+    const orca::ModelInspection cube = orca::inspect_model({}, profiles, output_path("collision-cube.mesh"), {});
+    INFO(cube.message);
+    REQUIRE(cube.status == orca::SceneStatus::success);
+    const auto at = [&cube](const double x, const double y) {
+        std::vector<double> placement = matrix_of(cube);
+        placement[12] = x;
+        placement[13] = y;
+        return placement;
+    };
+
+    const orca::PlateValidation inside = orca::validate_plate(plate_of({}, at(40.0, 40.0)), profiles, {});
+    REQUIRE(inside.read);
+    REQUIRE(inside.exclusion_heights.size() == 1);
+    CHECK(inside.exclusion_heights[0] == Catch::Approx(20.0).margin(0.01));
+    REQUIRE_FALSE(inside.exclusion_intersections.empty());
+    CHECK(inside.exclusion_intersections.size() % 9 == 0);
+    for (std::size_t corner = 0; corner * 3 < inside.exclusion_intersections.size(); ++corner) {
+        CHECK(inside.exclusion_intersections[corner * 3] >= 30.0f - 0.01f);
+        CHECK(inside.exclusion_intersections[corner * 3] <= 50.0f + 0.01f);
+        CHECK(inside.exclusion_intersections[corner * 3 + 2] <= 20.0f + 0.01f);
+    }
+    // One nozzle: the copy is Colliding, and Print::validate() refuses it.
+    CHECK(inside.exclusion_colliding_objects == std::vector<std::int32_t>{0});
+    CHECK(inside.exclusion_colliding_instances == std::vector<std::int32_t>{0});
+    CHECK_FALSE(inside.error.text.empty());
+
+    const orca::PlateValidation clear = orca::validate_plate(plate_of({}, at(175.0, 175.0)), profiles, {});
+    REQUIRE(clear.read);
+    REQUIRE(clear.exclusion_heights.size() == 1);
+    CHECK(clear.exclusion_heights[0] == Catch::Approx(0.0));
+    CHECK(clear.exclusion_intersections.empty());
+    CHECK(clear.exclusion_colliding_objects.empty());
+    CHECK(clear.error.text.empty());
+
+    // A volume above the bed shows its ribbon; the cube under it meets its footprint, which raises
+    // the prism to the cube's top, but not the volume itself.
+    REQUIRE(orca::change_setting(printer, basic, "bed_exclude_volumes", "50..100;0x0,80x0,80x80,0x80", {}).status == orca::SceneStatus::success);
+    const orca::PlateDescription raised = orca::describe_plate(profiles, plate_dir);
+    REQUIRE(raised.status == orca::SceneStatus::success);
+    REQUIRE(raised.exclusion_volume_counts.size() == 4);
+    CHECK(raised.exclusion_volume_counts[2] > 0);
+    REQUIRE(raised.exclusion_volume_ranges.size() == 2);
+    CHECK(raised.exclusion_volume_ranges[0] == Catch::Approx(50.0));
+    const orca::PlateValidation under = orca::validate_plate(plate_of({}, at(40.0, 40.0)), profiles, {});
+    REQUIRE(under.read);
+    CHECK(under.exclusion_heights[0] == Catch::Approx(20.0).margin(0.01));
+    CHECK(under.exclusion_intersections.empty());
+    CHECK(under.exclusion_colliding_objects.empty());
+
+    // A volume over the whole height of the plate's centre: the arrangement leaves the cube beside it.
+    REQUIRE(orca::change_setting(printer, basic, "bed_exclude_volumes", "100x100,250x100,250x250,100x250", {}).status == orca::SceneStatus::success);
+    const orca::PlateInspection arranged = orca::place_objects(plate_of({}, at(175.0, 175.0)), {}, profiles, orca::PlateManipulation::arrange_plate, {});
+    INFO(arranged.message);
+    REQUIRE(arranged.status == orca::SceneStatus::success);
+    REQUIRE(arranged.objects.size() == 1);
+    REQUIRE(arranged.objects[0].instances.size() == 1);
+    const double x = arranged.objects[0].instances[0].instance_matrix[12];
+    const double y = arranged.objects[0].instances[0].instance_matrix[13];
+    INFO("arranged at " << x << ", " << y);
+    CHECK((x + 10.0 <= 100.0 || x - 10.0 >= 250.0 || y + 10.0 <= 100.0 || y - 10.0 >= 250.0));
+    CHECK(arranged.objects[0].instances[0].volume_state == orca::VolumeState::inside);
+
+    // Tab::on_value_change(): the switch to per-extruder volumes gives every extruder the shared ones.
+    REQUIRE(orca::change_setting(printer, basic, "bed_exclude_volumes", volume, {}).status == orca::SceneStatus::success);
+    REQUIRE(orca::change_setting(printer, basic, "bed_exclude_volume_mode", "per_extruder", {}).status == orca::SceneStatus::success);
+    CHECK(orca::describe_plate(profiles, plate_dir).exclusion_volume_extruders == std::vector<std::int32_t>{0});
+    CHECK_FALSE(orca::reset_settings(printer, basic, {}, {}).dirty);
+
+    // Volume syntax typed into the excluded bed area asks to go to the collision volumes, and the
+    // area stays as it was.
+    const std::string area = setting(orca::describe_settings(printer, basic, {}), "bed_exclude_area").value;
+    const orca::PresetSettings asked = orca::change_setting(printer, basic, "bed_exclude_area", volume, {});
+    REQUIRE(asked.has_question);
+    CHECK(asked.question.id == "bed_exclude_area_volumes");
+    CHECK(setting(orca::describe_settings(printer, basic, {}), "bed_exclude_volumes").value.empty());
+    const orca::PresetSettings added = orca::change_setting(printer, basic, "bed_exclude_area", volume, {{"bed_exclude_area_volumes", true}});
+    INFO(added.message);
+    CHECK_FALSE(added.has_question);
+    CHECK(setting(added, "bed_exclude_volumes").value == volume);
+    CHECK(setting(added, "bed_exclude_area").value == area);
+    // ... and an invalid one is refused there too.
+    const orca::PresetSettings refused = orca::change_setting(printer, basic, "bed_exclude_area", "0..40;0x0,80x0", {});
+    CHECK(told(refused, "invalid_bed_exclude_volumes"));
+    CHECK(setting(refused, "bed_exclude_area").value == area);
+    CHECK_FALSE(orca::reset_settings(printer, basic, {}, {}).dirty);
+}

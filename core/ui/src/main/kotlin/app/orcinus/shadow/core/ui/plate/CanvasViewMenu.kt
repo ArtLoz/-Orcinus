@@ -285,6 +285,13 @@ private fun CanvasViewSheet(
             SwitchRow(orcaString("Labels"), null, canvas.labels && !preview && !assembly, enabled = !preview && !assembly) {
                 onSet(AppConfigKeys.SHOW_LABELS, it.toString())
             }
+            // MainFrame's View menu: Plater::show_collision_volumes(), while the 3D view is shown.
+            SwitchRow(
+                orcaString("Show all collision volumes"),
+                orcaString("Show the full height of every configured collision volume, including on an empty bed."),
+                canvas.collisionVolumes,
+                enabled = !preview && !assembly,
+            ) { onSet(AppConfigKeys.SHOW_COLLISION_VOLUMES, it.toString()) }
             Spacer(Modifier.padding(bottom = 8.dp))
         }
     }

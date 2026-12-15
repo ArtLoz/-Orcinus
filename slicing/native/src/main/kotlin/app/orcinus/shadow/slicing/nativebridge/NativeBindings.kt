@@ -120,6 +120,16 @@ internal class NativePlateDescription(
     @JvmField val imexGhostModes: Array<String>,
     @JvmField val imexGhostHeads: IntArray,
     @JvmField val imexGhostTransforms: DoubleArray,
+    /**
+     * Every collision volume of the preview: its extruder, its z range, the
+     * corner counts of its outline, cap, ribbon and owner border, the corners
+     * x and y one after another; and every extruder's border colour, r, g, b, a.
+     */
+    @JvmField val exclusionVolumeExtruders: IntArray,
+    @JvmField val exclusionVolumeRanges: DoubleArray,
+    @JvmField val exclusionVolumeCounts: IntArray,
+    @JvmField val exclusionVolumePoints: FloatArray,
+    @JvmField val exclusionExtruderColors: FloatArray,
 )
 
 /** Constructed by the native bridge; see WipeTowerState in orca_engine_adapter.hpp. */
@@ -759,6 +769,16 @@ internal class NativePlateValidation(
     @JvmField val copyTops: DoubleArray,
     /** PartPlate::has_imex_multimaterial_conflict(). */
     @JvmField val imexConflict: Boolean,
+    /**
+     * The collision volumes' prism height of every plate, the copies' parts
+     * inside them (x, y, z of every corner), the copies they turn Colliding
+     * (object and copy indexes), and every extruder's border colour (r, g, b, a).
+     */
+    @JvmField val exclusionHeights: DoubleArray,
+    @JvmField val exclusionIntersections: FloatArray,
+    @JvmField val exclusionCollidingObjects: IntArray,
+    @JvmField val exclusionCollidingInstances: IntArray,
+    @JvmField val exclusionExtruderColors: FloatArray,
 )
 
 internal class NativeThumbnailSizes(

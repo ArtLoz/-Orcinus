@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <memory>
 #include <regex>
 #include <sstream>
@@ -377,6 +378,18 @@ boost::any value_by_opt_type(const ConfigOptionDef& opt, const std::string& opt_
             }
             return str;
         }
+        if (opt.opt_key == "bed_exclude_volumes" || opt.opt_key == "extruder_bed_exclude_volumes") {
+            if (!Slic3r::is_valid_bed_exclude_volumes_string(str, std::numeric_limits<double>::max())) {
+                if (!check_value) {
+                    return {};
+                }
+                dialogs->error("bed_exclude_volumes", {ui_text("Invalid collision volume format. Use XxY, XxY, ... or ZMIN..ZMAX;XxY, XxY, ... "
+                                                               "and separate multiple volumes with |.")});
+                // set_value(old_value): the field keeps the value it held.
+                str = last_value.empty() ? std::string() : boost::any_cast<std::string>(last_value);
+            }
+            return str;
+        }
         if (opt.opt_key == "extra_solid_infills") {
             // New rule: accept either interval form (N or N#K) or explicit list (e.g. 1,7,9), with optional quotes.
             const std::regex rx_interval(u8R"(^\s*['"]?\s*\d+\s*(?:#\s*\d*)?\s*['"]?\s*$)");
@@ -421,6 +434,12 @@ boost::any value_by_opt_type(const ConfigOptionDef& opt, const std::string& opt_
     case Slic3r::coPoints: {
         std::vector<Slic3r::Vec2d> out_values;
         boost::replace_all(str, " ", "");
+        const bool bed_exclusion_volume_syntax = opt_id == "bed_exclude_area" &&
+            (str.find('|') != std::string::npos || (str.find("..") != std::string::npos && str.find(';') != std::string::npos));
+        if (bed_exclusion_volume_syntax) {
+            // Leave volume validation and the copy prompt to the printer tab.
+            return str;
+        }
         if (!str.empty()) {
             bool invalid_val = false;
             std::stringstream tokens(str);
@@ -613,8 +632,18 @@ void set_opt_value(Slic3r::DynamicPrintConfig& config, const std::string& opt_ke
         config.set_key_value(opt_key, new Slic3r::ConfigOptionPoint(boost::any_cast<Slic3r::Vec2d>(value)));
         break;
     case Slic3r::coPoints: {
+        if (opt_key == "bed_exclude_area" && boost::any_cast<std::string>(&value) != nullptr) {
+            // Tab handles pasted volume syntax after this callback. Do not
+            // deserialize it as points: failure would erase the saved area
+            // before the user can accept or cancel the copy operation.
+            break;
+        }
         if (opt_key == "printable_area" || opt_key == "bed_exclude_area" || opt_key == "thumbnails" || opt_key == "wrapping_exclude_area") {
             config.option<Slic3r::ConfigOptionPoints>(opt_key)->values = boost::any_cast<std::vector<Slic3r::Vec2d>>(value);
+            if (opt_key == "bed_exclude_area") {
+                Slic3r::ConfigOptionPoints normalized(boost::any_cast<std::vector<Slic3r::Vec2d>>(value));
+                config.option<Slic3r::ConfigOptionPoints>(opt_key)->deserialize(normalized.serialize());
+            }
             break;
         }
         auto vec_new = std::make_unique<Slic3r::ConfigOptionPoint>(boost::any_cast<Slic3r::Vec2d>(value));

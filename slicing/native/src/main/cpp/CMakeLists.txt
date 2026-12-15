@@ -17,6 +17,7 @@ add_library(orca_engine_adapter STATIC
     brim_ears.cpp
     layer_editing.cpp
     engine_context.cpp
+    exclusion_volumes.cpp
     flush_volumes.cpp
     gcode_files.cpp
     imex.cpp

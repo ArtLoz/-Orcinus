@@ -2788,6 +2788,14 @@ PlateValidation validate_plate(
         add_plate_notices(*engine().bundle, config, used_filaments, result);
         // PartPlate::render(): the warning badge of the plate's IDEX/IQEX mode icon.
         result.imex_conflict = detail::imex_multimaterial_conflict(used_filaments, plate_settings);
+        // PartPlate::update_exclusion_volume_preview_models() and check_outside_state() of the
+        // collision volumes, with the extruders' own values of the plater's config (full_config()).
+        {
+            const Slic3r::DynamicPrintConfig base_config = engine().bundle->full_config();
+            Slic3r::DynamicPrintConfig plate_config = base_config;
+            plate_config.apply(detail::model_config(plate_settings), true);
+            detail::check_exclusion_volumes(model, base_config, plate_config, plate_settings, result);
+        }
         for (const Slic3r::PrintObject* print_object : print.objects()) {
             const auto found = objects.find(print_object->model_object()->id().id);
             if (found != objects.end()) {
@@ -3014,6 +3022,8 @@ PlateDescription describe_plate(const ProfileSelection& profiles, const std::str
         detail::describe_imex_zones(shape, result);
         // GCodeViewer::resolve_imex_marker_plan() and PartPlate::calc_imex_ghosts() of those modes.
         detail::describe_imex_carriages(shape, result);
+        // PartPlate::update_exclusion_volume_preview_models() of the toolhead collision volumes.
+        detail::describe_exclusion_volumes(config, result);
 
         // PartPlate::calc_gridlines()
         const Slic3r::BoundingBox plate_box = print_polygon.contour.bounding_box();
@@ -3448,8 +3458,8 @@ bool auto_orient(
 }
 
 // PartPlateList::preprocess_exclude_areas(): the wrapping detection area when
-// enabled and the bounding box of every four points of the bed's excluded
-// area, as virtual objects on each of num_plates beds.
+// enabled, the toolhead collision volumes, and the bounding box of every four
+// points of the bed's excluded area, as virtual objects on each of num_plates beds.
 void add_exclude_areas(Slic3r::arrangement::ArrangePolygons& unselected, const Slic3r::DynamicPrintConfig& config, int num_plates, float inflation)
 {
     using namespace Slic3r;
@@ -3477,6 +3487,9 @@ void add_exclude_areas(Slic3r::arrangement::ArrangePolygons& unselected, const S
             add(contour, "WrappingRegion");
         }
     }
+    detail::add_bed_exclusion_volumes(unselected, config, num_plates, inflation);
+    // Keep Orca's established legacy-area arrange obstacle alongside any
+    // explicit collision-volume blockers. The two settings are additive.
     // PartPlate::calculate_bounding_box(): a box per four points.
     const Pointfs& excluded = config.option<ConfigOptionPoints>("bed_exclude_area")->values;
     int index = 0;
@@ -3539,6 +3552,7 @@ Slic3r::arrangement::ArrangeParams init_arrange_params(Slic3r::Model& model, con
     arrangement::ArrangeParams params;
     params.clearance_height_to_rod = print_config.extruder_clearance_height_to_rod.value;
     params.clearance_height_to_lid = print_config.extruder_clearance_height_to_lid.value;
+    params.clearance_dist_to_rod = print_config.extruder_clearance_dist_to_rod.value;
     params.clearance_radius = print_config.extruder_clearance_radius.value + object_skirt_offset * 2;
     params.object_skirt_offset = object_skirt_offset;
     params.printable_height = print_config.printable_height.value;
@@ -3848,11 +3862,48 @@ std::optional<int> arrange_plates(
     arrangement::ArrangePolygons unselected;
     arrangement::ArrangePolygons locked_items;
     arrangement::ArrangePolygons unprintable;
+    // The nozzles the per-nozzle collision volumes are checked against: of the
+    // current plate, which prepare_partplate() maps a copy with
+    // (prepare_arrange_polygon()), or of every plate together
+    // (set_arrange_polygon_bed_exclusion_extruders_for_all_plates()), none
+    // when one of them leaves them open. Each plate maps the filaments with its
+    // own settings over the presets'.
+    std::vector<DynamicPrintConfig> mapping_configs;
+    if (active_bed_exclude_volume_mode(config) != BedExcludeVolumeMode::Shared) {
+        for (int plate = 0; plate < plates; ++plate) {
+            mapping_configs.push_back(plate_config_of(config, plate_settings, plate));
+        }
+    }
+    const auto plate_maps = [&plate_settings](const int plate) {
+        return std::size_t(plate) < plate_settings.size() && detail::has_plate_filament_maps(plate_settings[std::size_t(plate)]);
+    };
+    const auto set_bed_exclusion_extruders = [&](ArrangePolygon& polygon, const ModelObject& object) {
+        polygon.bed_exclusion_extruder_ids.clear();
+        if (mapping_configs.empty()) {
+            return;
+        }
+        if (only_on_plate) {
+            detail::set_arrange_polygon_bed_exclusion_extruders(polygon, object, mapping_configs[std::size_t(current)], plate_maps(current));
+            return;
+        }
+        std::set<int> extruder_ids;
+        for (int plate = 0; plate < int(mapping_configs.size()); ++plate) {
+            ArrangePolygon mapped = polygon;
+            detail::set_arrange_polygon_bed_exclusion_extruders(mapped, object, mapping_configs[std::size_t(plate)], plate_maps(plate));
+            if (mapped.bed_exclusion_extruder_ids.empty()) {
+                polygon.bed_exclusion_extruder_ids.clear();
+                return;
+            }
+            extruder_ids.insert(mapped.bed_exclusion_extruder_ids.begin(), mapped.bed_exclusion_extruder_ids.end());
+        }
+        polygon.bed_exclusion_extruder_ids.assign(extruder_ids.begin(), extruder_ids.end());
+    };
     const BoundingBoxf3 current_box = plate_box_at(config, current, plates);
     for (ModelObject* object : model.objects) {
         for (std::size_t index = 0; index < object->instances.size(); ++index) {
             ModelInstance* instance = object->instances[index];
             ArrangePolygon polygon = get_instance_arrange_poly(instance, config);
+            set_bed_exclusion_extruders(polygon, *object);
             const int plate = plate_of(*object, index, config, plates);
             bool fixed = false;
             if (!only_on_plate) {
@@ -4140,12 +4191,18 @@ bool fill_bed_with_instances(
 
     // prepare(): the printable copies of the object are the items to pack;
     // the other copies within the plate stay fixed, and the ones off it are locked.
+    // Every copy prints with the nozzles the current plate maps its filaments
+    // to (set_arrange_polygon_bed_exclusion_extruders()).
+    const DynamicPrintConfig mapping_config = plate_config_of(config, plate_settings, cur_plate_index);
+    const bool mapping_maps = std::size_t(cur_plate_index) < plate_settings.size() &&
+                              detail::has_plate_filament_maps(plate_settings[std::size_t(cur_plate_index)]);
     arrangement::ArrangePolygons selected;
     arrangement::ArrangePolygons unselected;
     for (size_t oidx = 0; oidx < model.objects.size(); ++oidx) {
         ModelObject* mo = model.objects[oidx];
         for (size_t inst_idx = 0; inst_idx < mo->instances.size(); ++inst_idx) {
             ArrangePolygon ap = get_instance_arrange_poly(mo->instances[inst_idx], config);
+            detail::set_arrange_polygon_bed_exclusion_extruders(ap, *mo, mapping_config, mapping_maps);
             const BoundingBox ap_bb = ap.transformed_poly().contour.bounding_box();
             ap.name = mo->name;
             if (oidx == object_index && mo->instances[inst_idx]->printable) {
@@ -4181,8 +4238,11 @@ bool fill_bed_with_instances(
     const ExPolygons polys = offset_ex(selected.front().poly, params.min_obj_distance / 2);
     const ExPolygon poly = polys.empty() ? selected.front().poly : polys.front();
     const double poly_area = poly.area() / sc;
-    const double unsel_area = std::accumulate(unselected.begin(), unselected.end(), 0., [](double s, const ArrangePolygon& ap) {
-        return s + (ap.bed_idx == 0) * ap.poly.area();
+    // A collision volume of a nozzle the object does not print with leaves its area to the copies.
+    const ArrangePolygon& fill_template = selected.front();
+    const double unsel_area = std::accumulate(unselected.begin(), unselected.end(), 0., [&fill_template](double s, const ArrangePolygon& ap) {
+        const bool exclusion_applies = !ap.is_bed_exclusion || arrangement::bed_exclusion_applies(fill_template, ap);
+        return s + (ap.bed_idx == 0 && exclusion_applies) * ap.poly.area();
     }) / sc;
     const double fixed_area = unsel_area + selected.size() * poly_area;
     const double bed_area = Polygon{bedpts}.area() / sc;
@@ -4190,7 +4250,8 @@ bool fill_bed_with_instances(
     const int needed_items = (bed_area - fixed_area) / poly_area;
 
     ModelInstance* mi = model_object->instances[sel_id];
-    const ArrangePolygon template_ap = get_instance_arrange_poly(mi, config);
+    ArrangePolygon template_ap = get_instance_arrange_poly(mi, config);
+    detail::set_arrange_polygon_bed_exclusion_extruders(template_ap, *model_object, mapping_config, mapping_maps);
     // GLCanvas3D::get_size_proportional_to_max_bed_size(0.05)
     const BoundingBoxf bed = build_volume_of(config).bounding_volume2d();
     const double offset_base = 0.05 * std::max(bed.size().x(), bed.size().y());

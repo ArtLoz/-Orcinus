@@ -32,4 +32,13 @@ parcelable PlateValidationParcel {
     @nullable double[] copyTops;
     /** PartPlate::has_imex_multimaterial_conflict() */
     boolean imexConflict;
+    /** The collision volumes' prism height of every plate. */
+    @nullable double[] exclusionHeights;
+    /** The copies' parts inside the volumes as triangles, x, y and z of every corner. */
+    @nullable double[] exclusionIntersections;
+    /** The copies the volumes turn Colliding: their object and copy indexes. */
+    @nullable int[] exclusionCollidingObjects;
+    @nullable int[] exclusionCollidingInstances;
+    /** Every extruder's border colour, r, g, b, a. */
+    @nullable float[] exclusionColors;
 }

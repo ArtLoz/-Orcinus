@@ -6,6 +6,7 @@ import app.orcinus.shadow.core.model.BedLogoKind
 import app.orcinus.shadow.core.model.BuildVolumeFit
 import app.orcinus.shadow.core.model.BuildVolumeShape
 import app.orcinus.shadow.core.model.ColorRgba
+import app.orcinus.shadow.core.model.ExclusionVolume
 import app.orcinus.shadow.core.model.ImexVizTheme
 import app.orcinus.shadow.core.model.ImexZoneKind
 import app.orcinus.shadow.core.model.ObjectPart
@@ -80,6 +81,22 @@ internal class SceneBedLogo(val kind: BedLogoKind, val bedType: String, val imag
  */
 internal class SceneImexZone(val mode: String, val kind: ImexZoneKind, val triangles: FloatBuffer)
 
+/**
+ * PartPlate::update_exclusion_volume_preview_models() of a plate at its
+ * origin: the floors of the collision volumes from the bed
+ * (m_exclusion_volume_floor_triangles, a little over the plate), the ribbons
+ * of those above it (m_exclusion_volume_border_triangles, a little higher),
+ * every owned volume's border with its extruder
+ * (m_extruder_exclusion_volume_borders, higher still), as triangles, x, y, z
+ * per vertex; and the [volumes], whose prisms rise to the height a plate needs.
+ */
+internal class SceneExclusionVolumes(
+    val floor: FloatBuffer,
+    val ribbons: FloatBuffer,
+    val owners: List<Pair<Int, FloatBuffer>>,
+    val volumes: List<ExclusionVolume>,
+)
+
 /** The plate, loaded from the engine's description and files, ready for the GPU. */
 internal class SceneBed(
     /** Printable area triangles at the logo height: x, y, z, u, v per vertex, as init_model_from_poly() maps the texture. */
@@ -104,6 +121,8 @@ internal class SceneBed(
     /** The IDEX/IQEX zones of every mode a plate can print in, and the theme they are drawn in (imex_viz_theme). */
     val imexZones: List<SceneImexZone> = emptyList(),
     val imexTheme: ImexVizTheme = ImexVizTheme.STANDARD,
+    /** The printer's toolhead collision volumes, which every plate shows; null for none. */
+    val exclusionVolumes: SceneExclusionVolumes? = null,
 ) {
     /** Bed3D::update_model_offset(): the model's origin at the plate centre, below the texture. */
     val modelOffset = Vec3(buildVolume.center().x, buildVolume.center().y, BED_MODEL_Z.toDouble())
@@ -514,6 +533,16 @@ internal object SceneLoader {
             },
             imexZones = geometry.imexZones.map { zone -> SceneImexZone(zone.mode, zone.kind, flatPoints(zone.triangles, GROUND_Z)) },
             imexTheme = geometry.imexTheme,
+            exclusionVolumes = geometry.exclusionVolumes.takeIf { it.isNotEmpty() }?.let { volumes ->
+                SceneExclusionVolumes(
+                    // init_model_from_polygons() of the floor regions at GROUND_Z + 0.01, the
+                    // border regions at GROUND_Z + 0.018, and the nozzles' borders at GROUND_Z + 0.026.
+                    floor = flatPoints(volumes.filter(ExclusionVolume::floor).flatMap(ExclusionVolume::cap), GROUND_Z + 0.01f),
+                    ribbons = flatPoints(volumes.flatMap(ExclusionVolume::ribbon), GROUND_Z + 0.018f),
+                    owners = volumes.filter { it.ownerBorder.isNotEmpty() }.map { it.extruder to flatPoints(it.ownerBorder, GROUND_Z + 0.026f) },
+                    volumes = volumes,
+                )
+            },
         )
     }
 

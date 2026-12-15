@@ -41,6 +41,7 @@ import app.orcinus.shadow.core.model.partPlates
 import app.orcinus.shadow.core.model.plateOrigins
 import app.orcinus.shadow.core.model.SentFilament
 import app.orcinus.shadow.core.model.BuildVolumeFit
+import app.orcinus.shadow.core.model.ColorRgba
 import app.orcinus.shadow.core.model.PlateNotice
 import app.orcinus.shadow.core.model.PlateProblem
 import app.orcinus.shadow.core.model.PrinterConnection
@@ -162,6 +163,12 @@ data class PreviewUiState(
      */
     val validationError: PreviewValidationError? = null,
     val clashedObjects: List<PlateObject> = emptyList(),
+    /**
+     * The plates' collision volume previews (PartPlate::render_exclusion_volume_previews()):
+     * the height every plate's prisms rise to and the nozzles' border colours.
+     */
+    val exclusionHeights: List<Double> = emptyList(),
+    val exclusionColors: List<ColorRgba> = emptyList(),
     val plateNotices: List<PlateNotice> = emptyList(),
     val problem: PlateProblem? = null,
     /** The objects of [problem] still on the plate, which its "Jump to" names. */
@@ -503,7 +510,17 @@ private fun PlateState.toPreviewUiState(connection: PrinterConnection?, section:
         val target = objects.getOrNull(error.objectIndex)
         PreviewValidationError(error.text, target?.let { PlateInstanceId(it.mesh, error.instanceIndex.coerceAtLeast(0)) }, target, error.option)
     },
-    clashedObjects = objects.filter { plateObject -> plateObject.instances.any { it.printable && it.inspection.fit == BuildVolumeFit.PARTLY_OUTSIDE } },
+    // ... and the copies a collision volume turns Colliding (GLVolumeCollection::check_outside_state()).
+    clashedObjects = objects.filterIndexed { objectIndex, plateObject ->
+        plateObject.instances.withIndex().any { (index, instance) ->
+            instance.printable && (
+                instance.inspection.fit == BuildVolumeFit.PARTLY_OUTSIDE ||
+                    validation?.exclusionColliding.orEmpty().any { it.objectIndex == objectIndex && it.instanceIndex == index }
+                )
+        }
+    },
+    exclusionHeights = validation?.exclusionHeights.orEmpty(),
+    exclusionColors = validation?.exclusionColors?.takeIf { it.isNotEmpty() } ?: plate?.geometry?.exclusionColors.orEmpty(),
     plateNotices = validation?.notices.orEmpty(),
     problem = problem?.takeIf { it.kind.shownInPreview },
     problemObjects = problem?.objects.orEmpty().mapNotNull { mesh -> objects.firstOrNull { it.mesh == mesh } },

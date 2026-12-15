@@ -102,6 +102,7 @@ class AppPreferences(private val store: AppConfigStore) {
             translucentFilaments = values[AppConfigKeys.PREVIEW_TRANSLUCENT_FILAMENTS]?.let(AppConfigKeys::bool) ?: true,
             // GCodeViewer::render_markers() and MainFrame's View menu compare with "false" alone.
             imexToolheadBoxes = values[AppConfigKeys.SHOW_IMEX_TOOLHEAD_BOXES] != "false",
+            collisionVolumes = AppConfigKeys.bool(values[AppConfigKeys.SHOW_COLLISION_VOLUMES]),
         )
     }
 }

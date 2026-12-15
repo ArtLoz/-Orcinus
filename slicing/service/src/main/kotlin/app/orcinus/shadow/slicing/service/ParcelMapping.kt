@@ -19,6 +19,13 @@ import app.orcinus.shadow.core.model.CalibrationPrinter
 import app.orcinus.shadow.core.model.CalibrationPrinterOutcome
 import app.orcinus.shadow.core.model.ColorRgba
 import app.orcinus.shadow.core.model.CopyClearance
+import app.orcinus.shadow.core.model.CopyIndex
+import app.orcinus.shadow.core.model.ExclusionVolume
+import app.orcinus.shadow.core.model.colorsOf
+import app.orcinus.shadow.core.model.cornerCounts
+import app.orcinus.shadow.core.model.corners
+import app.orcinus.shadow.core.model.exclusionVolumesOf
+import app.orcinus.shadow.core.model.toComponents
 import app.orcinus.shadow.core.model.CutGroove
 import app.orcinus.shadow.core.model.CutId
 import app.orcinus.shadow.core.model.CutInfo
@@ -1209,6 +1216,11 @@ internal fun PlateDescriptionOutcome.toParcel() = PlateDescriptionParcel().also 
             it.imexGhostModes = geometry.imexGhostHeads.map(ImexGhostHead::mode).toTypedArray()
             it.imexGhostHeads = geometry.imexGhostHeads.map(ImexGhostHead::head).toIntArray()
             it.imexGhostTransforms = geometry.imexGhostHeads.flatMap { ghost -> ghost.transform.columns }.toDoubleArray()
+            it.exclusionVolumeExtruders = geometry.exclusionVolumes.map(ExclusionVolume::extruder).toIntArray()
+            it.exclusionVolumeRanges = geometry.exclusionVolumes.flatMap { volume -> listOf(volume.zMin, volume.zMax) }.toDoubleArray()
+            it.exclusionVolumeCounts = geometry.exclusionVolumes.cornerCounts()
+            it.exclusionVolumePoints = geometry.exclusionVolumes.corners().toCoordinates()
+            it.exclusionColors = geometry.exclusionColors.toComponents()
         }
     }
 }
@@ -1253,6 +1265,13 @@ internal fun PlateDescriptionParcel.toPlateDescriptionOutcome(): PlateDescriptio
                         transform = Transform3(List(16) { imexGhostTransforms!![index * 16 + it] }),
                     )
                 },
+                exclusionVolumes = exclusionVolumesOf(
+                    exclusionVolumeExtruders ?: IntArray(0),
+                    exclusionVolumeRanges ?: DoubleArray(0),
+                    exclusionVolumeCounts ?: IntArray(0),
+                    exclusionVolumePoints.toPoints(),
+                ),
+                exclusionColors = colorsOf(exclusionColors ?: FloatArray(0)),
             ),
             filamentColor = ColorRgba(color[0], color[1], color[2], color[3]),
             hotendModel = hotendModel?.let(::ScenePath),
@@ -1946,6 +1965,11 @@ internal fun PlateValidation.toParcel() = PlateValidationParcel().also { parcel 
     parcel.copyHulls = copyClearances.flatMap { copy -> copy.outline.flatMap { listOf(it.x, it.y) } }.toDoubleArray()
     parcel.copyTops = copyClearances.map(CopyClearance::top).toDoubleArray()
     parcel.imexConflict = imexConflict
+    parcel.exclusionHeights = exclusionHeights.toDoubleArray()
+    parcel.exclusionIntersections = exclusionIntersections.flatMap { listOf(it.x, it.y, it.z) }.toDoubleArray()
+    parcel.exclusionCollidingObjects = exclusionColliding.map(CopyIndex::objectIndex).toIntArray()
+    parcel.exclusionCollidingInstances = exclusionColliding.map(CopyIndex::instanceIndex).toIntArray()
+    parcel.exclusionColors = exclusionColors.toComponents()
 }
 
 internal fun List<List<String>>.toImexWarningsParcel() = ImexWarningsParcel().also {
@@ -1982,6 +2006,14 @@ internal fun PlateValidationParcel.toPlateValidation(): PlateValidation {
         notices = noticeKinds.orEmpty().zip(noticeTexts.orEmpty()) { kind, text -> PlateNotice(PlateNoticeKind.valueOf(kind), text) },
         copyClearances = outlines(copyHullCounts, copyHulls).mapIndexed { index, outline -> CopyClearance(outline, copyTops?.getOrNull(index) ?: 0.0) },
         imexConflict = imexConflict,
+        exclusionHeights = (exclusionHeights ?: DoubleArray(0)).toList(),
+        exclusionIntersections = (exclusionIntersections ?: DoubleArray(0)).let { corners ->
+            List(corners.size / 3) { Vector3(corners[it * 3], corners[it * 3 + 1], corners[it * 3 + 2]) }
+        },
+        exclusionColliding = (exclusionCollidingObjects ?: IntArray(0)).mapIndexed { at, objectIndex ->
+            CopyIndex(objectIndex, exclusionCollidingInstances?.getOrNull(at) ?: 0)
+        },
+        exclusionColors = colorsOf(exclusionColors ?: FloatArray(0)),
     )
 }
 

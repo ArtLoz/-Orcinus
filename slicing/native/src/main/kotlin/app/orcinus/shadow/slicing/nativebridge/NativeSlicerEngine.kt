@@ -30,6 +30,9 @@ import app.orcinus.shadow.core.model.ConfigExportOptionsOutcome
 import app.orcinus.shadow.core.model.ConfigOverwriteAnswer
 import app.orcinus.shadow.core.model.ConfigTransferOutcome
 import app.orcinus.shadow.core.model.CopyClearance
+import app.orcinus.shadow.core.model.CopyIndex
+import app.orcinus.shadow.core.model.colorsOf
+import app.orcinus.shadow.core.model.exclusionVolumesOf
 import app.orcinus.shadow.core.model.CopyPlacement
 import app.orcinus.shadow.core.model.CreateFilamentOptionsOutcome
 import app.orcinus.shadow.core.model.CreateFilamentRequest
@@ -406,6 +409,15 @@ class NativeSlicerEngine(context: Context) :
                             transform = Transform3(List(16) { plate.imexGhostTransforms[index * 16 + it] }),
                         )
                     },
+                    exclusionVolumes = exclusionVolumesOf(
+                        plate.exclusionVolumeExtruders,
+                        plate.exclusionVolumeRanges,
+                        plate.exclusionVolumeCounts,
+                        List(plate.exclusionVolumePoints.size / 2) {
+                            Point2(plate.exclusionVolumePoints[it * 2].toDouble(), plate.exclusionVolumePoints[it * 2 + 1].toDouble())
+                        },
+                    ),
+                    exclusionColors = colorsOf(plate.exclusionExtruderColors),
                 ),
                 filamentColor = decodeColor(plate.filamentColour),
                 hotendModel = plate.hotendModelMesh.ifBlank { null }?.let(::ScenePath),
@@ -3011,6 +3023,16 @@ class NativeSlicerEngine(context: Context) :
                 CopyClearance(outline, result.copyTops.getOrElse(index) { 0.0 })
             },
             imexConflict = result.imexConflict,
+            exclusionHeights = result.exclusionHeights.toList(),
+            exclusionIntersections = List(result.exclusionIntersections.size / 3) {
+                Vector3(
+                    result.exclusionIntersections[it * 3].toDouble(),
+                    result.exclusionIntersections[it * 3 + 1].toDouble(),
+                    result.exclusionIntersections[it * 3 + 2].toDouble(),
+                )
+            },
+            exclusionColliding = result.exclusionCollidingObjects.indices.map { CopyIndex(result.exclusionCollidingObjects[it], result.exclusionCollidingInstances[it]) },
+            exclusionColors = colorsOf(result.exclusionExtruderColors),
         )
     }
 

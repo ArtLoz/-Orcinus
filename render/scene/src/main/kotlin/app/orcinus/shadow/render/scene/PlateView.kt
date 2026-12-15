@@ -315,6 +315,13 @@ fun PlateView(
      * volumes; null for none.
      */
     imexGhosts: ImexGhosts? = null,
+    /**
+     * The printer's toolhead collision volumes on the plates beside their
+     * geometry (PartPlate::render_exclusion_volume_previews()): the prisms'
+     * heights, the borders' colours and the copies' intersections, which a
+     * drag of the copies hides until new ones come; null for none.
+     */
+    exclusion: PlateExclusion? = null,
     /** A tap on a ghost (Plater::on_imex_ghost_click()): the physical head it is of. */
     onImexGhostTap: (head: Int) -> Unit = {},
     /**
@@ -735,6 +742,7 @@ fun PlateView(
         val haptics = LocalHapticFeedback.current
         SideEffect {
             controller.setImexGhosts(sceneGhosts)
+            controller.setExclusion(exclusion)
             controller.onImexGhostTap = onImexGhostTap
             controller.onSelectObject = onSelectObject
             controller.onSelectVolume = onSelectVolume
@@ -1994,6 +2002,32 @@ internal class PlateViewController(private val surface: GLSurfaceView, private v
 
     /** A tap on a ghost: its physical head (Plater::on_imex_ghost_click()). */
     var onImexGhostTap: (Int) -> Unit = {}
+
+    /**
+     * The plates' collision volume previews. GLCanvas3D::on_mouse() clears the
+     * intersections while a drag moves the copies
+     * (PartPlate::clear_exclusion_volume_intersections()); they show again
+     * with the next ones, worked out where the copies were left.
+     */
+    private var exclusion: PlateExclusion? = null
+    private var exclusionIntersectionsCleared = false
+
+    fun setExclusion(value: PlateExclusion?) {
+        if (value == exclusion) return
+        if (value?.intersections !== exclusion?.intersections) exclusionIntersectionsCleared = false
+        exclusion = value
+        renderer.setExclusion(shownExclusion())
+        invalidate()
+    }
+
+    private fun shownExclusion(): PlateExclusion? =
+        exclusion?.let { if (exclusionIntersectionsCleared && it.intersections.isNotEmpty()) it.copy(intersections = emptyList()) else it }
+
+    private fun clearExclusionIntersections() {
+        if (exclusionIntersectionsCleared) return
+        exclusionIntersectionsCleared = true
+        renderer.setExclusion(shownExclusion())
+    }
 
     fun setImexGhosts(ghosts: SceneImexGhosts?) {
         if (ghosts === imexGhosts) return
@@ -4334,6 +4368,8 @@ internal class PlateViewController(private val surface: GLSurfaceView, private v
                 }
             }
         } else {
+            // GLCanvas3D::on_mouse() of a drag: the copies leave the intersections behind.
+            clearExclusionIntersections()
             val previous = plateObjects.firstOrNull { it.index == sceneObject.index && it.key == sceneObject.key }
             val transform = previous?.let { sceneObject.world * it.world.inverse() }
             plateObjects = plateObjects.map { volume ->

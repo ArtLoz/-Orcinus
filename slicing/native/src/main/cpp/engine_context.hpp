@@ -27,6 +27,9 @@ class Print;
 struct Calib_Params;
 struct ImexArrangeInput;
 struct GCodeProcessorResult;
+namespace arrangement {
+struct ArrangePolygon;
+}
 }
 
 namespace orcinus::orca::detail {
@@ -266,6 +269,45 @@ Slic3r::ImexArrangeInput imex_arrange_input(
     const std::vector<ModelSettings>& plate_settings,
     const std::vector<int>& plates,
     bool adds_plates
+);
+
+// Toolhead collision volumes (exclusion_volumes.cpp), on the presets of the bundle.
+// PartPlate::get_filament_maps() is not empty: the plate's own settings give it a filament map.
+bool has_plate_filament_maps(const ModelSettings& plate_settings);
+// set_arrange_polygon_bed_exclusion_extruders() of ArrangeJob.cpp: the nozzles
+// polygon of a copy of object prints with on a plate whose config is
+// plate_config (the presets' with its own settings over them; plate_maps as
+// has_plate_filament_maps() of its settings), which the arranger checks the
+// per-nozzle collision volumes against; none, which every volume applies to,
+// in the Shared mode or while automatic Bambu Lab mapping leaves them open.
+void set_arrange_polygon_bed_exclusion_extruders(
+    Slic3r::arrangement::ArrangePolygon& polygon,
+    const Slic3r::ModelObject& object,
+    const Slic3r::DynamicPrintConfig& plate_config,
+    bool plate_maps
+);
+// PartPlateList::preprocess_exclude_areas()'s collision volumes: every
+// volume of config as a fixed obstacle on each of num_plates beds, inflated
+// by inflation; whether there was any.
+bool add_bed_exclusion_volumes(
+    std::vector<Slic3r::arrangement::ArrangePolygon>& unselected,
+    const Slic3r::DynamicPrintConfig& config,
+    int num_plates,
+    float inflation
+);
+// The collision volumes' preview for describe_plate().
+void describe_exclusion_volumes(const Slic3r::DynamicPrintConfig& config, PlateDescription& result);
+// validate_plate()'s part of the collision volumes: the prisms' heights and
+// the copies' intersections of every plate model holds copies on (the
+// current plate's with plate_config, its settings plate_settings over
+// base_config, the others' with base_config), and the copies of the current
+// plate check_outside_state() turns Colliding.
+void check_exclusion_volumes(
+    Slic3r::Model& model,
+    const Slic3r::DynamicPrintConfig& base_config,
+    const Slic3r::DynamicPrintConfig& plate_config,
+    const ModelSettings& plate_settings,
+    PlateValidation& result
 );
 
 }  // namespace orcinus::orca::detail

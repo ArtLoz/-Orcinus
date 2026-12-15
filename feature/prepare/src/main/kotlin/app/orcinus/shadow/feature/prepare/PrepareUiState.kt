@@ -125,6 +125,7 @@ import app.orcinus.shadow.render.scene.PaintCursor
 import app.orcinus.shadow.render.scene.PaintCursorShape
 import app.orcinus.shadow.render.scene.PaintSectionView
 import app.orcinus.shadow.render.scene.PlateClearance
+import app.orcinus.shadow.render.scene.PlateExclusion
 import app.orcinus.shadow.render.scene.PlateGizmo
 import app.orcinus.shadow.render.scene.VolumeScaleFrame
 import app.orcinus.shadow.render.scene.WIPE_TOWER_INDEX
@@ -366,6 +367,14 @@ data class PrepareUiState(
     val plateImexModes: List<String> = emptyList(),
     /** PartPlate::has_imex_multimaterial_conflict() of the current plate: its mode icon's warning badge. */
     val imexConflict: Boolean = false,
+    /**
+     * The printer's toolhead collision volumes on the plates beside their
+     * geometry: the prisms' heights, the nozzles' border colours and the
+     * copies' red intersections (PartPlate::render_exclusion_volume_previews()
+     * and render_exclusion_volume_intersections()); the View menu's "Show all
+     * collision volumes" is the screen's.
+     */
+    val exclusion: PlateExclusion = PlateExclusion(),
     /** The ghosts of the current plate's secondary IDEX/IQEX heads (PartPlate::get_imex_ghost_volumes()); null for none. */
     val imexGhosts: ImexGhosts? = null,
     /** What a tap on a ghost of each head shows (Plater::format_imex_ghost_tooltip(), on_imex_ghost_click()). */
@@ -1289,6 +1298,11 @@ internal fun PlateState.toPrepareUiState(view: PrepareViewState): PrepareUiState
     val copies = objects.flatMap { plateObject ->
         plateObject.instances.mapIndexed { index, instance -> SceneCopy(PlateInstanceId(plateObject.mesh, index), plateObject, instance) }
     }
+    // GLVolumeCollection::check_outside_state(): the copies a collision volume turns Colliding on a
+    // printer with one nozzle, which count as laid over the plate's boundary.
+    val collidingCopies = validation?.exclusionColliding.orEmpty().mapNotNullTo(mutableSetOf()) { copy ->
+        objects.getOrNull(copy.objectIndex)?.let { PlateInstanceId(it.mesh, copy.instanceIndex) }
+    }
     val selectedObject = copies.indexOfFirst { it.id == selectedInstance }.takeIf { it >= 0 }
     val selectedIndexes = copies.indices.filterTo(mutableSetOf()) { copies[it].id in selectedInstances }
     // The tower is drawn selected while it is the picked volume.
@@ -1446,6 +1460,11 @@ internal fun PlateState.toPrepareUiState(view: PrepareViewState): PrepareUiState
         plateImexMode = plateSettings.imexMode(),
         plateImexModes = partPlates().map { it.settings.effectiveImexMode(presets?.imexProcessMode.orEmpty()) },
         imexConflict = validation?.imexConflict == true,
+        exclusion = PlateExclusion(
+            heights = validation?.exclusionHeights.orEmpty(),
+            colors = validation?.exclusionColors?.takeIf { it.isNotEmpty() } ?: plate?.geometry?.exclusionColors.orEmpty(),
+            intersections = validation?.exclusionIntersections.orEmpty(),
+        ),
         imexGhosts = imexGhosts(),
         imexGhostTooltips = imexGhosts()?.heads.orEmpty().associate { ghost ->
             ghost.head to imexGhostTooltip(
@@ -1606,8 +1625,8 @@ internal fun PlateState.toPrepareUiState(view: PrepareViewState): PrepareUiState
             null
         },
         uniformScale = uniformScale,
-        objectClashed = copies.any { it.instance.inspection.fit == BuildVolumeFit.PARTLY_OUTSIDE },
-        clashedObjects = copies.filter { it.instance.printable && it.instance.inspection.fit == BuildVolumeFit.PARTLY_OUTSIDE }
+        objectClashed = copies.any { it.instance.inspection.fit == BuildVolumeFit.PARTLY_OUTSIDE || it.id in collidingCopies },
+        clashedObjects = copies.filter { it.instance.printable && (it.instance.inspection.fit == BuildVolumeFit.PARTLY_OUTSIDE || it.id in collidingCopies) }
             .map(SceneCopy::plateObject).distinct(),
         slicing = slicing,
         slicesCompleted = slicesCompleted,

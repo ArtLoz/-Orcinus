@@ -83,6 +83,12 @@ data class CanvasPreferences(
      * on unless it is "false".
      */
     val imexToolheadBoxes: Boolean = true,
+    /**
+     * show_collision_volumes: the plates show every collision volume of the
+     * printer at its full height, on an empty bed too (the View menu's "Show
+     * all collision volumes"); off by default (AppConfig::set_defaults()).
+     */
+    val collisionVolumes: Boolean = false,
 )
 
 /**
@@ -155,6 +161,8 @@ object AppConfigKeys {
     const val SHOW_PLATE_GRIDLINES = "show_plate_gridlines"
     /** The View menu's "Show IDEX/IQEX Toolhead": the preview's toolhead boxes, on unless "false" (no AppConfig default). */
     const val SHOW_IMEX_TOOLHEAD_BOXES = "show_imex_toolhead_boxes"
+    /** The View menu's "Show all collision volumes" (Plater::are_collision_volumes_shown()). */
+    const val SHOW_COLLISION_VOLUMES = "show_collision_volumes"
     const val SHOW_GCODE_WINDOW = "show_gcode_window"
     const val PREVIEW_DEFAULT_VIEW_TYPE = "preview_default_view_type"
     const val PREVIEW_LAST_VIEW_TYPE = "preview_last_view_type"
@@ -248,6 +256,7 @@ object AppConfigKeys {
         ENABLE_PRIMITIVE_SIZE_DIALOG,
         IMEX_PRE_SLICE_WARNINGS,
         SHOW_IMEX_TOOLHEAD_BOXES,
+        SHOW_COLLISION_VOLUMES,
         ENABLE_HIGH_LOW_TEMP_MIXED_PRINTING,
         AUTO_SLICE_AFTER_CHANGE,
         AUTO_SLICE_CHANGE_DELAY_SECONDS,

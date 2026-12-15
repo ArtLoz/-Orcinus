@@ -2021,7 +2021,8 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_describePlate(
         "<init>",
         "(JLjava/lang/String;[DD[F[F[F[FLjava/lang/String;Ljava/lang/String;Ljava/lang/String;I[DLjava/lang/String;ZZ[I[Ljava/lang/String;[D[Ljava/lang/String;"
         "[Ljava/lang/String;[I[I[FI"
-        "[Ljava/lang/String;[I[F[I[I[F[Ljava/lang/String;[I[D)V"
+        "[Ljava/lang/String;[I[F[I[I[F[Ljava/lang/String;[I[D"
+        "[I[D[I[F[F)V"
     );
     const double circle[3] = {plate.circle_center_x, plate.circle_center_y, plate.circle_radius};
     const jintArray logo_kinds = env->NewIntArray(static_cast<jsize>(plate.logo_kinds.size()));
@@ -2064,7 +2065,12 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_describePlate(
         to_java(env, plate.imex_marker_carriages),
         to_java(env, plate.imex_ghost_modes),
         to_java_ints(env, std::vector<int>(plate.imex_ghost_heads.begin(), plate.imex_ghost_heads.end())),
-        to_java(env, plate.imex_ghost_transforms.data(), plate.imex_ghost_transforms.size())
+        to_java(env, plate.imex_ghost_transforms.data(), plate.imex_ghost_transforms.size()),
+        to_java_ints(env, std::vector<int>(plate.exclusion_volume_extruders.begin(), plate.exclusion_volume_extruders.end())),
+        to_java(env, plate.exclusion_volume_ranges.data(), plate.exclusion_volume_ranges.size()),
+        to_java_ints(env, std::vector<int>(plate.exclusion_volume_counts.begin(), plate.exclusion_volume_counts.end())),
+        to_java(env, plate.exclusion_volume_points),
+        to_java(env, plate.exclusion_extruder_colors)
     );
 }
 
@@ -3523,7 +3529,8 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_validatePlate(
     const jmethodID constructor = env->GetMethodID(
         result_class,
         "<init>",
-        "(ZLjava/lang/String;IILjava/lang/String;[Ljava/lang/String;[I[I[Ljava/lang/String;[I[D[D[D[I[I[D[I[Ljava/lang/String;[I[D[DZ)V"
+        "(ZLjava/lang/String;IILjava/lang/String;[Ljava/lang/String;[I[I[Ljava/lang/String;[I[D[D[D[I[I[D[I[Ljava/lang/String;[I[D[DZ"
+        "[D[F[I[I[F)V"
     );
     return env->NewObject(
         result_class,
@@ -3549,7 +3556,12 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_validatePlate(
         ints(result.copy_hull_counts),
         to_java(env, result.copy_hulls.data(), result.copy_hulls.size()),
         to_java(env, result.copy_tops.data(), result.copy_tops.size()),
-        result.imex_conflict ? JNI_TRUE : JNI_FALSE
+        result.imex_conflict ? JNI_TRUE : JNI_FALSE,
+        to_java(env, result.exclusion_heights.data(), result.exclusion_heights.size()),
+        to_java(env, result.exclusion_intersections),
+        ints(result.exclusion_colliding_objects),
+        ints(result.exclusion_colliding_instances),
+        to_java(env, result.exclusion_extruder_colors)
     );
 }
 

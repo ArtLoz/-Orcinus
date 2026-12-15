@@ -463,7 +463,13 @@ class PresetSettingsTabs(
         /** Plater::on_config_change()'s keys of bed_shape_changed. */
         val BED_SHAPE_KEYS = setOf(
             "printable_area",
+            "bed_exclude_volume_mode",
             "bed_exclude_area",
+            "bed_exclude_volumes",
+            "extruder_bed_exclude_volumes",
+            "extruder_offset",
+            // exclusion_preview_changed: the collision volumes' preview is built anew.
+            "master_extruder_id",
             "bed_custom_texture",
             "bed_custom_model",
             "extruder_clearance_height_to_lid",

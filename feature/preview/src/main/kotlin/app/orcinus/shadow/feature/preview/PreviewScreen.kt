@@ -155,6 +155,7 @@ import app.orcinus.shadow.render.gcode.ToolpathsTimeMode
 import app.orcinus.shadow.render.gcode.ToolpathsViewType
 import app.orcinus.shadow.render.gcode.configName
 import app.orcinus.shadow.render.scene.LayerBounds
+import app.orcinus.shadow.render.scene.PlateExclusion
 import app.orcinus.shadow.render.scene.PlateGraphics
 import app.orcinus.shadow.render.scene.PlateNavigator
 import app.orcinus.shadow.render.scene.PlateShells
@@ -675,6 +676,9 @@ internal fun PreviewScreen(
                     followCurrentPlate = true,
                     plateNames = state.plateNames.map { it.ifEmpty { untitled } },
                     plateImexModes = state.plateImexModes,
+                    // PartPlate::render_exclusion_volume_previews() of every plate, whole with
+                    // Plater::are_collision_volumes_shown(); the intersections are the 3D view's.
+                    exclusion = PlateExclusion(state.exclusionHeights, canvas.collisionVolumes, state.exclusionColors),
                     orbitSpeed = canvas.orbitSpeed,
                     freeCamera = canvas.freeCamera,
                     zoomToFingers = canvas.zoomToMouse,
