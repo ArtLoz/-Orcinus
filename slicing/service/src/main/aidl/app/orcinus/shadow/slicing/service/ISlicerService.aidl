@@ -528,7 +528,7 @@ interface ISlicerService {
     PresetsParcel addFilament(@nullable String color, @nullable String preset);
     PresetsParcel removeFilament(int index);
     PresetsParcel selectFilament(int index, String name, String action);
-    PresetsParcel setFilamentColor(int index, String color);
+    PresetsParcel setFilamentColor(int index, in String[] colors, boolean gradient);
     /** add_mixed_filament() and edit_mixed_filament() */
     PresetsParcel addMixedFilament(in MixedFilamentParcel mix);
     PresetsParcel editMixedFilament(int slot, in MixedFilamentParcel mix);

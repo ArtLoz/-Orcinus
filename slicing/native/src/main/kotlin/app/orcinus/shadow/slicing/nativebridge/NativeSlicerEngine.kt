@@ -2868,8 +2868,8 @@ class NativeSlicerEngine(context: Context) :
         )
     }
 
-    override suspend fun setFilamentColor(index: Int, color: String): PresetsOutcome = whenReady(PresetsOutcome::Failure) {
-        NativeBindings.setFilamentColor(index.toLong(), color).toOutcome()
+    override suspend fun setFilamentColor(index: Int, colors: List<String>, gradient: Boolean): PresetsOutcome = whenReady(PresetsOutcome::Failure) {
+        NativeBindings.setFilamentColor(index.toLong(), colors.toTypedArray(), gradient).toOutcome()
     }
 
     override suspend fun printerConnection(): PrinterConnectionOutcome = whenReady(PrinterConnectionOutcome::Failure) {
@@ -3294,6 +3294,8 @@ class NativeSlicerEngine(context: Context) :
         tabPrinters = tabPrinters.map { it.toItem() },
         tabFilaments = tabFilaments.map { it.toItem() },
         filamentColors = filamentColors.toList(),
+        filamentMultiColors = filamentMultiColors.toList(),
+        filamentColorTypes = filamentColorTypes.toList(),
         filamentTypes = filamentTypes.toList(),
         filamentDisplayTypes = filamentDisplayTypes.toList(),
         nozzleDiameters = nozzleDiameters.toList(),

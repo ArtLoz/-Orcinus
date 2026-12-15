@@ -1027,8 +1027,12 @@ interface PresetManager {
     /** The preset of the filament at [index]. */
     suspend fun selectFilament(index: Int, name: ProfileId, action: PresetChangeAction = PresetChangeAction.ASK): PresetsOutcome
 
-    /** The colour the sidebar shows for the filament at [index]. */
-    suspend fun setFilamentColor(index: Int, color: String): PresetsOutcome
+    /**
+     * PlaterPresetComboBox::sync_colour_config() after the colour picker's OK:
+     * the filament at [index] takes [colors] ("#RRGGBB", or "#RRGGBBAA" with
+     * transparency; the first is its filament_colour), fading when [gradient].
+     */
+    suspend fun setFilamentColor(index: Int, colors: List<String>, gradient: Boolean): PresetsOutcome
 
     /** Sidebar::add_mixed_filament() after MixedFilamentDialog's OK: the mix joins the plate as its last filament. */
     suspend fun addMixedFilament(mix: MixedFilament): PresetsOutcome = PresetsOutcome.Failure("Mixed filaments are not supported")

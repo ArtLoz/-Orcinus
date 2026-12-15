@@ -3311,10 +3311,21 @@ TEST_CASE("A plate prints with several filaments the sidebar lists", "[Adapter][
     // The tab still edits the first filament.
     CHECK(changed.selection.filament == k2_plus_profiles().filament);
 
-    const orca::PresetState colored = orca::set_filament_color(1, "#123456");
+    const orca::PresetState colored = orca::set_filament_color(1, {"#123456"}, false);
     REQUIRE(colored.status == orca::SceneStatus::success);
     REQUIRE(colored.filament_colors.size() == 2);
     CHECK(colored.filament_colors[1] == "#123456");
+
+    // PlaterPresetComboBox::sync_colour_config() of a translucent gradient:
+    // the colours in order, the first as filament_colour, and type "0".
+    const orca::PresetState faded = orca::set_filament_color(1, {"#FF000080", "#00FF00", "#0000FF"}, true);
+    REQUIRE(faded.status == orca::SceneStatus::success);
+    CHECK(faded.filament_colors[1] == "#FF000080");
+    REQUIRE(faded.filament_multi_colors.size() >= 2);
+    CHECK(faded.filament_multi_colors[1] == "#FF000080 #00FF00 #0000FF");
+    REQUIRE(faded.filament_colour_types.size() >= 2);
+    CHECK(faded.filament_colour_types[1] == "0");
+    CHECK(orca::set_filament_color(1, {}, false).status != orca::SceneStatus::success);
 
     // Sidebar::delete_filament(): the plate keeps at least one filament.
     const orca::PresetState removed = orca::remove_filament(1);
@@ -9967,7 +9978,7 @@ TEST_CASE("Mixed filaments follow the physical ones, blend their colours and kee
     require_engine();
     REQUIRE(orca::select_preset(orca::PresetChoice::printer, "Creality K2 Plus 0.4 nozzle").status == orca::SceneStatus::success);
     REQUIRE(orca::select_preset(orca::PresetChoice::filament, "Generic PLA @K2 Plus-all").status == orca::SceneStatus::success);
-    REQUIRE(orca::set_filament_color(0, "#FFFFFF").status == orca::SceneStatus::success);
+    REQUIRE(orca::set_filament_color(0, {"#FFFFFF"}, false).status == orca::SceneStatus::success);
     const orca::PresetState two = orca::add_filament("#0000FF");
     REQUIRE(two.status == orca::SceneStatus::success);
     REQUIRE(two.physical_filaments == 2);

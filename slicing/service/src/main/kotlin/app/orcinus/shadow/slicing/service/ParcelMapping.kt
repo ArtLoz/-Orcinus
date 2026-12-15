@@ -1460,6 +1460,8 @@ private fun PresetsParcel.fill(presets: Presets) {
     tabPrinters = presets.tabPrinters.toParcels()
     tabFilaments = presets.tabFilaments.toParcels()
     filamentColors = presets.filamentColors.toTypedArray()
+    filamentMultiColors = presets.filamentMultiColors.toTypedArray()
+    filamentColorTypes = presets.filamentColorTypes.toTypedArray()
     filamentTypes = presets.filamentTypes.toTypedArray()
     filamentDisplayTypes = presets.filamentDisplayTypes.toTypedArray()
     nozzleDiameters = presets.nozzleDiameters.toTypedArray()
@@ -1607,6 +1609,8 @@ internal fun PresetsParcel.toPresetsOutcome(): PresetsOutcome {
         tabPrinters = tabPrinters.toItems(),
         tabFilaments = tabFilaments.toItems(),
         filamentColors = filamentColors.orEmpty().toList(),
+        filamentMultiColors = filamentMultiColors.orEmpty().toList(),
+        filamentColorTypes = filamentColorTypes.orEmpty().toList(),
         filamentTypes = filamentTypes.orEmpty().toList(),
         filamentDisplayTypes = filamentDisplayTypes.orEmpty().toList(),
         nozzleDiameters = nozzleDiameters.orEmpty().toList(),

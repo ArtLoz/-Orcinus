@@ -54,6 +54,13 @@ data class Presets(
     val tabFilaments: List<PresetListItem> = emptyList(),
     /** project_config's filament_colour: the colour of every filament of the plate, "#RRGGBB". */
     val filamentColors: List<String> = emptyList(),
+    /**
+     * project_config's filament_multi_colour as it is: the colours of every
+     * filament, space separated ("#RRGGBB" or "#RRGGBBAA").
+     */
+    val filamentMultiColors: List<String> = emptyList(),
+    /** project_config's filament_colour_type as it is: "0" where a filament's colours fade, "1" where they stand apart. */
+    val filamentColorTypes: List<String> = emptyList(),
     /** filament_type of every filament of the plate ("PLA", "PETG" ...), in the same order. */
     val filamentTypes: List<String> = emptyList(),
     /** DynamicPrintConfig::get_filament_type()'s displayed type of every filament ("Sup.PLA" for a support PLA). */

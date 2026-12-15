@@ -895,7 +895,7 @@ class PresetSettingsTabsTest {
 
         override suspend fun selectFilament(index: Int, name: ProfileId, action: PresetChangeAction) = PresetsOutcome.Failure("not used")
 
-        override suspend fun setFilamentColor(index: Int, color: String) = PresetsOutcome.Failure("not used")
+        override suspend fun setFilamentColor(index: Int, colors: List<String>, gradient: Boolean) = PresetsOutcome.Failure("not used")
 
         override suspend fun setupPrinters() = SetupPrintersOutcome.Failure("not used")
 

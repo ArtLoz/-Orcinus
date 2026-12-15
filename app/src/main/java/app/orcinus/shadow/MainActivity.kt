@@ -39,6 +39,7 @@ import app.orcinus.shadow.core.model.EngineAvailability
 import app.orcinus.shadow.core.model.ExternalDocumentReference
 import app.orcinus.shadow.core.ui.LocalToolpathsExport
 import app.orcinus.shadow.core.ui.R as CoreUiR
+import app.orcinus.shadow.core.ui.color.LocalColorPickerStore
 import app.orcinus.shadow.di.AppContainer
 import app.orcinus.shadow.core.ui.orca.LocalOrcaCatalog
 import app.orcinus.shadow.core.ui.orca.OrcaCatalog
@@ -119,6 +120,8 @@ class MainActivity : ComponentActivity() {
                     // The preview offers the File menu its toolpaths while it shows them.
                     LocalToolpathsExport provides remember { mutableStateOf(null) },
                     LocalKeyboardShortcuts provides shortcuts,
+                    // ColorPickerDialog keeps its favorites in OrcaSlicer.conf.
+                    LocalColorPickerStore provides container.colorPickerPreferences,
                 ) {
                     // The notifications' close button, "More" and minimize button in the app's language.
                     ProvideOrcaNotificationLabels {

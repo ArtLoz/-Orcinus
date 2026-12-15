@@ -515,7 +515,9 @@ class PlateFilamentsUseCase(
 
     fun select(index: Int, name: ProfileId) = change(FlushVolumesChange.FILAMENT_CHANGED, index) { presetManager.selectFilament(index, name) }
 
-    fun setColor(index: Int, color: String) = change(FlushVolumesChange.COLOR_CHANGED, index) { presetManager.setFilamentColor(index, color) }
+    /** PlaterPresetComboBox::sync_colour_config(): the filament at [index] takes [colors], fading when [gradient]. */
+    fun setColor(index: Int, colors: List<String>, gradient: Boolean) =
+        change(FlushVolumesChange.COLOR_CHANGED, index) { presetManager.setFilamentColor(index, colors, gradient) }
 
     /**
      * A change of the filaments: [action], then [plate] with the number of

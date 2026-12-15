@@ -63,6 +63,9 @@ import app.orcinus.shadow.core.designsystem.icon.orcaIcon
 import app.orcinus.shadow.core.designsystem.component.orcaClickable
 import app.orcinus.shadow.core.designsystem.layout.OrcaPageList
 import app.orcinus.shadow.core.designsystem.theme.OrcaTheme
+import app.orcinus.shadow.core.model.ColorBytes
+import app.orcinus.shadow.core.model.ColorPickerModel
+import app.orcinus.shadow.core.model.ColorSelection
 import app.orcinus.shadow.core.model.GcodePlaceholderInfo
 import app.orcinus.shadow.core.model.GcodePlaceholdersOutcome
 import app.orcinus.shadow.core.model.SettingChoice
@@ -76,6 +79,7 @@ import app.orcinus.shadow.core.model.SettingsLineOption
 import app.orcinus.shadow.core.model.SettingsPage
 import app.orcinus.shadow.core.model.SettingsRequest
 import app.orcinus.shadow.core.ui.R
+import app.orcinus.shadow.core.ui.color.ColorPickerDialog
 import app.orcinus.shadow.core.ui.orca.orcaString
 import app.orcinus.shadow.core.ui.orca.orcaText
 
@@ -663,11 +667,17 @@ private fun ColorField(value: String, enabled: Boolean, onCommit: (String) -> Un
             .orcaClickable(enabled = enabled, role = Role.Button, onClickLabel = stringResource(R.string.setting_color)) { picking = true },
     )
     if (picking) {
-        SettingColorDialog(
-            value = value,
-            onPick = {
+        // ColourPicker::on_button_click(): the picker opens at the colour, opaque, black for none,
+        // and with neither alpha nor a gradient; get_value() is encode_color()'s "#RRGGBB", empty
+        // for none, and a colour that changes it is committed (apply_user_color()).
+        val current = ColorPickerModel.parseHex(value)
+        val previous = current?.let { ColorPickerModel.toHex(it).take(7) }.orEmpty()
+        ColorPickerDialog(
+            initial = ColorSelection.solid(ColorPickerModel.toHex((current ?: ColorBytes(0, 0, 0)).copy(alpha = 255))),
+            onConfirm = { selection ->
                 picking = false
-                if (it != value) onCommit(it)
+                val picked = selection.colors[0].take(7)
+                if (picked != previous) onCommit(picked)
             },
             onDismiss = { picking = false },
         )

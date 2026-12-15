@@ -18,6 +18,9 @@ parcelable PresetsParcel {
     @nullable PresetItemParcel[] tabFilaments;
     /** The colour of every filament of the plate, "#RRGGBB". */
     @nullable String[] filamentColors;
+    /** Presets.filamentMultiColors and filamentColorTypes */
+    @nullable String[] filamentMultiColors;
+    @nullable String[] filamentColorTypes;
     /** filament_type of every filament of the plate. */
     @nullable String[] filamentTypes;
     /** The displayed type of every filament of the plate. */

@@ -343,7 +343,8 @@ jobject to_java(JNIEnv* env, const orcinus::orca::PresetState& state)
         "[Lapp/orcinus/shadow/slicing/nativebridge/NativePresetItem;"
         "Ljava/lang/String;Ljava/lang/String;IZI"
         "[Lapp/orcinus/shadow/slicing/nativebridge/NativeMixedFilamentSlot;"
-        "[Ljava/lang/String;[ILjava/lang/String;[I)V"
+        "[Ljava/lang/String;[ILjava/lang/String;[I"
+        "[Ljava/lang/String;[Ljava/lang/String;)V"
     );
     return env->NewObject(
         state_class,
@@ -403,7 +404,9 @@ jobject to_java(JNIEnv* env, const orcinus::orca::PresetState& state)
         to_java(env, state.imex_modes),
         to_java_ints(env, std::vector<int>(state.imex_mode_kinds.begin(), state.imex_mode_kinds.end())),
         to_java(env, state.imex_process_mode),
-        to_java_ints(env, std::vector<int>(state.imex_physical_extruder_map.begin(), state.imex_physical_extruder_map.end()))
+        to_java_ints(env, std::vector<int>(state.imex_physical_extruder_map.begin(), state.imex_physical_extruder_map.end())),
+        to_java(env, state.filament_multi_colors),
+        to_java(env, state.filament_colour_types)
     );
 }
 
@@ -2857,9 +2860,15 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_suppressFilamentTemp
 }
 
 extern "C" JNIEXPORT jobject JNICALL
-Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_setFilamentColor(JNIEnv* env, jobject /* this */, jlong index, jstring color)
+Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_setFilamentColor(
+    JNIEnv* env,
+    jobject /* this */,
+    jlong index,
+    jobjectArray colors,
+    jboolean gradient
+)
 {
-    return to_java(env, orcinus::orca::set_filament_color(index, to_utf8(env, color)));
+    return to_java(env, orcinus::orca::set_filament_color(index, to_strings(env, colors), gradient == JNI_TRUE));
 }
 
 extern "C" JNIEXPORT jobject JNICALL

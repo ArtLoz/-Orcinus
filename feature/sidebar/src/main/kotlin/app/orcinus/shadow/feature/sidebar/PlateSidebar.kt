@@ -118,6 +118,9 @@ import app.orcinus.shadow.core.model.EngineAvailability
 import app.orcinus.shadow.core.model.EngineState
 import app.orcinus.shadow.core.model.EngineVersion
 import app.orcinus.shadow.core.model.ExternalDocumentReference
+import app.orcinus.shadow.core.model.FilamentColorPicker
+import app.orcinus.shadow.core.model.FilamentColorPickerValue
+import app.orcinus.shadow.core.model.FilamentSwatch
 import app.orcinus.shadow.core.model.FlashforgeDiscoveryOutcome
 import app.orcinus.shadow.core.model.FlowRateCalibration
 import app.orcinus.shadow.core.model.FlushOption
@@ -187,6 +190,7 @@ import app.orcinus.shadow.core.model.selectedCopies
 import app.orcinus.shadow.core.ui.ExportResultDialog
 import app.orcinus.shadow.core.ui.LocalToolpathsExport
 import app.orcinus.shadow.core.ui.R as UiR
+import app.orcinus.shadow.core.ui.color.ColorPickerDialog
 import app.orcinus.shadow.core.ui.displayName
 import app.orcinus.shadow.core.ui.network.rememberLocalNetworkAccess
 import app.orcinus.shadow.core.ui.orca.orcaString
@@ -217,7 +221,6 @@ import app.orcinus.shadow.core.ui.settings.PresetChangeActions
 import app.orcinus.shadow.core.ui.settings.PresetChangeDialog
 import app.orcinus.shadow.core.ui.settings.PresetComparisonActions
 import app.orcinus.shadow.core.ui.settings.PrinterConnectionSheet
-import app.orcinus.shadow.core.ui.settings.SettingColorDialog
 import app.orcinus.shadow.core.ui.settings.SettingsActions
 import app.orcinus.shadow.core.ui.settings.SettingsModeSwitch
 import app.orcinus.shadow.core.ui.settings.SettingsNoticeDialog
@@ -778,7 +781,7 @@ class SidebarViewModel(
 
     fun selectFilament(index: Int, name: ProfileId) = plateFilaments.select(index, name)
 
-    fun setFilamentColor(index: Int, color: String) = plateFilaments.setColor(index, color)
+    fun setFilamentColor(index: Int, colors: List<String>, gradient: Boolean) = plateFilaments.setColor(index, colors, gradient)
 
     /** The mixed filaments of the plate (Sidebar::add_mixed_filament() and the rest). */
     fun addMixedFilament(mix: MixedFilament) = plateFilaments.addMixed(mix)
@@ -1814,7 +1817,8 @@ internal class FilamentActions(
     val add: () -> Unit,
     val remove: (Int) -> Unit,
     val select: (Int, ProfileId) -> Unit,
-    val setColor: (Int, String) -> Unit,
+    /** PlaterPresetComboBox::sync_colour_config(): the slot's colours, fading when the flag is set. */
+    val setColor: (index: Int, colors: List<String>, gradient: Boolean) -> Unit,
     /** "Merge with": the slot leaves, and the other one takes its objects. */
     val merge: (index: Int, into: Int) -> Unit = { _, _ -> },
     /** "Edit": the filament tab edits the slot. */
@@ -1831,7 +1835,7 @@ internal class FilamentActions(
     val previewMixed: suspend (MixedFilament) -> MixedFilamentPreview? = { null },
 ) {
     companion object {
-        val NONE = FilamentActions(add = {}, remove = {}, select = { _, _ -> }, setColor = { _, _ -> })
+        val NONE = FilamentActions(add = {}, remove = {}, select = { _, _ -> }, setColor = { _, _, _ -> })
     }
 }
 
@@ -2837,10 +2841,13 @@ internal fun PlateSidebarContent(
                             .weight(1f)
                             .then(filamentAnchors.getOrNull(index)?.let { Modifier.orcaPickerAnchor(it) } ?: Modifier),
                     ) {
-                        // PresetComboBox's clr_picker: the swatch picks the filament's colour.
+                        // PresetComboBox's clr_picker: the swatch picks the filament's colour,
+                        // and shows its colours as get_extruder_color_icons() draws them.
+                        val swatch = presets?.let { FilamentSwatch.of(it, index) }
                         OrcaFilamentSlot(
                             number = index + 1,
-                            color = slotColor(presets, state, index),
+                            colors = swatch?.colors?.map { Color(it.red, it.green, it.blue, it.alpha) } ?: listOf(slotColor(presets, state, index)),
+                            gradient = swatch?.gradient == true,
                             modifier = Modifier.orcaClickable(
                                 enabled = enabled,
                                 role = Role.Button,
@@ -3180,12 +3187,21 @@ internal fun PlateSidebarContent(
 
     // The colour of a filament, which the plate then paints its objects with
     // and works the flushing volumes out again for (on_filament_color_changed).
+    // PlaterPresetComboBox::show_default_color_picker(): the slot's colours, a gradient and
+    // transparency allowed; colours the picker cannot hold stay until another is chosen.
     pickingColor?.let { index ->
-        SettingColorDialog(
-            value = presets?.filamentColors?.getOrNull(index).orEmpty(),
-            onPick = { color ->
+        val value = presets?.let { FilamentColorPicker.value(it, index) } ?: FilamentColorPickerValue(emptyList())
+        val initial = FilamentColorPicker.initial(value)
+        ColorPickerDialog(
+            initial = initial,
+            options = FilamentColorPicker.OPTIONS,
+            preserveMultiColor = FilamentColorPicker.selection(value) == null,
+            onConfirm = { selection ->
                 pickingColor = null
-                if (!color.equals(presets?.filamentColors?.getOrNull(index), ignoreCase = true)) filaments.setColor(index, color)
+                if (FilamentColorPicker.changed(initial, selection)) {
+                    val selected = FilamentColorPicker.result(selection)
+                    filaments.setColor(index, selected.colors, selected.gradient)
+                }
             },
             onDismiss = { pickingColor = null },
         )

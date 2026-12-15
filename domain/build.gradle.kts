@@ -20,6 +20,8 @@ dependencies {
     api(libs.kotlinx.coroutines.core)
     implementation(project(":slicing:api"))
     implementation(project(":storage:api"))
+    // ColorPickerPreferences: the colour picker's favorites, kept as JSON as OrcaSlicer keeps them.
+    implementation(libs.kotlinx.serialization.json)
 
     testImplementation(kotlin("test"))
 }

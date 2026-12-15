@@ -46,6 +46,7 @@ import app.orcinus.shadow.core.designsystem.component.OrcaIconButton
 import app.orcinus.shadow.core.designsystem.component.OrcaSheet
 import app.orcinus.shadow.core.designsystem.component.OrcaSpinInput
 import app.orcinus.shadow.core.designsystem.theme.OrcaTheme
+import app.orcinus.shadow.core.model.ColorSelection
 import app.orcinus.shadow.core.model.OrcaText
 import app.orcinus.shadow.core.model.TextureFilamentEntry
 import app.orcinus.shadow.core.model.TextureFilamentKind
@@ -55,9 +56,9 @@ import app.orcinus.shadow.core.model.TextureMapping
 import app.orcinus.shadow.core.model.TextureMeshRepair
 import app.orcinus.shadow.core.model.TexturePreviewMode
 import app.orcinus.shadow.core.model.parseFilamentColor
+import app.orcinus.shadow.core.ui.color.ColorPickerDialog
 import app.orcinus.shadow.core.ui.orca.orcaString
 import app.orcinus.shadow.core.ui.orca.orcaText
-import app.orcinus.shadow.core.ui.settings.SettingColorDialog
 import app.orcinus.shadow.core.designsystem.R as DesignR
 
 /** What TextureImportDialog's controls do, through TextureImportPrompt. */
@@ -162,12 +163,13 @@ fun TextureImportDialog(
         )
     }
     addingRow?.let { row ->
-        val source = dialog.mapping.matches.getOrNull(row)?.clusterColor ?: "#808080"
-        SettingColorDialog(
-            value = source,
-            onPick = { color ->
+        // FilamentSelectPopup's "+ Add Material": the colour picker opens at black, one opaque
+        // colour, and the new filament takes it as "#RRGGBB".
+        ColorPickerDialog(
+            initial = ColorSelection.solid("#000000FF"),
+            onConfirm = { selection ->
                 addingRow = null
-                actions.addMaterial(row, color)
+                actions.addMaterial(row, selection.colors[0].take(7))
             },
             onDismiss = { addingRow = null },
         )

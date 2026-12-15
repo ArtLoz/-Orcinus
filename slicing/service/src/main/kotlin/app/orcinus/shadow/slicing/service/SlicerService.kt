@@ -1277,8 +1277,8 @@ abstract class SlicerService<E> : Service()
         override fun selectFilament(index: Int, name: String, action: String): PresetsParcel =
             runBlocking { engine.selectFilament(index, ProfileId(name), PresetChangeAction.valueOf(action)) }.toParcel()
 
-        override fun setFilamentColor(index: Int, color: String): PresetsParcel =
-            runBlocking { engine.setFilamentColor(index, color) }.toParcel()
+        override fun setFilamentColor(index: Int, colors: Array<String>, gradient: Boolean): PresetsParcel =
+            runBlocking { engine.setFilamentColor(index, colors.toList(), gradient) }.toParcel()
 
         override fun addMixedFilament(mix: MixedFilamentParcel): PresetsParcel = runBlocking { engine.addMixedFilament(mix.toMix()) }.toParcel()
 

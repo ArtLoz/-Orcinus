@@ -1573,8 +1573,8 @@ class RemoteSlicerEngine(
     override suspend fun selectFilament(index: Int, name: ProfileId, action: PresetChangeAction): PresetsOutcome =
         remote(PresetsOutcome::Failure) { selectFilament(index, name.value, action.name).toPresetsOutcome() }
 
-    override suspend fun setFilamentColor(index: Int, color: String): PresetsOutcome =
-        remote(PresetsOutcome::Failure) { setFilamentColor(index, color).toPresetsOutcome() }
+    override suspend fun setFilamentColor(index: Int, colors: List<String>, gradient: Boolean): PresetsOutcome =
+        remote(PresetsOutcome::Failure) { setFilamentColor(index, colors.toTypedArray(), gradient).toPresetsOutcome() }
 
     override suspend fun addMixedFilament(mix: MixedFilament): PresetsOutcome =
         remote(PresetsOutcome::Failure) { addMixedFilament(mix.toParcel()).toPresetsOutcome() }

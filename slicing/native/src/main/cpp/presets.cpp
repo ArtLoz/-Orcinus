@@ -479,6 +479,12 @@ PresetState preset_state(Slic3r::PresetBundle& bundle)
         state.filament_colors = colors->values;
     }
     state.filament_colors.resize(bundle.filament_presets.size());
+    if (const auto* multi = bundle.project_config.option<Slic3r::ConfigOptionStrings>("filament_multi_colour"); multi != nullptr) {
+        state.filament_multi_colors = multi->values;
+    }
+    if (const auto* types = bundle.project_config.option<Slic3r::ConfigOptionStrings>("filament_colour_type"); types != nullptr) {
+        state.filament_colour_types = types->values;
+    }
     for (const std::string& name : bundle.filament_presets) {
         const Slic3r::Preset* const filament = bundle.filaments.find_preset(name, false);
         const auto* const types = filament == nullptr ? nullptr : filament->config.option<Slic3r::ConfigOptionStrings>("filament_type");
@@ -1402,7 +1408,7 @@ void finish_filament_edit()
     engine().editing_filament = -1;
 }
 
-PresetState set_filament_color(const std::int64_t index, const std::string& color)
+PresetState set_filament_color(const std::int64_t index, const std::vector<std::string>& colors, const bool gradient)
 {
     const std::lock_guard<std::mutex> engine_lock(engine().mutex);
     if (engine().bundle == nullptr) {
@@ -1411,26 +1417,28 @@ PresetState set_filament_color(const std::int64_t index, const std::string& colo
     try {
         Slic3r::PresetBundle& bundle = *engine().bundle;
         follow_config(engine());
-        auto* colors = bundle.project_config.option<Slic3r::ConfigOptionStrings>("filament_colour");
-        if (colors == nullptr || index < 0 || std::size_t(index) >= bundle.filament_presets.size()) {
+        auto* colour_opt = bundle.project_config.option<Slic3r::ConfigOptionStrings>("filament_colour");
+        if (colour_opt == nullptr || colors.empty() || index < 0 || std::size_t(index) >= bundle.filament_presets.size()) {
             return preset_failure(SceneStatus::profile_not_found, "No such filament slot");
         }
-        if (colors->values.size() < bundle.filament_presets.size()) {
-            colors->values.resize(bundle.filament_presets.size(), color);
+        // PlaterPresetComboBox::sync_colour_config(): the slot's colours, space
+        // separated, its first colour, and "0" for a gradient, "1" otherwise.
+        auto* multi_colour_opt = bundle.project_config.option<Slic3r::ConfigOptionStrings>("filament_multi_colour", true);
+        auto* colour_type_opt = bundle.project_config.option<Slic3r::ConfigOptionStrings>("filament_colour_type", true);
+        const std::size_t slot = std::size_t(index);
+        for (Slic3r::ConfigOptionStrings* option : {multi_colour_opt, colour_type_opt, colour_opt}) {
+            if (slot >= option->values.size()) {
+                option->values.resize(slot + 1);
+            }
         }
-        colors->values[std::size_t(index)] = color;
-        // PlaterPresetComboBox::sync_colour_config() of the colour picker's one
-        // colour: the slot's colours are that colour alone, and not a gradient.
-        auto* multi_colour = bundle.project_config.option<Slic3r::ConfigOptionStrings>("filament_multi_colour", true);
-        auto* colour_type = bundle.project_config.option<Slic3r::ConfigOptionStrings>("filament_colour_type", true);
-        if (std::size_t(index) >= multi_colour->values.size()) {
-            multi_colour->values.resize(std::size_t(index) + 1);
+        std::string clr_str;
+        for (const std::string& clr : colors) {
+            clr_str += clr + " ";
         }
-        if (std::size_t(index) >= colour_type->values.size()) {
-            colour_type->values.resize(std::size_t(index) + 1);
-        }
-        multi_colour->values[std::size_t(index)] = color;
-        colour_type->values[std::size_t(index)] = "1";
+        clr_str.pop_back();
+        multi_colour_opt->values[slot] = clr_str;
+        colour_opt->values[slot] = colors.front();
+        colour_type_opt->values[slot] = gradient ? "0" : "1";
         export_selections(bundle);
         save_config(engine());
         return preset_state(bundle);

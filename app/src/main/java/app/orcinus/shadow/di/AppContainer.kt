@@ -209,6 +209,7 @@ import app.orcinus.shadow.domain.plate.PlateValidationUpdates
 import app.orcinus.shadow.domain.plate.VolumeMenuUseCase
 import app.orcinus.shadow.domain.plate.WipeTowerUpdates
 import app.orcinus.shadow.domain.preferences.AppPreferences
+import app.orcinus.shadow.domain.preferences.ColorPickerPreferences
 import app.orcinus.shadow.domain.preferences.RecentSendChoicesUseCase
 import app.orcinus.shadow.domain.preferences.SetPreferenceUseCase
 import app.orcinus.shadow.feature.about.NoticeViewModel
@@ -278,6 +279,9 @@ class AppContainer(context: Context) : AboutViewModelFactory {
 
     // OrcaSlicer's Preferences, which the engine keeps in its app configuration.
     private val appPreferences = AppPreferences(engine)
+
+    /** ColorPickerDialog's favorites and palette sidebar, in the engine's app configuration. */
+    val colorPickerPreferences = ColorPickerPreferences(engine)
 
     /** The app's access to documents, which the recent projects and the model files' documents keep. */
     private val documentAccess = AppDocumentAccess(applicationContext)

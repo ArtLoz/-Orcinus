@@ -5346,8 +5346,8 @@ class PlateUseCasesTest {
             return presets
         }
 
-        override suspend fun setFilamentColor(index: Int, color: String): PresetsOutcome {
-            filamentCalls += "color:$index:$color"
+        override suspend fun setFilamentColor(index: Int, colors: List<String>, gradient: Boolean): PresetsOutcome {
+            filamentCalls += "color:$index:${colors.joinToString(" ")}:$gradient"
             return presets
         }
 

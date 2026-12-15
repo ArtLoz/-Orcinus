@@ -1594,6 +1594,13 @@ struct PresetState {
     ProfileSelection selection;
     // project_config's filament_colour: the colour of every filament, "#RRGGBB".
     std::vector<std::string> filament_colors;
+    // project_config's filament_multi_colour and filament_colour_type as they
+    // are: the colours of every filament, space separated, and whether they
+    // fade ("0") or stand apart, which the sidebar's swatches draw
+    // (get_extruder_color_icons()) and its colour picker opens with
+    // (filament_color_picker_value() of PresetComboBoxes.cpp).
+    std::vector<std::string> filament_multi_colors;
+    std::vector<std::string> filament_colour_types;
     // filament_type of every filament's preset ("PLA", "PETG" ...), which the
     // send dialog of a printer with material boxes matches its slots by.
     std::vector<std::string> filament_types;
@@ -1823,8 +1830,11 @@ MixedFilamentPreview preview_mixed_filament(const MixedFilament& mix);
 // unsaved changes.
 PresetState select_filament(std::int64_t index, const std::string& name, PresetChangeAction action = PresetChangeAction::ask);
 
-// The colour the sidebar shows for a filament (project_config's filament_colour).
-PresetState set_filament_color(std::int64_t index, const std::string& color);
+// PlaterPresetComboBox::sync_colour_config() after the colour picker's OK: the
+// filament's colours ("#RRGGBB", or "#RRGGBBAA" with transparency) as
+// filament_multi_colour keeps them, the first one as its filament_colour, and
+// whether they fade (filament_colour_type "0") or stand apart ("1").
+PresetState set_filament_color(std::int64_t index, const std::vector<std::string>& colors, bool gradient);
 
 // ParamsDialog closing (Sidebar::finish_param_edit()): the filament tab edits
 // no slot any more.

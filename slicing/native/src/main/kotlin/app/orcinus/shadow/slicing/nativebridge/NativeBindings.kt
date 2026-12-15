@@ -325,6 +325,9 @@ internal class NativePresetState(
     @JvmField val imexProcessMode: String,
     /** effective_physical_extruder_map() of an IDEX/IQEX printer. */
     @JvmField val imexPhysicalExtruderMap: IntArray,
+    /** project_config's filament_multi_colour and filament_colour_type, as they are. */
+    @JvmField val filamentMultiColors: Array<String>,
+    @JvmField val filamentColorTypes: Array<String>,
 )
 
 /** MixedFilament of orca_engine_adapter.hpp; the curve flattened to x, y and the two tangents of each point. */
@@ -2678,7 +2681,7 @@ internal object NativeBindings {
 
     external fun selectFilament(index: Long, name: String, action: Long): NativePresetState
 
-    external fun setFilamentColor(index: Long, color: String): NativePresetState
+    external fun setFilamentColor(index: Long, colors: Array<String>, gradient: Boolean): NativePresetState
 
     /** add_mixed_filament() */
     external fun addMixedFilament(mix: NativeMixedFilament): NativePresetState
