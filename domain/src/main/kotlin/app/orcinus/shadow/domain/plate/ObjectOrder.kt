@@ -10,6 +10,8 @@ import app.orcinus.shadow.core.model.PlateState
 import app.orcinus.shadow.core.model.ScenePath
 import app.orcinus.shadow.core.model.SlicingProfileSelection
 import app.orcinus.shadow.core.model.VolumeType
+import app.orcinus.shadow.core.model.isPreciseSeam
+import app.orcinus.shadow.core.model.isPreciseSeamStrong
 import app.orcinus.shadow.core.model.mesh
 import app.orcinus.shadow.core.model.placing
 import app.orcinus.shadow.core.model.plateOf
@@ -143,13 +145,16 @@ fun PlateState.canMoveObject(from: ScenePath, to: ScenePath): Boolean {
  * (ObjectPartId.index) may take the place of the volume [to]. Volumes trade
  * places with volumes of their kind alone; a model part moves while the
  * object has another one, onto the first volume or with a model part first;
- * negative parts, modifiers, blockers and enforcers move among their own.
+ * negative parts, modifiers, blockers and enforcers move among their own, and
+ * a Precise Seam modifier among those of its group, strong or weak.
  */
 fun PlateObject.canMoveVolume(from: Int, to: Int): Boolean {
     if (from == to) return false
     val dragged = volumeAt(from)?.type ?: return false
     val target = volumeAt(to)?.type ?: return false
     if (dragged == target && dragged != VolumeType.PART) return true
+    // Allow reordering only within the strong or weak modifier group.
+    if (dragged.isPreciseSeam && target.isPreciseSeam) return dragged.isPreciseSeamStrong == target.isPreciseSeamStrong
     if (dragged != target) return false
     val solids = (0..parts.size).count { volumeAt(it)?.type == VolumeType.PART }
     if (solids < 2) return false

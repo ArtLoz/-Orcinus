@@ -16,6 +16,7 @@ import app.orcinus.shadow.core.model.SettingsClipboard
 import app.orcinus.shadow.core.model.SettingsItemKind
 import app.orcinus.shadow.core.model.VolumeType
 import app.orcinus.shadow.core.model.isCut
+import app.orcinus.shadow.core.model.isPreciseSeam
 import app.orcinus.shadow.core.model.reloadableVolumes
 import app.orcinus.shadow.core.model.volumeAt
 import app.orcinus.shadow.core.ui.R
@@ -108,8 +109,10 @@ class PartMenuActions(
     val editProcessSettings: () -> Unit,
     val copyProcessSettings: () -> Unit,
     val pasteProcessSettings: () -> Unit,
-    /** ObjectList::set_volume_type() */
+    /** ObjectList::set_volume_type() of "Change type": a Precise Seam modifier keeps its subtype for "Precise Seam". */
     val changeType: (VolumeType) -> Unit,
+    /** ObjectList::set_volume_type(type, false) of the "Precise Seam Type" submenu: the subtype as picked. */
+    val setPreciseSeamType: (VolumeType) -> Unit,
     /** Plater::reload_from_disk() of the volume. */
     val reloadFromDisk: () -> Unit,
     /** Opens the file to replace the volume's mesh with (Plater::replace_with_stl). */
@@ -176,17 +179,21 @@ fun PartMenuItems(state: PartMenuState, actions: PartMenuActions, dismiss: () ->
         paste = run(actions.pasteProcessSettings),
     )
     // append_menu_item_change_type(): the kinds of volume, the volume's checked;
-    // a text or an SVG is no support blocker or enforcer.
+    // a text or an SVG is no support blocker or enforcer, nor a Precise Seam modifier.
     OrcaSubmenu(text = orcaString("Change Type"), enabled = enabled) {
         VOLUME_TYPES.forEach { (type, label) ->
-            val support = type == VolumeType.SUPPORT_BLOCKER || type == VolumeType.SUPPORT_ENFORCER
             OrcaMenuCheckItem(
                 text = orcaString(label),
-                checked = state.type == type,
-                enabled = enabled && !(support && embossed != null),
+                checked = changeTypeChecked(type, setOf(state.type)),
+                enabled = enabled && !(refusedByEmboss(type) && embossed != null),
                 onClick = run { actions.changeType(type) },
             )
         }
+    }
+    // MenuFactory::part_menu() appends append_menu_item_precise_seam_submenu(),
+    // which stands right after "Change Type" for a Precise Seam modifier.
+    if (state.type.isPreciseSeam) {
+        PreciseSeamTypeSubmenu(types = setOf(state.type), enabled = enabled) { type -> run { actions.setPreciseSeamType(type) }() }
     }
     // append_menu_item_reload_from_disk(): Plater::can_reload_from_disk() of the volume, which
     // text_part_menu() and svg_part_menu() do not offer.
@@ -215,11 +222,59 @@ fun PartMenuItems(state: PartMenuState, actions: PartMenuActions, dismiss: () ->
     actions.editInParameterTable?.let { ParameterTableItem(enabled = enabled && state.type == VolumeType.PART, onClick = run(it)) }
 }
 
-/** The types "Change type" offers, with their texts (MenuFactory::append_menu_item_change_type). */
-private val VOLUME_TYPES = listOf(
+/**
+ * The types "Change type" offers, with their texts (MenuFactory::append_menu_item_change_type);
+ * its single "Precise Seam" entry is a Seam Center, which a Precise Seam modifier
+ * changed to it does not take (set_volume_type()'s preserve_ps_subtype).
+ */
+internal val VOLUME_TYPES = listOf(
     VolumeType.PART to "Part",
     VolumeType.NEGATIVE to "Negative Part",
     VolumeType.MODIFIER to "Modifier",
     VolumeType.SUPPORT_BLOCKER to "Support Blocker",
     VolumeType.SUPPORT_ENFORCER to "Support Enforcer",
+    VolumeType.PRECISE_SEAM_CENTER to "Precise Seam",
 )
+
+/**
+ * append_menu_item_change_type()'s check mark: a type some selected volume has;
+ * "Precise Seam" stands for all six subtypes, so any of them checks it.
+ */
+internal fun changeTypeChecked(type: VolumeType, selected: Set<VolumeType>): Boolean =
+    if (type == VolumeType.PRECISE_SEAM_CENTER) selected.any { it.isPreciseSeam } else type in selected
+
+/** A type no text or SVG takes (append_menu_item_change_type() turns it off): a support blocker or enforcer, or a Precise Seam modifier. */
+internal fun refusedByEmboss(type: VolumeType): Boolean =
+    type == VolumeType.SUPPORT_BLOCKER || type == VolumeType.SUPPORT_ENFORCER || type.isPreciseSeam
+
+/**
+ * The subtypes of append_menu_item_precise_seam_submenu() (PS_TYPES), in its
+ * order, with their texts, which also name the modes in the slicing warnings.
+ */
+internal val PRECISE_SEAM_TYPES = mapOf(
+    VolumeType.PRECISE_SEAM_CENTER to "Seam Center",
+    VolumeType.PRECISE_SEAM_LEFT to "Seam Left",
+    VolumeType.PRECISE_SEAM_RIGHT to "Seam Right",
+    VolumeType.PRECISE_SEAM_ENFORCED to "Seam Enforced",
+    VolumeType.PRECISE_SEAM_BLOCKED to "Seam Blocked",
+    VolumeType.PRECISE_SEAM_NEUTRAL to "Seam Neutral",
+)
+
+/**
+ * MenuFactory::append_menu_item_precise_seam_submenu(), which a selection of
+ * Precise Seam modifiers alone has: every subtype, each checked while a
+ * selected volume has it, and the one picked goes to all of them.
+ */
+@Composable
+internal fun PreciseSeamTypeSubmenu(types: Set<VolumeType>, enabled: Boolean, onPick: (VolumeType) -> Unit) {
+    OrcaSubmenu(text = orcaString("Precise Seam Type"), enabled = enabled) {
+        PRECISE_SEAM_TYPES.forEach { (type, label) ->
+            OrcaMenuCheckItem(
+                text = orcaString(label),
+                checked = type in types,
+                enabled = enabled,
+                onClick = { onPick(type) },
+            )
+        }
+    }
+}

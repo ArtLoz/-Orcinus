@@ -4256,6 +4256,37 @@ class PlateUseCasesTest {
     }
 
     @Test
+    fun `Precise Seam keeps the subtype of its modifiers, and the volumes that join it sort in after them`() {
+        val modifier = PART.copy(mesh = ScenePath("/scene/objects/modifier.mesh"), type = VolumeType.MODIFIER)
+        val left = PART.copy(mesh = ScenePath("/scene/objects/left.mesh"), type = VolumeType.PRECISE_SEAM_LEFT)
+        val enforced = PART.copy(mesh = ScenePath("/scene/objects/enforced.mesh"), type = VolumeType.PRECISE_SEAM_ENFORCED)
+        val cube = CUBE.copy(parts = listOf(PART, modifier, left, enforced))
+        val inspector = FakeInspector()
+        val change = ChangeVolumeTypeUseCase(inspector, FakeSceneFiles(), FakeRepository(readyState(cube)), scope)
+
+        // "Change type" > "Precise Seam" of Precise Seam modifiers alone changes nothing.
+        change.all(listOf(ObjectPartId(cube.mesh, 3), ObjectPartId(cube.mesh, 4)), VolumeType.PRECISE_SEAM_CENTER)
+        assertTrue(inspector.typeChanges.isEmpty())
+
+        // The part and the modifier become Seam Centers, each moved to the end
+        // of the strong group in turn; the Seam Left keeps its subtype.
+        change.all((1..3).map { ObjectPartId(cube.mesh, it) }, VolumeType.PRECISE_SEAM_CENTER)
+        assertEquals(listOf(Triple(0, 1, VolumeType.PRECISE_SEAM_CENTER), Triple(0, 1, VolumeType.PRECISE_SEAM_CENTER)), inspector.typeChanges)
+
+        // "Precise Seam Type" sets the subtype as picked: the Seam Left becomes a
+        // Seam Center; the weak Seam Enforced moves to the end of the strong group.
+        val subtypes = FakeInspector()
+        ChangeVolumeTypeUseCase(subtypes, FakeSceneFiles(), FakeRepository(readyState(cube)), scope)
+            .all(listOf(ObjectPartId(cube.mesh, 3), ObjectPartId(cube.mesh, 4)), VolumeType.PRECISE_SEAM_CENTER, preserveSubtype = false)
+        assertEquals(listOf(Triple(0, 3, VolumeType.PRECISE_SEAM_CENTER), Triple(0, 4, VolumeType.PRECISE_SEAM_CENTER)), subtypes.typeChanges)
+
+        // can_drop(): a Precise Seam modifier moves within its strong or weak group alone.
+        assertTrue(cube.copy(parts = listOf(PART, left, left.copy(type = VolumeType.PRECISE_SEAM_RIGHT))).canMoveVolume(3, 2))
+        assertFalse(cube.canMoveVolume(4, 3))
+        assertFalse(cube.canMoveVolume(3, 2))
+    }
+
+    @Test
     fun `a volume changes type as one step of Undo, and the list selects it where the sorting put it`() {
         val part = ObjectPart("Cube", VolumeType.PART, ScenePath("/scene/objects/part.mesh"), INSPECTION.placement)
         val parted = CUBE.withParts(listOf(part))

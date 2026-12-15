@@ -133,6 +133,7 @@ import app.orcinus.shadow.core.model.plateGrid
 import app.orcinus.shadow.core.model.plateOf
 import app.orcinus.shadow.core.model.plateOrigin
 import app.orcinus.shadow.core.model.scalingFactor
+import app.orcinus.shadow.core.model.sortRank
 import app.orcinus.shadow.core.model.volumeAt
 import app.orcinus.shadow.core.model.withArrangeSettings
 import app.orcinus.shadow.core.model.withInstance
@@ -2430,9 +2431,10 @@ class AddObjectPartUseCase(
                         )
                         // reorder_volumes_and_get_selection(): ModelObject::sort_volumes(true)
                         // orders the volumes by type (parts, negative volumes,
-                        // modifiers, blockers, enforcers), keeping the order of
-                        // each type, and the list selects the new volume.
-                        val sorted = (current.parts + part).sortedBy { it.type.ordinal }
+                        // modifiers, blockers, enforcers, then the strong and the
+                        // weak Precise Seam modifiers), keeping the order of each,
+                        // and the list selects the new volume.
+                        val sorted = (current.parts + part).sortedBy { it.type.sortRank }
                         val instance = state.selectedInstances.firstOrNull { it.mesh == mesh }?.instance ?: 0
                         state.recorded().copy(
                             objects = state.objects.replaced(current.withParts(sorted)),

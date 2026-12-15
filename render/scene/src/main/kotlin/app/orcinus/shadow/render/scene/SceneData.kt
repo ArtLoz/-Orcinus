@@ -398,6 +398,16 @@ internal object VolumeColors {
     private val SUPPORT_ENFORCER = ColorRgba(0.3f, 0.3f, 1f, 0.4f)
     private val SUPPORT_BLOCKER = ColorRgba(1f, 0.3f, 0.3f, 0.4f)
 
+    // Precise Seam modifier colors. Center, Left and Right are deliberately close shades of one orange:
+    // all three are strong modifiers, and distinct hues per mode would turn the scene into a rainbow.
+    // The object list icons tell the modes apart.
+    private val PRECISE_SEAM_CENTER = ColorRgba(1.0f, 0.627f, 0.082f, 0.6f) // FFA015 - orange
+    private val PRECISE_SEAM_LEFT = ColorRgba(1.0f, 0.753f, 0.0f, 0.6f) // FFC000 - golden
+    private val PRECISE_SEAM_RIGHT = ColorRgba(1.0f, 0.514f, 0.0f, 0.6f) // FF8300 - dark orange
+    private val PRECISE_SEAM_ENFORCED = ColorRgba(0.412f, 0.820f, 0.412f, 0.6f) // 69D169 - green
+    private val PRECISE_SEAM_NEUTRAL = ColorRgba(0.655f, 0.655f, 0.655f, 0.6f) // A7A7A7 - gray
+    private val PRECISE_SEAM_BLOCKED = ColorRgba(0.820f, 0.412f, 0.412f, 0.6f) // D16969 - red
+
     /** color_from_model_volume(): a part prints in the filament's colour, the others in their own. */
     fun of(type: VolumeType, color: ColorRgba): ColorRgba = when (type) {
         VolumeType.PART -> color
@@ -405,6 +415,12 @@ internal object VolumeColors {
         VolumeType.MODIFIER -> MODEL_MODIFIER
         VolumeType.SUPPORT_BLOCKER -> SUPPORT_BLOCKER
         VolumeType.SUPPORT_ENFORCER -> SUPPORT_ENFORCER
+        VolumeType.PRECISE_SEAM_CENTER -> PRECISE_SEAM_CENTER
+        VolumeType.PRECISE_SEAM_LEFT -> PRECISE_SEAM_LEFT
+        VolumeType.PRECISE_SEAM_RIGHT -> PRECISE_SEAM_RIGHT
+        VolumeType.PRECISE_SEAM_ENFORCED -> PRECISE_SEAM_ENFORCED
+        VolumeType.PRECISE_SEAM_NEUTRAL -> PRECISE_SEAM_NEUTRAL
+        VolumeType.PRECISE_SEAM_BLOCKED -> PRECISE_SEAM_BLOCKED
     }
 
     /** GLVolume::set_render_color(): the filament colour, brightened when selected. */

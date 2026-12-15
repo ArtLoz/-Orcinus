@@ -177,6 +177,8 @@ val orcaIconNames = listOf(
     // ObjectDataViewModel: the paint and sinking columns of an object, and the volumes' icons by type (get_volume_bitmaps()).
     "objlist_support_painting", "objlist_color_painting", "objlist_sinking",
     "menu_add_part", "menu_add_negative", "menu_add_modifier", "menu_support_blocker", "menu_support_enforcer",
+    "menu_precise_seam_center", "menu_precise_seam_left", "menu_precise_seam_right",
+    "menu_precise_seam_enforced", "menu_precise_seam_blocked", "menu_precise_seam_neutral",
     // Sidebar::update_presets(): the filament section of a pellet printer; ParamsPanel's arrow at the mode switch.
     "pellets", "tips_arrow",
 )

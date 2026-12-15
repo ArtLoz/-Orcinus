@@ -899,6 +899,12 @@ Slic3r::ModelVolumeType volume_type_of(VolumeType type)
     case VolumeType::modifier: return Slic3r::ModelVolumeType::PARAMETER_MODIFIER;
     case VolumeType::support_blocker: return Slic3r::ModelVolumeType::SUPPORT_BLOCKER;
     case VolumeType::support_enforcer: return Slic3r::ModelVolumeType::SUPPORT_ENFORCER;
+    case VolumeType::precise_seam_center: return Slic3r::ModelVolumeType::PRECISE_SEAM_CENTER;
+    case VolumeType::precise_seam_left: return Slic3r::ModelVolumeType::PRECISE_SEAM_LEFT;
+    case VolumeType::precise_seam_right: return Slic3r::ModelVolumeType::PRECISE_SEAM_RIGHT;
+    case VolumeType::precise_seam_enforced: return Slic3r::ModelVolumeType::PRECISE_SEAM_ENFORCED;
+    case VolumeType::precise_seam_blocked: return Slic3r::ModelVolumeType::PRECISE_SEAM_BLOCKED;
+    case VolumeType::precise_seam_neutral: return Slic3r::ModelVolumeType::PRECISE_SEAM_NEUTRAL;
     case VolumeType::part:
     default: return Slic3r::ModelVolumeType::MODEL_PART;
     }
@@ -911,6 +917,12 @@ VolumeType volume_type_from(Slic3r::ModelVolumeType type)
     case Slic3r::ModelVolumeType::PARAMETER_MODIFIER: return VolumeType::modifier;
     case Slic3r::ModelVolumeType::SUPPORT_BLOCKER: return VolumeType::support_blocker;
     case Slic3r::ModelVolumeType::SUPPORT_ENFORCER: return VolumeType::support_enforcer;
+    case Slic3r::ModelVolumeType::PRECISE_SEAM_CENTER: return VolumeType::precise_seam_center;
+    case Slic3r::ModelVolumeType::PRECISE_SEAM_LEFT: return VolumeType::precise_seam_left;
+    case Slic3r::ModelVolumeType::PRECISE_SEAM_RIGHT: return VolumeType::precise_seam_right;
+    case Slic3r::ModelVolumeType::PRECISE_SEAM_ENFORCED: return VolumeType::precise_seam_enforced;
+    case Slic3r::ModelVolumeType::PRECISE_SEAM_BLOCKED: return VolumeType::precise_seam_blocked;
+    case Slic3r::ModelVolumeType::PRECISE_SEAM_NEUTRAL: return VolumeType::precise_seam_neutral;
     default: return VolumeType::part;
     }
 }

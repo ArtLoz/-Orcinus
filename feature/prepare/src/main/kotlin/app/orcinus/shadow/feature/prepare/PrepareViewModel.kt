@@ -3939,6 +3939,9 @@ class PrepareViewModel(
     /** ObjectList::set_volume_type() and set_extruder_for_selected_items() of the volumes selected together. */
     fun setSelectedVolumesType(type: VolumeType) = changeVolumeType.all(plate.value.selectedParts(), type)
 
+    /** The "Precise Seam Type" submenu of Precise Seam modifiers selected together: the subtype as picked. */
+    fun setSelectedPreciseSeamType(type: VolumeType) = changeVolumeType.all(plate.value.selectedParts(), type, preserveSubtype = false)
+
     fun setSelectedFilament(filament: Int) = setExtruder.selected(filament)
 
     /**
@@ -3966,6 +3969,9 @@ class PrepareViewModel(
 
     /** "Change type" of the volume (ObjectList::set_volume_type). */
     fun setVolumeType(volume: ObjectPartId, type: VolumeType) = changeVolumeType(volume, type)
+
+    /** "Precise Seam Type" of a Precise Seam modifier: the subtype as picked (set_volume_type(type, false)). */
+    fun setPreciseSeamType(volume: ObjectPartId, type: VolumeType) = changeVolumeType(volume, type, preserveSubtype = false)
 
     /** Plater::reload_from_disk() of the volume. */
     fun reloadVolumeFromDisk(volume: ObjectPartId) = reloadFromDisk(volume.mesh, volume.index)

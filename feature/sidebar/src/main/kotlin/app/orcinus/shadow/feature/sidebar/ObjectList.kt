@@ -250,6 +250,8 @@ internal class ObjectListActions(
     val mirrorVolume: (ObjectPartId, Axis) -> Unit = { _, _ -> },
     /** ObjectList::set_volume_type(): the volume takes another type. */
     val changeVolumeType: (ObjectPartId, VolumeType) -> Unit = { _, _ -> },
+    /** ObjectList::set_volume_type(type, false) of the "Precise Seam Type" submenu: the subtype as picked. */
+    val setPreciseSeamType: (ObjectPartId, VolumeType) -> Unit = { _, _ -> },
     /** A plate item: the plate becomes current and nothing stays selected (ObjectList::selection_changed). */
     val selectPlate: (Int) -> Unit = {},
     /** The settings row of a plate: the plate becomes current and the panel edits its settings. */
@@ -892,7 +894,7 @@ private fun LazyListScope.volumeRow(list: ObjectListContext, plateObject: PlateO
             },
             drag = RowDrag(DragRow.Volume(mesh, at), list.drag),
             selected = partId in state.selectedParts,
-            // ObjectList::add_settings_item(): a negative volume and a support blocker or enforcer take no settings.
+            // ObjectList::add_settings_item(): a negative volume, a support blocker or enforcer and a Precise Seam modifier take no settings.
             hasSettings = (part.type == VolumeType.PART || part.type == VolumeType.MODIFIER) && part.settings.categories(list.partDefinitions).isNotEmpty(),
             onResetSettings = {
                 actions.selectPartSettings(partId)
@@ -964,6 +966,7 @@ private fun LazyListScope.volumeRow(list: ObjectListContext, plateObject: PlateO
                         copyProcessSettings = { actions.copyProcessSettings(item) },
                         pasteProcessSettings = { actions.pasteProcessSettings(item) },
                         changeType = { actions.changeVolumeType(partId, it) },
+                        setPreciseSeamType = { actions.setPreciseSeamType(partId, it) },
                         reloadFromDisk = { actions.reloadFromDisk(mesh, at) },
                         replace = { actions.replaceVolume(first, at) },
                         setFilament = { actions.setPartExtruder(partId, it) },
@@ -1248,6 +1251,13 @@ private fun volumeIcons(plateObject: PlateObject, part: ObjectPart): List<Int> {
             VolumeType.MODIFIER -> DesignR.drawable.orca_menu_add_modifier
             VolumeType.SUPPORT_BLOCKER -> DesignR.drawable.orca_menu_support_blocker
             VolumeType.SUPPORT_ENFORCER -> DesignR.drawable.orca_menu_support_enforcer
+            // Every Precise Seam subtype has its own icon (ADD_VOLUME_MENU_ITEMS).
+            VolumeType.PRECISE_SEAM_CENTER -> DesignR.drawable.orca_menu_precise_seam_center
+            VolumeType.PRECISE_SEAM_LEFT -> DesignR.drawable.orca_menu_precise_seam_left
+            VolumeType.PRECISE_SEAM_RIGHT -> DesignR.drawable.orca_menu_precise_seam_right
+            VolumeType.PRECISE_SEAM_ENFORCED -> DesignR.drawable.orca_menu_precise_seam_enforced
+            VolumeType.PRECISE_SEAM_BLOCKED -> DesignR.drawable.orca_menu_precise_seam_blocked
+            VolumeType.PRECISE_SEAM_NEUTRAL -> DesignR.drawable.orca_menu_precise_seam_neutral
         }
     }
     return listOfNotNull(lock, type)

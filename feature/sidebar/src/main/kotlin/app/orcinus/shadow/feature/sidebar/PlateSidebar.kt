@@ -727,6 +727,7 @@ class SidebarViewModel(
         },
         pasteProcessSettings = { pasteSettings.selected() },
         changeType = { changeVolumeType.all(plateState.value.selectedParts(), it) },
+        setPreciseSeamType = { changeVolumeType.all(plateState.value.selectedParts(), it, preserveSubtype = false) },
         setFilament = { setExtruder.selected(it) },
     )
 
@@ -976,6 +977,9 @@ class SidebarViewModel(
 
     /** "Change type" of a volume. */
     fun setVolumeType(id: ObjectPartId, type: VolumeType) = changeVolumeType(id, type)
+
+    /** "Precise Seam Type" of a Precise Seam modifier: the subtype as picked. */
+    fun setPreciseSeamType(id: ObjectPartId, type: VolumeType) = changeVolumeType(id, type, preserveSubtype = false)
 
     /** "Replace all with 3D files" from the folder the user picked. */
     fun replaceAllVolumes(copy: PlateInstanceId, folder: ExternalDocumentReference) = replaceAllVolumesUseCase(copy, folder)
@@ -2291,6 +2295,7 @@ fun PlateSidebar(
                 onShowCanvas()
             },
             changeVolumeType = viewModel::setVolumeType,
+            setPreciseSeamType = viewModel::setPreciseSeamType,
             selectPlate = viewModel::choosePlate,
             selectPlateSettings = viewModel::openPlateSettings,
             replaceAllOnPlate = { index ->

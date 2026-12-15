@@ -31,6 +31,59 @@ enum class VolumeType {
 
     SUPPORT_BLOCKER,
     SUPPORT_ENFORCER,
+
+    // Precise Seam modifiers (PreciseSeam.cpp), which decide where the seam goes
+    // on the outer walls they intersect, in ModelVolumeType's order, which the
+    // range checks below depend on: the strong ones first, then the weak ones.
+
+    /** PRECISE_SEAM_CENTER: the seam at the midpoint, by arc length, of the outer wall inside the volume. */
+    PRECISE_SEAM_CENTER,
+
+    /** PRECISE_SEAM_LEFT: the seam at the first point of the outer wall inside the volume. */
+    PRECISE_SEAM_LEFT,
+
+    /** PRECISE_SEAM_RIGHT: the seam at the last point of the outer wall inside the volume. */
+    PRECISE_SEAM_RIGHT,
+
+    /** PRECISE_SEAM_ENFORCED: the outer wall inside the volume is marked as enforced. */
+    PRECISE_SEAM_ENFORCED,
+
+    /** PRECISE_SEAM_BLOCKED: the outer wall inside the volume is marked as blocked. */
+    PRECISE_SEAM_BLOCKED,
+
+    /** PRECISE_SEAM_NEUTRAL: the outer wall inside the volume is reset to neutral. */
+    PRECISE_SEAM_NEUTRAL,
+}
+
+/** is_precise_seam() of Model.hpp: one of the Precise Seam modifiers. */
+val VolumeType.isPreciseSeam: Boolean get() = this in VolumeType.PRECISE_SEAM_CENTER..VolumeType.PRECISE_SEAM_NEUTRAL
+
+/** is_precise_seam_strong(): Center, Left or Right, which place the seam themselves. */
+val VolumeType.isPreciseSeamStrong: Boolean get() = this in VolumeType.PRECISE_SEAM_CENTER..VolumeType.PRECISE_SEAM_RIGHT
+
+/**
+ * The place ModelObject::sort_volumes(true) gives a volume of this type: a
+ * stable sort by type, except that the Precise Seam modifiers keep their own
+ * order within the strong group and within the weak one, the strong first.
+ */
+val VolumeType.sortRank: Int
+    get() = when {
+        isPreciseSeamStrong -> VolumeType.PRECISE_SEAM_CENTER.ordinal
+        isPreciseSeam -> VolumeType.PRECISE_SEAM_ENFORCED.ordinal
+        else -> ordinal
+    }
+
+/**
+ * precise_seam_group_changed() of GUI_ObjectList.cpp: a change of type that
+ * crosses into or out of the Precise Seam modifiers, or between their strong
+ * and weak groups, after which ObjectList::set_volume_type() moves the volume
+ * to the end of the object's volumes so that the sort puts it at the end of
+ * its new group.
+ */
+fun preciseSeamGroupChanged(old: VolumeType, new: VolumeType): Boolean = when {
+    old.isPreciseSeam != new.isPreciseSeam -> true
+    !old.isPreciseSeam -> false
+    else -> old.isPreciseSeamStrong != new.isPreciseSeamStrong
 }
 
 /**

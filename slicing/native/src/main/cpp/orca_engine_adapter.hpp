@@ -265,6 +265,15 @@ enum class VolumeType : std::int64_t {
     // SUPPORT_BLOCKER and SUPPORT_ENFORCER.
     support_blocker = 3,
     support_enforcer = 4,
+    // The Precise Seam modifiers (PRECISE_SEAM_CENTER to PRECISE_SEAM_NEUTRAL),
+    // which decide where the seam goes on the outer walls they intersect: the
+    // strong ones (centre, left, right), then the weak ones.
+    precise_seam_center = 5,
+    precise_seam_left = 6,
+    precise_seam_right = 7,
+    precise_seam_enforced = 8,
+    precise_seam_blocked = 9,
+    precise_seam_neutral = 10,
 };
 
 // ModelVolume::CutInfo: what a cut made of a volume — a connector of

@@ -12,6 +12,7 @@ import app.orcinus.shadow.core.model.SettingsClipboard
 import app.orcinus.shadow.core.model.SettingsItemKind
 import app.orcinus.shadow.core.model.VolumeType
 import app.orcinus.shadow.core.model.isCut
+import app.orcinus.shadow.core.model.isPreciseSeam
 import app.orcinus.shadow.core.model.volumeAt
 import app.orcinus.shadow.core.ui.R
 import app.orcinus.shadow.core.ui.orca.orcaString
@@ -25,7 +26,7 @@ data class VolumesMenuState(
     val enabled: Boolean,
     /** append_menu_item_change_type(): a type is checked while a selected volume has it. */
     val types: Set<VolumeType>,
-    /** A text or an SVG is selected, which is no support blocker or enforcer. */
+    /** A text or an SVG is selected, which is no support blocker or enforcer, nor a Precise Seam modifier. */
     val embossed: Boolean,
     /** ObjectList::can_paste_settings_into_list(): the process settings copied are a volume's. */
     val canPasteSettings: Boolean,
@@ -73,8 +74,10 @@ class VolumesMenuActions(
     /** ObjectList::switch_to_object_process(): the settings of the volumes are shown. */
     val editProcessSettings: () -> Unit,
     val pasteProcessSettings: () -> Unit,
-    /** ObjectList::set_volume_type() of the volumes. */
+    /** ObjectList::set_volume_type() of the volumes: the Precise Seam modifiers keep their subtypes for "Precise Seam". */
     val changeType: (VolumeType) -> Unit,
+    /** ObjectList::set_volume_type(type, false) of the "Precise Seam Type" submenu: the subtype as picked, for every volume. */
+    val setPreciseSeamType: (VolumeType) -> Unit,
     /** ObjectList::set_extruder_for_selected_items(): the filament, 1-based; 0 for "Default". */
     val setFilament: (Int) -> Unit,
 )
@@ -111,21 +114,19 @@ fun VolumesMenuItems(state: VolumesMenuState, actions: VolumesMenuActions, dismi
     OrcaMenuItem(text = orcaString("Paste Process Settings"), enabled = state.canPasteSettings, onClick = run(actions.pasteProcessSettings))
     OrcaMenuSeparator()
     OrcaSubmenu(text = orcaString("Change Type"), enabled = enabled) {
-        listOf(
-            VolumeType.PART to "Part",
-            VolumeType.NEGATIVE to "Negative Part",
-            VolumeType.MODIFIER to "Modifier",
-            VolumeType.SUPPORT_BLOCKER to "Support Blocker",
-            VolumeType.SUPPORT_ENFORCER to "Support Enforcer",
-        ).forEach { (type, label) ->
-            val support = type == VolumeType.SUPPORT_BLOCKER || type == VolumeType.SUPPORT_ENFORCER
+        VOLUME_TYPES.forEach { (type, label) ->
             OrcaMenuCheckItem(
                 text = orcaString(label),
-                checked = type in state.types,
-                enabled = enabled && !(support && state.embossed),
+                checked = changeTypeChecked(type, state.types),
+                enabled = enabled && !(refusedByEmboss(type) && state.embossed),
                 onClick = run { actions.changeType(type) },
             )
         }
+    }
+    // append_menu_item_precise_seam_submenu() right after "Change Type", when
+    // every selected volume is a Precise Seam modifier.
+    if (state.types.isNotEmpty() && state.types.all { it.isPreciseSeam }) {
+        PreciseSeamTypeSubmenu(types = state.types, enabled = enabled) { type -> run { actions.setPreciseSeamType(type) }() }
     }
     // multi_selection_menu() appends "Change Filament" twice; the second call
     // takes away the first one's item, so it stands once, here at the end.

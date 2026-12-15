@@ -506,6 +506,7 @@ internal fun PrepareRoute(
                 copyProcessSettings = viewModel::copyVolumeProcessSettings,
                 pasteProcessSettings = viewModel::pasteVolumeProcessSettings,
                 changeType = viewModel::setVolumeType,
+                setPreciseSeamType = viewModel::setPreciseSeamType,
                 reloadFromDisk = viewModel::reloadVolumeFromDisk,
                 replace = { index, volume ->
                     viewModel.copyOf(index)?.takeIf { viewModel.toolsClosedForReplace() }?.let { copy ->
@@ -530,6 +531,7 @@ internal fun PrepareRoute(
                     },
                     pasteProcessSettings = viewModel::pasteSelectedProcessSettings,
                     changeType = viewModel::setSelectedVolumesType,
+                    setPreciseSeamType = viewModel::setSelectedPreciseSeamType,
                     setFilament = viewModel::setSelectedFilament,
                 )
             },
@@ -1882,6 +1884,8 @@ internal class PreparePartMenuActions(
     val copyProcessSettings: (ObjectPartId) -> Unit,
     val pasteProcessSettings: (ObjectPartId) -> Unit,
     val changeType: (ObjectPartId, VolumeType) -> Unit,
+    /** "Precise Seam Type" of a Precise Seam modifier: the subtype as picked. */
+    val setPreciseSeamType: (ObjectPartId, VolumeType) -> Unit,
     val reloadFromDisk: (ObjectPartId) -> Unit,
     /** Opens the document picker for the volume's new mesh. */
     val replace: (index: Int, volume: Int) -> Unit,
@@ -2163,6 +2167,7 @@ private fun ObjectContextMenu(
                     copyProcessSettings = { part.copyProcessSettings(volume) },
                     pasteProcessSettings = { part.pasteProcessSettings(volume) },
                     changeType = { part.changeType(volume, it) },
+                    setPreciseSeamType = { part.setPreciseSeamType(volume, it) },
                     reloadFromDisk = { part.reloadFromDisk(volume) },
                     replace = { part.replace(index, at) },
                     setFilament = { part.setFilament(volume, it) },

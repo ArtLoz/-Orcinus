@@ -422,6 +422,18 @@ Slic3r::ModelVolumeType volume_type_of(const VolumeType type)
         return Slic3r::ModelVolumeType::SUPPORT_BLOCKER;
     case VolumeType::support_enforcer:
         return Slic3r::ModelVolumeType::SUPPORT_ENFORCER;
+    case VolumeType::precise_seam_center:
+        return Slic3r::ModelVolumeType::PRECISE_SEAM_CENTER;
+    case VolumeType::precise_seam_left:
+        return Slic3r::ModelVolumeType::PRECISE_SEAM_LEFT;
+    case VolumeType::precise_seam_right:
+        return Slic3r::ModelVolumeType::PRECISE_SEAM_RIGHT;
+    case VolumeType::precise_seam_enforced:
+        return Slic3r::ModelVolumeType::PRECISE_SEAM_ENFORCED;
+    case VolumeType::precise_seam_blocked:
+        return Slic3r::ModelVolumeType::PRECISE_SEAM_BLOCKED;
+    case VolumeType::precise_seam_neutral:
+        return Slic3r::ModelVolumeType::PRECISE_SEAM_NEUTRAL;
     case VolumeType::part:
     default:
         return Slic3r::ModelVolumeType::MODEL_PART;
@@ -5284,6 +5296,18 @@ VolumeType volume_type_from(const Slic3r::ModelVolumeType type)
         return VolumeType::support_blocker;
     case Slic3r::ModelVolumeType::SUPPORT_ENFORCER:
         return VolumeType::support_enforcer;
+    case Slic3r::ModelVolumeType::PRECISE_SEAM_CENTER:
+        return VolumeType::precise_seam_center;
+    case Slic3r::ModelVolumeType::PRECISE_SEAM_LEFT:
+        return VolumeType::precise_seam_left;
+    case Slic3r::ModelVolumeType::PRECISE_SEAM_RIGHT:
+        return VolumeType::precise_seam_right;
+    case Slic3r::ModelVolumeType::PRECISE_SEAM_ENFORCED:
+        return VolumeType::precise_seam_enforced;
+    case Slic3r::ModelVolumeType::PRECISE_SEAM_BLOCKED:
+        return VolumeType::precise_seam_blocked;
+    case Slic3r::ModelVolumeType::PRECISE_SEAM_NEUTRAL:
+        return VolumeType::precise_seam_neutral;
     case Slic3r::ModelVolumeType::MODEL_PART:
     default:
         return VolumeType::part;
@@ -8022,6 +8046,14 @@ ImportedModels set_volume_type(
             result.status = SceneStatus::success;
             return result;
         }
+        // An SVG or a text is no support blocker or enforcer, nor a Precise
+        // Seam modifier: the menu does not offer it, and set_volume_type()
+        // refuses it all the same.
+        if ((new_type == ModelVolumeType::SUPPORT_BLOCKER || new_type == ModelVolumeType::SUPPORT_ENFORCER || is_precise_seam(new_type)) &&
+            (volume->is_svg() || volume->is_text())) {
+            result.status = SceneStatus::success;
+            return result;
+        }
         if (new_type != ModelVolumeType::MODEL_PART && volume->type() == ModelVolumeType::MODEL_PART) {
             const auto parts = std::count_if(object->volumes.begin(), object->volumes.end(),
                                              [](const ModelVolume* vol) { return vol->type() == ModelVolumeType::MODEL_PART; });
@@ -8035,7 +8067,18 @@ ImportedModels set_volume_type(
             }
         }
 
+        const ModelVolumeType old_type = volume->type();
         volume->set_type(new_type);
+        // precise_seam_group_changed(): a change into or out of the Precise
+        // Seam modifiers, or between their strong and weak groups, moves the
+        // volume to the end of the object's volumes (move_volume_to_end()), so
+        // that the stable sort places it at the end of its new group.
+        const bool group_changed = is_precise_seam(old_type) != is_precise_seam(new_type) ||
+                                   (is_precise_seam(old_type) && is_precise_seam_strong(old_type) != is_precise_seam_strong(new_type));
+        if (group_changed) {
+            object->volumes.erase(std::find(object->volumes.begin(), object->volumes.end(), volume));
+            object->volumes.push_back(volume);
+        }
         // reorder_volumes_and_get_selection()
         object->sort_volumes(true);
         const auto placed = std::find(object->volumes.begin(), object->volumes.end(), volume);

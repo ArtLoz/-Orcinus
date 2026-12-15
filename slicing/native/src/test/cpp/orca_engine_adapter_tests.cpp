@@ -10653,3 +10653,179 @@ TEST_CASE("A belt printer slices without false errors, shows its designed view a
     CHECK_FALSE(orca::reset_settings(orca::PresetKind::printer, multimaterial, {}, {}).dirty);
     REQUIRE(orca::remove_filament(1).status == orca::SceneStatus::success);
 }
+
+TEST_CASE("Precise Seam modifiers join a cube, keep their types in a project and place the seam", "[Adapter][PreciseSeam]")
+{
+    require_engine();
+    orca::select_plate(0, 1);
+    const orca::ModelInspection cube = orca::inspect_model({}, k2_plus_profiles(), output_path("precise-seam.mesh"), {});
+    REQUIRE(cube.status == orca::SceneStatus::success);
+    const std::vector<double> center = matrix_of(cube);
+    const double cx = center[12];
+    const double cy = center[13];
+    const std::vector<orca::PlateObject> alone = plate_of({}, center);
+
+    // ObjectList::load_generic_subobject() of "Add Precise Seam": a 4 x 4 x 20 mm
+    // cube stands beside the object, at the right front corner of its box.
+    const orca::ModelInspection added = orca::add_object_part(alone.front(), "Cube", orca::VolumeType::precise_seam_center, k2_plus_profiles(),
+                                                              output_path("precise-seam-part.mesh"), {4.0, 4.0, 20.0});
+    INFO(added.message);
+    REQUIRE(added.status == orca::SceneStatus::success);
+    CHECK(added.facet_count == 12);
+    CHECK(added.size_x == Catch::Approx(4.0).margin(0.01));
+    REQUIRE(added.instance_matrix.size() == 16);
+    const std::vector<double> beside(added.instance_matrix.begin(), added.instance_matrix.end());
+    const auto seam_part = [&](const orca::VolumeType type, const double dx, const double dy) {
+        orca::ObjectPart part;
+        part.shape = "Cube";
+        part.size = {4.0, 4.0, 20.0};
+        part.type = type;
+        part.name = "Generic-Cube";
+        part.matrix = beside;
+        part.matrix[12] += dx;
+        part.matrix[13] += dy;
+        return part;
+    };
+    const std::vector<orca::VolumeType> types = {orca::VolumeType::precise_seam_center,   orca::VolumeType::precise_seam_left,
+                                                 orca::VolumeType::precise_seam_right,    orca::VolumeType::precise_seam_enforced,
+                                                 orca::VolumeType::precise_seam_blocked,  orca::VolumeType::precise_seam_neutral};
+
+    SECTION("a project keeps every subtype, in its order, with the settings a modifier had")
+    {
+        std::vector<orca::PlateObject> plate = alone;
+        for (std::size_t index = 0; index < types.size(); ++index) {
+            plate.front().parts.push_back(seam_part(types[index], 0.0, 5.0 * double(index)));
+        }
+        // Seam settings are inactive but must survive changing the helper back into a part/modifier.
+        plate.front().parts[1].settings.keys = {"wall_loops"};
+        plate.front().parts[1].settings.values = {"3"};
+        const std::string project = output_path("precise-seam.3mf");
+        const orca::ProjectSave saved = orca::save_project(project, plate, k2_plus_profiles(), {orca::ProjectPlate{}});
+        INFO(saved.message);
+        REQUIRE(saved.status == orca::SceneStatus::success);
+
+        // _BBS_3MF_Exporter: a modifier subtype older slicers read, the seam
+        // mode as precise_seam_type, the settings under precise_seam_config:.
+        std::string model_settings;
+        mz_zip_archive zip_archive;
+        mz_zip_zero_struct(&zip_archive);
+        REQUIRE(mz_zip_reader_init_file(&zip_archive, project.c_str(), 0) == MZ_TRUE);
+        std::size_t size = 0;
+        if (void* data = mz_zip_reader_extract_file_to_heap(&zip_archive, "Metadata/model_settings.config", &size, 0)) {
+            model_settings.assign(static_cast<const char*>(data), size);
+            mz_free(data);
+        }
+        mz_zip_reader_end(&zip_archive);
+        INFO(model_settings);
+        CHECK(model_settings.find("key=\"precise_seam_type\" value=\"precise_seam_left\"") != std::string::npos);
+        CHECK(model_settings.find("key=\"precise_seam_type\" value=\"precise_seam_neutral\"") != std::string::npos);
+        CHECK(model_settings.find("key=\"precise_seam_config:wall_loops\" value=\"3\"") != std::string::npos);
+        CHECK(model_settings.find("subtype=\"precise_seam") == std::string::npos);
+
+        const orca::ImportedModels opened =
+            orca::import_model(project, k2_plus_profiles(), {}, import_prefix("precise-seam-project"), {}, orca::ModelLoad::project);
+        INFO(opened.message);
+        REQUIRE(opened.status == orca::SceneStatus::success);
+        REQUIRE(opened.objects.size() == 1);
+        const std::vector<orca::ImportedPart>& parts = opened.objects.front().parts;
+        REQUIRE(parts.size() == types.size());
+        for (std::size_t index = 0; index < types.size(); ++index) {
+            CHECK(parts[index].type == types[index]);
+        }
+        REQUIRE(parts[1].settings.keys == std::vector<std::string>{"wall_loops"});
+        CHECK(parts[1].settings.values == std::vector<std::string>{"3"});
+
+        // Saved again from the plate the project opened as, the types stay.
+        const std::string again = output_path("precise-seam-again.3mf");
+        REQUIRE(orca::save_project(again, {plate_object_of(opened.objects.front())}, k2_plus_profiles(), {orca::ProjectPlate{}}).status ==
+                orca::SceneStatus::success);
+        const orca::ImportedModels reopened =
+            orca::import_model(again, k2_plus_profiles(), {}, import_prefix("precise-seam-again"), {}, orca::ModelLoad::project);
+        REQUIRE(reopened.status == orca::SceneStatus::success);
+        REQUIRE(reopened.objects.size() == 1);
+        REQUIRE(reopened.objects.front().parts.size() == types.size());
+        for (std::size_t index = 0; index < types.size(); ++index) {
+            CHECK(reopened.objects.front().parts[index].type == types[index]);
+        }
+    }
+    SECTION("a part made a Seam Center goes to the end of the strong group")
+    {
+        std::vector<orca::PlateObject> plate = alone;
+        orca::ObjectPart part = seam_part(orca::VolumeType::part, 0.0, 0.0);
+        plate.front().parts.push_back(part);
+        plate.front().parts.push_back(seam_part(orca::VolumeType::precise_seam_left, 0.0, 5.0));
+        plate.front().parts.push_back(seam_part(orca::VolumeType::precise_seam_enforced, 0.0, 10.0));
+
+        // precise_seam_group_changed(): move_volume_to_end() before the sort.
+        const orca::ImportedModels changed =
+            orca::set_volume_type(plate, 0, 1, orca::VolumeType::precise_seam_center, k2_plus_profiles(), import_prefix("precise-seam-type"));
+        INFO(changed.message);
+        REQUIRE(changed.status == orca::SceneStatus::success);
+        REQUIRE(changed.objects.size() == 1);
+        const std::vector<orca::ImportedPart>& parts = changed.objects.front().parts;
+        REQUIRE(parts.size() == 3);
+        CHECK(parts[0].type == orca::VolumeType::precise_seam_left);
+        CHECK(parts[1].type == orca::VolumeType::precise_seam_center);
+        CHECK(parts[2].type == orca::VolumeType::precise_seam_enforced);
+        CHECK(changed.selected_volume == 2);
+    }
+    SECTION("a Seam Center across the +X face starts the outer walls in its middle, and does not print")
+    {
+        // Where the outer walls start: the point the extruder stands at when
+        // the first extrusion of an outer wall begins.
+        const auto seam_points = [&](const std::string& name, const std::vector<orca::PlateObject>& plate) {
+            const std::string output = output_path(name + ".gcode");
+            const orca::SliceResult sliced = orca::slice(name, plate, output, {}, k2_plus_profiles(), {}, {});
+            INFO(sliced.message);
+            REQUIRE(sliced.status == orca::SliceStatus::success);
+            std::istringstream gcode(read_file(output));
+            std::vector<std::pair<double, double>> starts;
+            double x = 0.0;
+            double y = 0.0;
+            bool outer = false;
+            bool started = false;
+            for (std::string line; std::getline(gcode, line);) {
+                if (line.rfind(";TYPE:", 0) == 0) {
+                    outer = line == ";TYPE:Outer wall";
+                    started = false;
+                    continue;
+                }
+                if (line.rfind("G1 ", 0) != 0 && line.rfind("G0 ", 0) != 0) {
+                    continue;
+                }
+                double next_x = x;
+                double next_y = y;
+                bool extrudes = false;
+                std::istringstream words(line);
+                for (std::string word; words >> word;) {
+                    if (word[0] == ';') break;
+                    if (word[0] == 'X') next_x = std::stod(word.substr(1));
+                    if (word[0] == 'Y') next_y = std::stod(word.substr(1));
+                    if (word[0] == 'E' && std::stod(word.substr(1)) > 0.0) extrudes = true;
+                }
+                if (outer && extrudes && !started) {
+                    starts.emplace_back(x, y);
+                    started = true;
+                }
+                x = next_x;
+                y = next_y;
+            }
+            return starts;
+        };
+        // The seam on the middle of the +X face.
+        const auto on_face = [&](const std::vector<std::pair<double, double>>& starts) {
+            return std::count_if(starts.begin(), starts.end(), [&](const std::pair<double, double>& p) {
+                return std::abs(p.first - (cx + 10.0)) < 0.6 && std::abs(p.second - cy) < 1.5;
+            });
+        };
+        CHECK(on_face(seam_points("precise-seam-default", alone)) == 0);
+
+        // The modifier's box from the corner of the object's box onto the
+        // middle of its +X face: 2 mm in, 2 mm out, the whole height.
+        std::vector<orca::PlateObject> plate = alone;
+        plate.front().parts.push_back(seam_part(orca::VolumeType::precise_seam_center, -2.0, 8.0));
+        CHECK(on_face(seam_points("precise-seam-center", plate)) > 50);
+        // The modifier prints nothing: the walls end at the face.
+        CHECK(extrusion_bounds((fs::path(device_dir) / "tmp" / "precise-seam-center.gcode").string()).max_x < cx + 10.5);
+    }
+}

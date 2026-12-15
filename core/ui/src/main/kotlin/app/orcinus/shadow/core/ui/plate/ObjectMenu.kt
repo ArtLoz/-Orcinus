@@ -61,6 +61,7 @@ import app.orcinus.shadow.core.model.VolumeType
 import app.orcinus.shadow.core.model.WipeTower
 import app.orcinus.shadow.core.model.flushesInto
 import app.orcinus.shadow.core.model.isCut
+import app.orcinus.shadow.core.model.isPreciseSeam
 import app.orcinus.shadow.core.model.mesh
 import app.orcinus.shadow.core.model.reloadableVolumes
 import app.orcinus.shadow.core.model.volumeAt
@@ -373,9 +374,11 @@ fun ObjectMenuItems(state: ObjectMenuState, actions: ObjectMenuActions, dismiss:
     OrcaMenuItem(text = stringResource(R.string.object_menu_delete), enabled = state.enabled, onClick = run(actions.delete))
     OrcaMenuSeparator()
     // append_menu_items_add_volume(): every kind of part the desktop app adds,
-    // whose submenu of shapes a phone shows as a sheet once the kind is picked.
-    VolumeType.entries.forEach { type ->
-        OrcaMenuItem(text = stringResource(addPartName(type)), enabled = state.enabled, onClick = run { actions.addPart(type) })
+    // whose submenu of shapes a phone shows as a sheet once the kind is picked;
+    // "Add Precise Seam" adds a Seam Center, the other subtypes being for the
+    // icons of the list alone.
+    VolumeType.entries.filter { !it.isPreciseSeam || it == VolumeType.PRECISE_SEAM_CENTER }.forEach { type ->
+        OrcaMenuItem(text = addPartName(type), enabled = state.enabled, onClick = run { actions.addPart(type) })
     }
     OrcaMenuItem(text = orcaString("Height Range Modifier"), enabled = state.enabled, onClick = run(actions.addHeightRange))
     OrcaMenuSeparator()
@@ -515,13 +518,21 @@ private fun MenuIcon(icon: Int) {
 /** The shapes of the submenus that add a part (MenuFactory::append_submenu_add_generic), in their order. */
 val PART_SHAPES = listOf("Cube", "Cylinder", "Sphere", "Cone", "Disc", "Torus")
 
-/** What the menu calls adding a part of that kind (MenuFactory). */
-fun addPartName(type: VolumeType): Int = when (type) {
-    VolumeType.PART -> R.string.object_menu_add_part
-    VolumeType.NEGATIVE -> R.string.object_menu_add_negative
-    VolumeType.MODIFIER -> R.string.object_menu_add_modifier
-    VolumeType.SUPPORT_BLOCKER -> R.string.object_menu_add_support_blocker
-    VolumeType.SUPPORT_ENFORCER -> R.string.object_menu_add_support_enforcer
+/** What the menu calls adding a part of that kind (ADD_VOLUME_MENU_ITEMS of GUI_Factories.cpp). */
+@Composable
+fun addPartName(type: VolumeType): String = when (type) {
+    VolumeType.PART -> stringResource(R.string.object_menu_add_part)
+    VolumeType.NEGATIVE -> stringResource(R.string.object_menu_add_negative)
+    VolumeType.MODIFIER -> stringResource(R.string.object_menu_add_modifier)
+    VolumeType.SUPPORT_BLOCKER -> stringResource(R.string.object_menu_add_support_blocker)
+    VolumeType.SUPPORT_ENFORCER -> stringResource(R.string.object_menu_add_support_enforcer)
+    VolumeType.PRECISE_SEAM_CENTER,
+    VolumeType.PRECISE_SEAM_LEFT,
+    VolumeType.PRECISE_SEAM_RIGHT,
+    VolumeType.PRECISE_SEAM_ENFORCED,
+    VolumeType.PRECISE_SEAM_BLOCKED,
+    VolumeType.PRECISE_SEAM_NEUTRAL,
+    -> orcaString("Add Precise Seam")
 }
 
 /** What the sheet of shapes calls one of them. */
@@ -554,7 +565,7 @@ fun PartShapeSheet(
     OrcaSheet(onDismissRequest = onDismiss, dialogWidth = OrcaDialogWidth.Small) {
         Column(Modifier.navigationBarsPadding()) {
             Text(
-                text = stringResource(addPartName(type)),
+                text = addPartName(type),
                 color = colors.text,
                 style = OrcaTheme.typography.head16,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
