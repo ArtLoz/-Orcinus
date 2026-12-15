@@ -43,7 +43,7 @@ class TabPortTest {
 
     private fun assertLayoutMatches(upstreamSignature: String, portFile: String, portSignature: String) {
         val expected = layoutOf(functionBody(upstream, upstreamSignature)).filterNot(NOT_PORTED::contains)
-        val actual = layoutOf(functionBody(adapter.resolve(portFile).readText(), portSignature))
+        val actual = layoutOf(functionBody(adapter.resolve(portFile).readText(), portSignature)).filterNot(WIDGET_OPTIONS::contains)
         assertTrue(expected.isNotEmpty(), "$upstreamSignature lays out nothing")
         assertEquals(expected, actual, "The port of $upstreamSignature differs from OrcaSlicer's")
     }
@@ -133,6 +133,17 @@ class TabPortTest {
             "option filament_plugin_config_overrides",
             "option printer_plugin_config_overrides",
             "option printer_agent",
+        )
+
+        /**
+         * What the port adds to a line whose widget reads and writes settings
+         * itself: TabPrinter's "Modes" (IMEXModesCtrl) has no option upstream,
+         * while the app's editor gets the modes table as the line's options.
+         */
+        val WIDGET_OPTIONS = setOf(
+            "option imex_mode_names",
+            "option imex_mode_active_tools",
+            "option imex_mode_gcodes",
         )
 
         /**

@@ -1,14 +1,23 @@
 package app.orcinus.shadow.core.ui.plate
 
 import androidx.annotation.DrawableRes
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -36,8 +45,12 @@ import app.orcinus.shadow.core.designsystem.R as DesignR
 import app.orcinus.shadow.core.designsystem.component.OrcaButton
 import app.orcinus.shadow.core.designsystem.component.OrcaButtonStyle
 import app.orcinus.shadow.core.designsystem.component.OrcaCheckBox
+import app.orcinus.shadow.core.designsystem.component.OrcaRadioButton
+import app.orcinus.shadow.core.designsystem.component.OrcaSheet
 import app.orcinus.shadow.core.designsystem.theme.OrcaTheme
+import app.orcinus.shadow.core.model.ColorRgba
 import app.orcinus.shadow.core.model.Imex
+import app.orcinus.shadow.core.model.ImexGhostTooltip
 import app.orcinus.shadow.core.model.ImexModeKind
 import app.orcinus.shadow.core.model.ImexSliceWarning
 import app.orcinus.shadow.core.model.OrcaText
@@ -165,5 +178,73 @@ fun ImexWarningDialog(warning: ImexSliceWarning, onAnswer: (yes: Boolean, dontSh
         titleContentColor = colors.text,
         textContentColor = colors.text,
         shape = OrcaTheme.shapes.window,
+    )
+}
+
+/**
+ * A tap on an IDEX/IQEX ghost: the tooltip GLCanvas3D::_render_imex_ghost_tooltip()
+ * shows while the mouse is over one (Plater::format_imex_ghost_tooltip()), its
+ * swatch and its label, and for a head of two lanes or more
+ * (Plater::on_imex_ghost_click()) the filament picker of
+ * IMEXFilamentPickerPopover: the head ("T%d") and the filaments of its lanes,
+ * the one it prints with selected; a tap on another routes the head to it on
+ * the current plate ([onPick] with the slot, from 1).
+ */
+@Composable
+fun ImexGhostSheet(tooltip: ImexGhostTooltip, enabled: Boolean, onPick: (slot: Int) -> Unit, onDismiss: () -> Unit) {
+    val colors = OrcaTheme.colors
+    val head = (tooltip.head + 1).toString()
+    val label = if (tooltip.slot < 0) {
+        // TRN IDEX/IQEX ghost tooltip. %1% is the number of the physical print head.
+        orcaText(OrcaText("T%1% — no filament routed\nAdd an extruder in the Machine tab so this head has a filament slot.", listOf(head)))
+    } else {
+        // TRN IDEX/IQEX ghost tooltip. %1% is the number of the physical print head, %2% the filament it prints.
+        orcaText(OrcaText("T%1% -> filament %2%", listOf(head, tooltip.slot.toString())))
+    }
+    OrcaSheet(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            // Colour swatch + label on the same row.
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                GhostSwatch(tooltip.swatch)
+                Spacer(Modifier.width(8.dp))
+                Text(label, color = colors.text, style = OrcaTheme.typography.body14)
+            }
+            if (tooltip.picks) {
+                Text("T$head", color = colors.text, style = OrcaTheme.typography.head16, modifier = Modifier.padding(top = 8.dp))
+                tooltip.lanes.forEachIndexed { index, slot ->
+                    val selected = slot == tooltip.selected
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .selectable(selected = selected, enabled = enabled, role = Role.RadioButton) { if (!selected) onPick(slot) else onDismiss() },
+                    ) {
+                        OrcaRadioButton(selected = selected, onClick = null, enabled = enabled)
+                        Spacer(Modifier.width(12.dp))
+                        tooltip.laneColors.getOrNull(index)?.let { GhostSwatch(it) }
+                        Spacer(Modifier.width(8.dp))
+                        Text(orcaText(OrcaText("Filament %d", listOf(slot.toString()))), color = colors.text, style = OrcaTheme.typography.body14)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** The swatch of the ghost tooltip and of the picker's filaments, as tall as the text beside it. */
+@Composable
+private fun GhostSwatch(color: ColorRgba) {
+    Box(
+        Modifier
+            .size(18.dp)
+            .background(Color(color.red, color.green, color.blue, color.alpha), RoundedCornerShape(3.dp))
+            .border(1.dp, OrcaTheme.colors.border, RoundedCornerShape(3.dp)),
     )
 }

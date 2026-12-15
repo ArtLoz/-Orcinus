@@ -274,6 +274,7 @@ private fun SettingState.toParcel() = SettingStateParcel().also {
     it.overrideEnabled = overrideEnabled
     it.listValues = listValues.toTypedArray()
     it.disabledReason = listOfNotNull(disabledReason).toParcels()
+    it.savedListValues = savedListValues.toTypedArray()
 }
 
 private fun SettingStateParcel.toState() = SettingState(
@@ -290,6 +291,7 @@ private fun SettingStateParcel.toState() = SettingState(
     mixed = mixed,
     overrideEnabled = overrideEnabled,
     listValues = listValues.orEmpty().toList(),
+    savedListValues = savedListValues.orEmpty().toList(),
     disabledReason = disabledReason.toTexts().firstOrNull(),
 )
 

@@ -336,6 +336,13 @@ enum class SettingWidget {
 
     /** The printer tab's "Pre-slice warnings" check box, the app configuration's imex_pre_slice_warnings. */
     IMEX_PRE_SLICE_WARNINGS,
+
+    /**
+     * The printer tab's "Modes" (IMEXModesCtrl): the IDEX/IQEX mode table, whose
+     * rows the line's options hold (imex_mode_names, imex_mode_active_tools,
+     * imex_mode_gcodes, their [SettingState.listValues]).
+     */
+    IMEX_MODES,
 }
 
 /** An option of a line of a settings tab, as the tab lays it out. */
@@ -480,8 +487,13 @@ data class SettingState(
     val mixed: Boolean = false,
     /** Whether the override can be switched on at all. */
     val overrideEnabled: Boolean = true,
-    /** The presets of compatible_printers and compatible_prints; empty for every preset. */
+    /**
+     * The presets of compatible_printers and compatible_prints, empty for every
+     * preset; the rows of the IDEX/IQEX modes table's setting.
+     */
     val listValues: List<String> = emptyList(),
+    /** The rows of the modes table's setting in the selected preset as it was saved, which a row's reset goes back to. */
+    val savedListValues: List<String> = emptyList(),
     /**
      * Why the field is disabled or its line hidden, which OrcaSlicer's tooltip
      * tells (OptionStateRegistry); null when the tab gave no reason.
@@ -1539,6 +1551,18 @@ sealed interface SettingsRequest {
 
     /** RammingDialog's OK: the filament's ramming parameters, as the dialog writes them. */
     data class SetRammingParameters(val parameters: String) : SettingsRequest
+
+    /**
+     * IMEXModesCtrl::on_change: the printer's IDEX/IQEX mode table as the editor
+     * holds it ([names], [tools], [gcodes], one entry per row); [removed] the
+     * names of a row it deleted (on_mode_removed), whose plates go back to Primary.
+     */
+    data class SetImexModes(
+        val names: List<String>,
+        val tools: List<String>,
+        val gcodes: List<String>,
+        val removed: List<String> = emptyList(),
+    ) : SettingsRequest
 
     /** EditGCodeDialog's OK: the custom G-code [key] edited to [gcode]. */
     data class EditCustomGcode(val key: String, val gcode: String) : SettingsRequest

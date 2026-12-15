@@ -7,6 +7,9 @@ import app.orcinus.shadow.core.model.FilamentTemperatureWarning
 import app.orcinus.shadow.core.model.GcodePlaceholderInfo
 import app.orcinus.shadow.core.model.FlushVolumesChange
 import app.orcinus.shadow.core.model.GcodePlaceholdersOutcome
+import app.orcinus.shadow.core.model.Imex
+import app.orcinus.shadow.core.model.imexMode
+import app.orcinus.shadow.core.model.partPlates
 import app.orcinus.shadow.core.model.ModelPath
 import app.orcinus.shadow.core.model.PresetComparisonOutcome
 import app.orcinus.shadow.core.model.PresetSave
@@ -224,6 +227,7 @@ class PresetSettingsTabs(
             is SettingsRequest.SetVariant -> editor.setSettingsVariant(kind, page, request.variant, answers, model)
             is SettingsRequest.EditCustomGcode -> editor.editCustomGcode(kind, page, request.key, request.gcode, answers)
             is SettingsRequest.SetRammingParameters -> editor.setRammingParameters(kind, page, request.parameters, answers)
+            is SettingsRequest.SetImexModes -> editor.setImexModes(kind, page, request.names, request.tools, request.gcodes, answers)
             is SettingsRequest.Save -> editor.savePreset(kind, request.save.name, request.save.detach, request.save.toProject)
             is SettingsRequest.SaveConnection -> editor.savePrinterConnection(request.settings, request.name)
             SettingsRequest.Delete -> editor.deletePreset(kind, answers)
@@ -274,10 +278,13 @@ class PresetSettingsTabs(
                     (request is SettingsRequest.Reset || (request is SettingsRequest.Change && request.id.substringBefore('#') in BED_SHAPE_KEYS))
                 ) {
                     platePresets().apply(null, presetManager.presets())
-                } else if (kind == PresetKind.PRINTER && request is SettingsRequest.Change && request.id.substringBefore('#') in IMEX_KEYS) {
+                } else if (kind == PresetKind.PRINTER &&
+                    ((request is SettingsRequest.Change && request.id.substringBefore('#') in IMEX_KEYS) || request is SettingsRequest.SetImexModes)
+                ) {
                     // Plater::on_config_change() of is_imex refreshes the plates' mode icons,
                     // and PartPlate::build_imex_cache_key() lays the zones out again after
                     // the others: the presets and the plate are described anew.
+                    if (request is SettingsRequest.SetImexModes && request.removed.isNotEmpty()) resetImexModes(request.removed)
                     platePresets().apply(null, presetManager.presets())
                 }
                 // TabPrintPlate::on_value_change(): "Customize" of a filament sequence,
@@ -329,9 +336,36 @@ class PresetSettingsTabs(
     /** A request that changes the values or the presets of a tab, rather than what it shows. */
     private fun SettingsRequest.editsPreset(): Boolean = when (this) {
         is SettingsRequest.Change, is SettingsRequest.Reset, is SettingsRequest.SetOverride, is SettingsRequest.SetCompatible,
-        is SettingsRequest.SetRammingParameters, is SettingsRequest.EditCustomGcode, is SettingsRequest.Save, SettingsRequest.Delete -> true
+        is SettingsRequest.SetRammingParameters, is SettingsRequest.SetImexModes, is SettingsRequest.EditCustomGcode, is SettingsRequest.Save,
+        SettingsRequest.Delete -> true
         else -> false
     }
+
+    /**
+     * TabPrinter::build_fff()'s on_mode_removed: the plates still set to a mode
+     * the table no longer has ([removed]) go back to Primary in one undo step
+     * ("reset imex mode"), each losing its G-code (PartPlate::reset_imex_mode()),
+     * and the project counts as changed (update_project_dirty_from_presets()).
+     */
+    private fun resetImexModes(removed: List<String>) = repository.update { state ->
+        val plates = state.partPlates()
+        val affected = plates.indices.filter { index ->
+            val mode = plates[index].settings.imexMode()
+            mode != Imex.PRIMARY && mode in removed
+        }
+        if (affected.isEmpty()) return@update state
+        val reset = state.recorded()
+        reset.copy(
+            plates = reset.plates.mapIndexed { index, plate ->
+                if (index in affected && index != reset.currentPlate) plate.copy(settings = plate.settings.withoutImexMode(), result = null) else plate
+            },
+            plateSettings = if (reset.currentPlate in affected) reset.plateSettings.withoutImexMode() else reset.plateSettings,
+            result = if (reset.currentPlate in affected) null else reset.result,
+        ).withOtherChanges()
+    }
+
+    /** PartPlate::reset_imex_mode() */
+    private fun ModelSettings.withoutImexMode() = ModelSettings(values - Imex.PARALLEL_MODE)
 
     /** The same preset with other values slices differently. */
     private fun changesSlicing(before: PresetSettings?, after: PresetSettings): Boolean =

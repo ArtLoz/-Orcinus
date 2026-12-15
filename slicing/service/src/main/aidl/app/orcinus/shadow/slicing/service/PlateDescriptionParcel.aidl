@@ -32,4 +32,18 @@ parcelable PlateDescriptionParcel {
     @nullable int[] imexZoneCounts;
     @nullable double[] imexZoneTriangles;
     @nullable String imexTheme;
+    /**
+     * The IDEX/IQEX marker plans: each one's mode, primary head, box (four values) and
+     * carriage count; every carriage's head and six values.
+     */
+    @nullable String[] imexMarkerModes;
+    @nullable int[] imexMarkerPrimaryHeads;
+    @nullable double[] imexMarkerBoxes;
+    @nullable int[] imexMarkerCounts;
+    @nullable int[] imexMarkerHeads;
+    @nullable double[] imexMarkerCarriages;
+    /** The IDEX/IQEX ghost heads: each one's mode, head and transform (16 values, column-major). */
+    @nullable String[] imexGhostModes;
+    @nullable int[] imexGhostHeads;
+    @nullable double[] imexGhostTransforms;
 }

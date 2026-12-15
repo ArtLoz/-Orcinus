@@ -61,4 +61,6 @@ parcelable PresetsParcel {
     @nullable String[] imexModes;
     @nullable String[] imexModeKinds;
     @nullable String imexProcessMode;
+    /** Presets.imexPhysicalExtruderMap */
+    @nullable int[] imexPhysicalExtruderMap;
 }

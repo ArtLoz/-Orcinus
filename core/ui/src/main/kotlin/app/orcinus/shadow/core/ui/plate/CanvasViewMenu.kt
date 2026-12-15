@@ -84,6 +84,8 @@ fun CanvasViewButtons(
     /** The canvas section view, with its button on top; null for none. */
     section: SectionView? = null,
     sectionActions: SectionViewActions = SectionViewActions.NONE,
+    /** The printer is an IDEX/IQEX one (is_imex), whose toolhead the preview's menu shows or hides. */
+    imex: Boolean = false,
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
     // SectionView::panel_open; Esc closing it is the Back gesture here.
@@ -124,6 +126,7 @@ fun CanvasViewButtons(
             canvas = canvas,
             preview = preview,
             assembly = assembly,
+            imex = imex,
             onView = { view ->
                 open = false
                 onView(view)
@@ -213,6 +216,7 @@ private fun CanvasViewSheet(
     canvas: CanvasPreferences,
     preview: Boolean,
     assembly: Boolean,
+    imex: Boolean,
     onView: (CameraView?) -> Unit,
     onSet: (key: String, value: String) -> Unit,
     onDismiss: () -> Unit,
@@ -266,6 +270,16 @@ private fun CanvasViewSheet(
             HorizontalDivider(color = colors.separator)
             SwitchRow(orcaString("Axes"), null, canvas.axes, enabled = !assembly) { onSet(AppConfigKeys.SHOW_AXES, it.toString()) }
             SwitchRow(orcaString("Gridlines"), null, canvas.gridlines, enabled = !assembly) { onSet(AppConfigKeys.SHOW_PLATE_GRIDLINES, it.toString()) }
+            // MainFrame's View menu: the IDEX/IQEX toolhead around each active nozzle, which
+            // only the preview of an IDEX/IQEX printer shows, so it is offered there alone.
+            if (imex) {
+                SwitchRow(
+                    orcaString("Show IDEX/IQEX Toolhead"),
+                    orcaString("Show the IDEX/IQEX toolhead representation around each active nozzle in the G-code preview."),
+                    canvas.imexToolheadBoxes,
+                    enabled = preview,
+                ) { onSet(AppConfigKeys.SHOW_IMEX_TOOLHEAD_BOXES, it.toString()) }
+            }
             HorizontalDivider(color = colors.separator)
             // Plater::priv::are_view3D_labels_shown(): off while the preview or the assembly view is shown.
             SwitchRow(orcaString("Labels"), null, canvas.labels && !preview && !assembly, enabled = !preview && !assembly) {

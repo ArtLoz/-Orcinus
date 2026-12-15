@@ -190,6 +190,7 @@ import app.orcinus.shadow.core.ui.plate.NumberOfInstancesDialog
 import app.orcinus.shadow.core.ui.plate.ObjectClashedNotification
 import app.orcinus.shadow.core.ui.plate.ObjectMenuActions
 import app.orcinus.shadow.core.ui.plate.ObjectMenuItems
+import app.orcinus.shadow.core.ui.plate.ImexGhostSheet
 import app.orcinus.shadow.core.ui.plate.ImexModeTool
 import app.orcinus.shadow.core.ui.plate.PartMenuActions
 import app.orcinus.shadow.core.ui.plate.PartMenuItems
@@ -383,6 +384,7 @@ internal fun PrepareRoute(
             cancelSettings = viewModel::cancelPlateSettings,
             imexMode = viewModel::setPlateImexMode,
             cycleImexMode = viewModel::cycleImexMode,
+            imexHeadFilament = viewModel::setImexHeadFilament,
         ),
         onTogglePainting = viewModel::togglePainting,
         paintingActions = PaintingActions(
@@ -1004,6 +1006,8 @@ internal fun PrepareScreen(
         var renamingVolume by remember { mutableStateOf<Pair<ObjectPartId, String>?>(null) }
         // Plater::select_plate_by_hover_id(), action 5: the plate is selected, then its settings open.
         var customizingPlate by remember { mutableStateOf<Int?>(null) }
+        // Plater::on_imex_ghost_click(): the physical head of the ghost a finger tapped.
+        var tappedGhost by remember { mutableStateOf<Int?>(null) }
         // GLCanvas3D::handle_sidebar_focus_event(): the field of the move, rotate or scale window being edited, by its row and axis.
         var sidebarField by remember { mutableStateOf<Pair<SidebarField, Int>?>(null) }
         val onFieldFocus: (SidebarField, Int, Boolean) -> Unit = { field, axis, focused ->
@@ -1137,6 +1141,9 @@ internal fun PrepareScreen(
                 onSelectPlate = plateActions.select,
                 plateNames = state.plateNames.map { it.ifEmpty { untitled } },
                 plateImexModes = state.plateImexModes,
+                // GLCanvas3D::_render_imex_ghosts() of the current plate, whose tap is the ghost's click.
+                imexGhosts = state.imexGhosts?.takeIf { state.assemblyView == null },
+                onImexGhostTap = { head -> tappedGhost = head },
                 orbitSpeed = canvas.orbitSpeed,
                 freeCamera = canvas.freeCamera,
                 zoomToFingers = canvas.zoomToMouse,
@@ -1386,6 +1393,21 @@ internal fun PrepareScreen(
                     plateActions.settings(choice, agreed)
                     plateActions.rename(index, name)
                 },
+            )
+        }
+        // _render_imex_ghost_tooltip()'s self-heal: a ghost that is gone takes its tooltip with it.
+        LaunchedEffect(tappedGhost, state.imexGhostTooltips) {
+            if (tappedGhost?.let { it !in state.imexGhostTooltips } == true) tappedGhost = null
+        }
+        tappedGhost?.let { head -> state.imexGhostTooltips[head] }?.let { tooltip ->
+            ImexGhostSheet(
+                tooltip = tooltip,
+                enabled = state.canEditPlate,
+                onPick = { slot ->
+                    tappedGhost = null
+                    plateActions.imexHeadFilament(tooltip.head, slot)
+                },
+                onDismiss = { tappedGhost = null },
             )
         }
         addingPart?.let { (index, type, at) ->
@@ -1881,6 +1903,8 @@ internal class PlateActions(
     val imexMode: (String) -> Unit = {},
     /** A tap on the IDEX/IQEX mode icon of the plate at an index: its next mode. */
     val cycleImexMode: (index: Int) -> Unit = {},
+    /** IMEXFilamentPickerPopover's choice: the current plate's physical head prints the filament slot (from 1). */
+    val imexHeadFilament: (head: Int, slot: Int) -> Unit = { _, _ -> },
 ) {
     companion object {
         val NONE = PlateActions({}, {}, {}, {}, { _, _ -> }, {}, {}, {}, { _, _ -> }, {})

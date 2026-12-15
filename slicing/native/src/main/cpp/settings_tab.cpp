@@ -50,10 +50,16 @@ std::vector<UiText> translate_category(const std::string& title, const Preset::T
     return {ui_text(title)};
 }
 
+// The rows of TabPrinter's IDEX/IQEX modes table (IMEXModesCtrl), one setting per column.
+bool is_imex_modes_option(const std::string& opt_key)
+{
+    return opt_key == "imex_mode_names" || opt_key == "imex_mode_active_tools" || opt_key == "imex_mode_gcodes";
+}
+
 // The settings whose values the widget of their line edits.
 bool is_list_option(const std::string& opt_key)
 {
-    return opt_key == "compatible_printers" || opt_key == "compatible_prints";
+    return opt_key == "compatible_printers" || opt_key == "compatible_prints" || is_imex_modes_option(opt_key);
 }
 
 }  // namespace
@@ -1972,6 +1978,13 @@ PresetSettings Tab::describe()
                     state.value = describe_value(option, index, state.is_nil);
                     if (is_list_option(option.opt.opt_key) && config_option != nullptr) {
                         state.list_values = m_config->option<ConfigOptionStrings>(option.opt.opt_key)->values;
+                    }
+                    // IMEXModesCtrl::set_parent_config_lookup(): the *saved* state of the
+                    // selected preset, which the reset of a row of the modes table goes back to.
+                    if (is_imex_modes_option(option.opt.opt_key)) {
+                        if (const auto* saved = m_presets->get_selected_preset().config.option<ConfigOptionStrings>(option.opt.opt_key)) {
+                            state.saved_list_values = saved->values;
+                        }
                     }
                     const auto status = m_options_list.find(option.opt_id);
                     const int flags = status != m_options_list.end() ? status->second : m_opt_status_value;

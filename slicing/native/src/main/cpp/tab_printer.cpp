@@ -587,8 +587,7 @@ if (is_marlin_flavor)
         optgroup->append_single_option_line("machine_unload_filament_time", "printer_multimaterial_advanced#filament-unload-time");
         optgroup->append_single_option_line("machine_tool_change_time", "printer_multimaterial_advanced#tool-change-time");
 
-        // IDEX/IQEX (IMEX) parallel printing configuration. The desktop app's table of modes
-        // (IMEXModesCtrl) is a widget of its own, which the app does not have yet.
+        // IDEX/IQEX (IMEX) parallel printing configuration
         optgroup = page->new_optgroup("IDEX/IQEX Configuration", "param_advanced");
         optgroup->append_single_option_line("is_imex", "printer_multimaterial_idex_iqex#idexiqex-printer");
         optgroup->append_single_option_line("imex_firmware_managed_zones", "printer_multimaterial_idex_iqex#firmware-managed-zones");
@@ -611,6 +610,19 @@ if (is_marlin_flavor)
             optgroup->append_line(line);
         }
         optgroup->append_single_option_line("imex_viz_theme", "printer_multimaterial_idex_iqex#visualization-theme");
+        {
+            // In the configuration group rather than a group of its own: a full-width widget line
+            // records no mode, so a group holding only this line would show in every mode.
+            // The widget is IMEXModesCtrl, which the app draws from the line's options: the
+            // three vectors it loads from the config (load_from_config()) and writes back
+            // (on_change, set_imex_modes()).
+            Line line = Line{ "Modes", "" };
+            line.full_width = 1;
+            line.widget = SettingWidget::imex_modes;
+            for (const char* key : {"imex_mode_names", "imex_mode_active_tools", "imex_mode_gcodes"})
+                line.append_option(optgroup->get_option(key));
+            optgroup->append_line(line);
+        }
 
         m_pages.insert(m_pages.end() - n_after_single_extruder_MM, page);
     }
@@ -979,6 +991,8 @@ void TabPrinter::toggle_options()
         toggle_option("imex_tool_layout", is_imex, -1, imex_reason);
         toggle_option("imex_viz_theme",   is_imex, -1, imex_reason);
         toggle_option("imex_firmware_managed_zones", is_imex, -1, imex_reason);
+        // m_imex_modes_ctrl->set_applicable(is_imex): the modes table hides on another printer.
+        toggle_line("imex_mode_names", is_imex, -1, imex_reason);
 
         // IDEX/IQEX: the tool_layout dropdown carries 4 corner values
         // (front-left / front-right / rear-left / rear-right) in storage, but front/rear

@@ -109,6 +109,12 @@ data class Presets(
     val imexModes: List<ImexModeChoice> = emptyList(),
     /** imex_parallel_mode of the process preset, which a plate on Primary prints in. */
     val imexProcessMode: String = "",
+    /**
+     * effective_physical_extruder_map() of an IDEX/IQEX printer: the physical
+     * head of every nozzle slot, which a head's filament is resolved with
+     * (resolve_filament_for_head()); empty for another printer.
+     */
+    val imexPhysicalExtruderMap: List<Int> = emptyList(),
 )
 
 /**

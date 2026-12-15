@@ -183,6 +183,7 @@ private fun NativeSettingState.toState() = SettingState(
     mixed = mixed,
     overrideEnabled = overrideEnabled,
     listValues = listValues.toList(),
+    savedListValues = savedListValues.toList(),
     disabledReason = disabledReason.firstOrNull()?.toText(),
 )
 

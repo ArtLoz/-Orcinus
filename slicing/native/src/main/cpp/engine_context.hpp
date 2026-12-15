@@ -253,7 +253,11 @@ bool imex_multimaterial_conflict(const std::vector<int>& used_1b, const ModelSet
 std::vector<std::string> collect_imex_warnings(const ModelSettings& plate_settings, const std::vector<int>& used_1b);
 // The zones of every mode for describe_plate(), on the printable area shape.
 void describe_imex_zones(const Slic3r::Pointfs& shape, PlateDescription& result);
-// The plate modes and the process preset's mode for describe_presets().
+// The preview's carriage markers (GCodeViewer::resolve_imex_marker_plan()) and
+// the ghosts' head transforms (PartPlate::calc_imex_ghosts()) of every mode for
+// describe_plate(), on the printable area shape.
+void describe_imex_carriages(const Slic3r::Pointfs& shape, PlateDescription& result);
+// The plate modes, the process preset's mode and the physical extruder map for describe_presets().
 void describe_imex_modes(const Slic3r::PresetBundle& bundle, PresetState& state);
 // ArrangeJob::prepare_imex_zones() of the plates at plates, the arranger's beds
 // in order, for an arrangement that adds plates or not, with config the presets'.

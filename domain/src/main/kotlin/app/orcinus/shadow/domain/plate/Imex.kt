@@ -7,9 +7,12 @@ import app.orcinus.shadow.core.model.ImexSliceWarning
 import app.orcinus.shadow.core.model.PlateObject
 import app.orcinus.shadow.core.model.PlateState
 import app.orcinus.shadow.core.model.effectiveImexMode
+import app.orcinus.shadow.core.model.firstFilamentForPhysicalHead
+import app.orcinus.shadow.core.model.imexHeadFilamentMap
 import app.orcinus.shadow.core.model.imexMode
 import app.orcinus.shadow.core.model.nextImexMode
 import app.orcinus.shadow.core.model.partPlates
+import app.orcinus.shadow.core.model.withImexHeadFilamentMap
 import app.orcinus.shadow.core.model.withImexMode
 import app.orcinus.shadow.domain.placed
 import app.orcinus.shadow.domain.preferences.AppPreferences
@@ -43,6 +46,28 @@ class SetPlateImexModeUseCase(private val repository: PlateRepository) {
         val settings = plateSettings.withImexMode(mode)
         if (settings == plateSettings) return this
         return recorded().copy(plateSettings = settings, result = null).withOtherChanges()
+    }
+}
+
+/**
+ * IMEXFilamentPickerPopover::on_filament_selected() of a ghost of the current
+ * plate (Plater::on_imex_ghost_click()): the plate's physical [head] prints
+ * filament [slot] (from 1). Picking the printer's own routing for the head
+ * (first_filament_for_physical_head()) erases its override, so the 3MF carries
+ * no no-op one (PartPlate::set_imex_head_filament_map()). The undo stack takes
+ * "edit imex head filament", the project counts as changed and the plate's
+ * G-code no longer applies.
+ */
+class SetImexHeadFilamentUseCase(private val repository: PlateRepository) {
+    operator fun invoke(head: Int, slot: Int) = repository.update { state ->
+        if (!state.canChangePlates) return@update state
+        val pem = state.presets?.imexPhysicalExtruderMap.orEmpty()
+        val map = state.plateSettings.imexHeadFilamentMap().toMutableMap()
+        val defaultLogical = firstFilamentForPhysicalHead(pem, head)
+        if (defaultLogical >= 0 && slot == defaultLogical + 1) map.remove(head) else map[head] = slot
+        val settings = state.plateSettings.withImexHeadFilamentMap(map)
+        if (settings == state.plateSettings) return@update state
+        state.recorded().copy(plateSettings = settings, result = null).withOtherChanges()
     }
 }
 

@@ -77,6 +77,12 @@ data class CanvasPreferences(
     val dimPreviousLayersBrightness: Int = 40,
     /** preview_translucent_filaments: the toolpaths of a partly transparent filament are see-through. */
     val translucentFilaments: Boolean = true,
+    /**
+     * show_imex_toolhead_boxes: the preview shows the IDEX/IQEX toolhead boxes
+     * around each active nozzle (the View menu's "Show IDEX/IQEX Toolhead");
+     * on unless it is "false".
+     */
+    val imexToolheadBoxes: Boolean = true,
 )
 
 /**
@@ -147,6 +153,8 @@ object AppConfigKeys {
     const val SHOW_LABELS = "show_labels"
     const val SHOW_AXES = "show_axes"
     const val SHOW_PLATE_GRIDLINES = "show_plate_gridlines"
+    /** The View menu's "Show IDEX/IQEX Toolhead": the preview's toolhead boxes, on unless "false" (no AppConfig default). */
+    const val SHOW_IMEX_TOOLHEAD_BOXES = "show_imex_toolhead_boxes"
     const val SHOW_GCODE_WINDOW = "show_gcode_window"
     const val PREVIEW_DEFAULT_VIEW_TYPE = "preview_default_view_type"
     const val PREVIEW_LAST_VIEW_TYPE = "preview_last_view_type"
@@ -239,6 +247,7 @@ object AppConfigKeys {
         AUTO_ARRANGE,
         ENABLE_PRIMITIVE_SIZE_DIALOG,
         IMEX_PRE_SLICE_WARNINGS,
+        SHOW_IMEX_TOOLHEAD_BOXES,
         ENABLE_HIGH_LOW_TEMP_MIXED_PRINTING,
         AUTO_SLICE_AFTER_CHANGE,
         AUTO_SLICE_CHANGE_DELAY_SECONDS,

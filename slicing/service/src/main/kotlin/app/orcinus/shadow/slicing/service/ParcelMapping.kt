@@ -80,6 +80,9 @@ import app.orcinus.shadow.core.model.ModelInspection
 import app.orcinus.shadow.core.model.ModelInspectionOutcome
 import app.orcinus.shadow.core.model.ModelLoadOutcome
 import app.orcinus.shadow.core.model.ModelPath
+import app.orcinus.shadow.core.model.ImexCarriage
+import app.orcinus.shadow.core.model.ImexGhostHead
+import app.orcinus.shadow.core.model.ImexMarkerPlan
 import app.orcinus.shadow.core.model.ImexModeChoice
 import app.orcinus.shadow.core.model.ImexModeKind
 import app.orcinus.shadow.core.model.ImexVizTheme
@@ -1185,6 +1188,27 @@ internal fun PlateDescriptionOutcome.toParcel() = PlateDescriptionParcel().also 
             it.imexZoneCounts = geometry.imexZones.map { zone -> zone.triangles.size }.toIntArray()
             it.imexZoneTriangles = geometry.imexZones.flatMap(ImexZone::triangles).toCoordinates()
             it.imexTheme = geometry.imexTheme.name
+            it.imexMarkerModes = geometry.imexMarkerPlans.map(ImexMarkerPlan::mode).toTypedArray()
+            it.imexMarkerPrimaryHeads = geometry.imexMarkerPlans.map(ImexMarkerPlan::primaryHead).toIntArray()
+            it.imexMarkerBoxes = geometry.imexMarkerPlans
+                .flatMap { plan -> listOf(plan.primaryBoxOffsetX, plan.primaryBoxOffsetY, plan.boxWidthX, plan.boxWidthY) }.toDoubleArray()
+            it.imexMarkerCounts = geometry.imexMarkerPlans.map { plan -> plan.carriages.size }.toIntArray()
+            it.imexMarkerHeads = geometry.imexMarkerPlans.flatMap { plan -> plan.carriages.map(ImexCarriage::head) }.toIntArray()
+            it.imexMarkerCarriages = geometry.imexMarkerPlans.flatMap { plan ->
+                plan.carriages.flatMap { carriage ->
+                    listOf(
+                        if (carriage.mirrorX) 1.0 else 0.0,
+                        if (carriage.mirrorY) 1.0 else 0.0,
+                        carriage.xTerm,
+                        carriage.yTerm,
+                        carriage.boxOffsetX,
+                        carriage.boxOffsetY,
+                    )
+                }
+            }.toDoubleArray()
+            it.imexGhostModes = geometry.imexGhostHeads.map(ImexGhostHead::mode).toTypedArray()
+            it.imexGhostHeads = geometry.imexGhostHeads.map(ImexGhostHead::head).toIntArray()
+            it.imexGhostTransforms = geometry.imexGhostHeads.flatMap { ghost -> ghost.transform.columns }.toDoubleArray()
         }
     }
 }
@@ -1221,11 +1245,52 @@ internal fun PlateDescriptionParcel.toPlateDescriptionOutcome(): PlateDescriptio
                 },
                 imexZones = imexZones(),
                 imexTheme = imexTheme?.let { name -> ImexVizTheme.entries.firstOrNull { it.name == name } } ?: ImexVizTheme.STANDARD,
+                imexMarkerPlans = imexMarkerPlans(),
+                imexGhostHeads = (imexGhostHeads ?: IntArray(0)).toList().mapIndexed { index, head ->
+                    ImexGhostHead(
+                        mode = imexGhostModes?.getOrNull(index).orEmpty(),
+                        head = head,
+                        transform = Transform3(List(16) { imexGhostTransforms!![index * 16 + it] }),
+                    )
+                },
             ),
             filamentColor = ColorRgba(color[0], color[1], color[2], color[3]),
             hotendModel = hotendModel?.let(::ScenePath),
         ),
     )
+}
+
+/** The IDEX/IQEX marker plans, each its carriages from the carriages one after another. */
+private fun PlateDescriptionParcel.imexMarkerPlans(): List<ImexMarkerPlan> {
+    val counts = imexMarkerCounts ?: return emptyList()
+    val values = imexMarkerCarriages ?: DoubleArray(0)
+    val boxes = imexMarkerBoxes ?: DoubleArray(0)
+    var at = 0
+    return counts.indices.map { index ->
+        val count = counts[index]
+        val carriages = List(count) { carriage ->
+            val base = (at + carriage) * 6
+            ImexCarriage(
+                head = imexMarkerHeads!![at + carriage],
+                mirrorX = values[base] != 0.0,
+                mirrorY = values[base + 1] != 0.0,
+                xTerm = values[base + 2],
+                yTerm = values[base + 3],
+                boxOffsetX = values[base + 4],
+                boxOffsetY = values[base + 5],
+            )
+        }
+        at += count
+        ImexMarkerPlan(
+            mode = imexMarkerModes?.getOrNull(index).orEmpty(),
+            primaryHead = imexMarkerPrimaryHeads?.getOrNull(index) ?: -1,
+            primaryBoxOffsetX = boxes[index * 4],
+            primaryBoxOffsetY = boxes[index * 4 + 1],
+            boxWidthX = boxes[index * 4 + 2],
+            boxWidthY = boxes[index * 4 + 3],
+            carriages = carriages,
+        )
+    }
 }
 
 /** The IDEX/IQEX zones, each its corners from the triangles one after another. */
@@ -1396,6 +1461,7 @@ private fun PresetsParcel.fill(presets: Presets) {
     imexModes = presets.imexModes.map(ImexModeChoice::name).toTypedArray()
     imexModeKinds = presets.imexModes.map { it.kind.name }.toTypedArray()
     imexProcessMode = presets.imexProcessMode
+    imexPhysicalExtruderMap = presets.imexPhysicalExtruderMap.toIntArray()
 }
 
 internal fun MixedFilament.toParcel() = MixedFilamentParcel().also {
@@ -1542,6 +1608,7 @@ internal fun PresetsParcel.toPresetsOutcome(): PresetsOutcome {
             ImexModeChoice(name, imexModeKinds?.getOrNull(index)?.let { kind -> ImexModeKind.entries.firstOrNull { it.name == kind } } ?: ImexModeKind.PRIMARY)
         },
         imexProcessMode = imexProcessMode.orEmpty(),
+        imexPhysicalExtruderMap = imexPhysicalExtruderMap?.toList().orEmpty(),
     )
     if (!asksUnsavedChanges) {
         return PresetsOutcome.Success(presets)

@@ -3012,6 +3012,8 @@ PlateDescription describe_plate(const ProfileSelection& profiles, const std::str
         result.exclude_triangles = triangulate(exclude_polygon(config.option<Slic3r::ConfigOptionPoints>("bed_exclude_area")->values));
         // PartPlate::calc_imex_zones() of the modes a plate can print in.
         detail::describe_imex_zones(shape, result);
+        // GCodeViewer::resolve_imex_marker_plan() and PartPlate::calc_imex_ghosts() of those modes.
+        detail::describe_imex_carriages(shape, result);
 
         // PartPlate::calc_gridlines()
         const Slic3r::BoundingBox plate_box = print_polygon.contour.bounding_box();

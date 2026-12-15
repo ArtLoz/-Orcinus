@@ -178,6 +178,7 @@ import app.orcinus.shadow.domain.plate.SetGizmoOpenUseCase
 import app.orcinus.shadow.domain.plate.SetNumberOfInstancesUseCase
 import app.orcinus.shadow.domain.plate.SetPlateObjectAutoDropUseCase
 import app.orcinus.shadow.domain.plate.SetPlateObjectPrintableUseCase
+import app.orcinus.shadow.domain.plate.SetImexHeadFilamentUseCase
 import app.orcinus.shadow.domain.plate.SetPlateImexModeUseCase
 import app.orcinus.shadow.domain.plate.SetPlateSettingsUseCase
 import app.orcinus.shadow.domain.plate.SetSettingsScopeUseCase
@@ -342,6 +343,8 @@ class PrepareViewModel(
     private val primitiveSize: PrimitiveSizePrompt? = null,
     /** The IDEX/IQEX mode of the current plate (PLATE_IMEX_MODE_ID). */
     private val plateImexMode: SetPlateImexModeUseCase? = null,
+    /** The filament picker of a ghost of the current plate (Plater::on_imex_ghost_click()). */
+    private val imexHeadFilament: SetImexHeadFilamentUseCase? = null,
 ) : ViewModel() {
     private val plate = observePlate()
 
@@ -1035,6 +1038,11 @@ class PrepareViewModel(
     fun cycleImexMode(index: Int) {
         selectPlate(index)
         plateImexMode?.cycle(index)
+    }
+
+    /** IMEXFilamentPickerPopover's choice for a ghost: the current plate's physical [head] prints filament [slot] (from 1). */
+    fun setImexHeadFilament(head: Int, slot: Int) {
+        imexHeadFilament?.invoke(head, slot)
     }
 
     /**

@@ -738,6 +738,23 @@ PresetSettings set_ramming_parameters(const PresetKind kind, const std::string& 
     });
 }
 
+PresetSettings set_imex_modes(const PresetKind kind, const std::string& page, const std::vector<std::string>& names, const std::vector<std::string>& tools,
+                              const std::vector<std::string>& gcodes, const DialogAnswers& answers)
+{
+    return with_tab(kind, page, answers, {}, [&](detail::Tab& tab) {
+        if (kind != PresetKind::printer) {
+            throw std::runtime_error("The IDEX/IQEX modes are set on the printer tab");
+        }
+        // TabPrinter::build_fff()'s m_imex_modes_ctrl->on_change.
+        Slic3r::DynamicPrintConfig* config = tab.get_config();
+        config->set_key_value("imex_mode_names", new Slic3r::ConfigOptionStrings(names));
+        config->set_key_value("imex_mode_active_tools", new Slic3r::ConfigOptionStrings(tools));
+        config->set_key_value("imex_mode_gcodes", new Slic3r::ConfigOptionStrings(gcodes));
+        tab.update_dirty();
+        tab.on_value_change("imex_mode_names", std::string(""));
+    });
+}
+
 namespace {
 
 // BedShapePanel::update_shape(): the points the dialog builds for a shape.
@@ -1575,7 +1592,11 @@ GcodePlaceholders describe_gcode_placeholders(const PresetKind kind, const std::
             const std::unique_ptr<detail::Tab> tab = make_tab(kind, bundle, *engine().config, dialogs);
             tab->build();
             tab->load_selection();
-            result.value = tab->get_custom_gcode(key);
+            // IMEXModesCtrl's edit button opens the dialog on "imex_mode_gcode", a placeholder
+            // of no setting, with the G-code of its row, which the app gives the dialog.
+            if (tab->get_config()->has(key)) {
+                result.value = tab->get_custom_gcode(key);
+            }
         }
         ParamsList params;
         init_params_list(params, key, bundle, *engine().config);

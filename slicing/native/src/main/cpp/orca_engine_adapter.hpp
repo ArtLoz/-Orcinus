@@ -633,6 +633,31 @@ struct PlateDescription {
     std::vector<float> imex_zone_triangles;
     // imex_viz_theme (ImexVizTheme), whose colours render_imex_zones() draws them in.
     std::int32_t imex_viz_theme{0};
+    // GCodeViewer::resolve_imex_marker_plan() of every mode a plate can be set
+    // to but Primary whose plan has a secondary carriage, on this printable
+    // area at its origin: the mode's name, the primary's physical head, the
+    // primary's box offsets and the box (pri_box_offset_x, pri_box_offset_y,
+    // box_wx, box_wy), and its carriage count. Every carriage
+    // (ImexMarkerPlan::Carriage) then has its physical head and mirror_x,
+    // mirror_y (1 or 0), x_term, y_term, box_offset_x, box_offset_y. The preview
+    // places a secondary marker at term - pos on a mirrored axis and pos + term
+    // on a tracked one; a mirrored term is for this plate at the origin, so
+    // twice another plate's origin is added to it there.
+    std::vector<std::string> imex_marker_modes;
+    std::vector<std::int32_t> imex_marker_primary_heads;
+    std::vector<float> imex_marker_boxes;
+    std::vector<std::int32_t> imex_marker_counts;
+    std::vector<std::int32_t> imex_marker_heads;
+    std::vector<float> imex_marker_carriages;
+    // PartPlate::calc_imex_ghosts() of every mode a plate can be set to but
+    // Primary: for each secondary head that gets a ghost, the mode's name, the
+    // physical head and imex_head_transform() of it (16 values, column-major)
+    // on this printable area at its origin. A copy's ghost stands at that
+    // transform times the copy's own (update_imex_ghost_transforms()), the
+    // transform moved to the plate the copy stands on.
+    std::vector<std::string> imex_ghost_modes;
+    std::vector<std::int32_t> imex_ghost_heads;
+    std::vector<double> imex_ghost_transforms;
 };
 
 // What a zone of PartPlate::render_imex_zones() is: a secondary tool's copy
@@ -1607,6 +1632,12 @@ struct PresetState {
     // imex_parallel_mode of the edited process preset, which a plate on Primary
     // prints in (PartPlate::get_effective_imex_mode()).
     std::string imex_process_mode;
+    // An IDEX/IQEX printer's effective_physical_extruder_map(PresetBundle): the
+    // physical head of every nozzle slot, which the ghosts and the preview's
+    // carriages resolve a head's filament with (resolve_filament_for_head())
+    // and the ghost's filament picker lists the slots of a head from; empty
+    // for another printer.
+    std::vector<std::int32_t> imex_physical_extruder_map;
 };
 
 // The preset combo boxes for the selection the app configuration remembers.
@@ -1978,6 +2009,10 @@ enum class SettingWidget : std::int64_t {
     // TabPrinter's "Pre-slice warnings" check box: the app configuration's
     // imex_pre_slice_warnings, which a setting of no preset keeps.
     imex_pre_slice_warnings = 5,
+    // TabPrinter's "Modes" line (IMEXModesCtrl): the table of IDEX/IQEX modes,
+    // its rows the values of imex_mode_names, imex_mode_active_tools and
+    // imex_mode_gcodes, the line's options; set_imex_modes() writes them.
+    imex_modes = 6,
 };
 
 // An option a line of a settings tab shows (Option of OptionsGroup.hpp).
@@ -2106,8 +2141,14 @@ struct SettingState {
     // Whether that check box can be used at all.
     bool override_enabled{true};
     // The names a setting of several values holds: the presets of
-    // compatible_printers and compatible_prints, which their widget edits.
+    // compatible_printers and compatible_prints, which their widget edits, and
+    // the rows of the IDEX/IQEX modes table (imex_mode_names,
+    // imex_mode_active_tools, imex_mode_gcodes).
     std::vector<std::string> list_values;
+    // Those of the modes table in the selected preset as it was saved
+    // (m_presets->get_selected_preset().config), which IMEXModesCtrl's reset of
+    // a row goes back to (set_parent_config_lookup()).
+    std::vector<std::string> saved_list_values;
 };
 
 // The edited preset of a kind as its settings tab shows it.
@@ -3952,6 +3993,13 @@ PresetSettings set_compatible_presets(PresetKind kind, const std::string& page, 
 // update_changed_ui(). parameters is what the dialog wrote,
 // "<width %> <spacing %> <speeds...>| <time> <speed> ...".
 PresetSettings set_ramming_parameters(PresetKind kind, const std::string& page, const std::string& parameters, const DialogAnswers& answers);
+
+// IMEXModesCtrl::on_change of TabPrinter's "Modes" line: the editor's table
+// (IMEXModesCtrl::get_mode_data(), one entry per row of each) becomes
+// imex_mode_names, imex_mode_active_tools and imex_mode_gcodes of the edited
+// printer, then update_dirty() and on_value_change("imex_mode_names").
+PresetSettings set_imex_modes(PresetKind kind, const std::string& page, const std::vector<std::string>& names, const std::vector<std::string>& tools,
+                              const std::vector<std::string>& gcodes, const DialogAnswers& answers);
 
 // The names the list of compatible presets offers, in the order of the collection.
 struct PresetNames {

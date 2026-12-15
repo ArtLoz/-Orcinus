@@ -1414,6 +1414,18 @@ abstract class SlicerService<E> : Service()
             engine.setRammingParameters(PresetKind.valueOf(kind), page, parameters, answersOf(answerIds, answers))
         }.toParcel()
 
+        override fun setImexModes(
+            kind: String,
+            page: String,
+            names: Array<String>,
+            tools: Array<String>,
+            gcodes: Array<String>,
+            answerIds: Array<String>,
+            answers: BooleanArray,
+        ): PresetSettingsParcel = runBlocking {
+            engine.setImexModes(PresetKind.valueOf(kind), page, names.toList(), tools.toList(), gcodes.toList(), answersOf(answerIds, answers))
+        }.toParcel()
+
         override fun bedShape(): BedShapeParcel = runBlocking { engine.bedShape() }.toParcel()
 
         override fun loadBedShape(path: String): BedShapeParcel = runBlocking { engine.loadBedShape(ModelPath(path)) }.toParcel()

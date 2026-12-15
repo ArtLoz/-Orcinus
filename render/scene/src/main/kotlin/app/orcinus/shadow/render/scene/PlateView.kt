@@ -72,6 +72,8 @@ import app.orcinus.shadow.core.model.ClippingPlane
 import app.orcinus.shadow.core.model.BoundingSphere
 import app.orcinus.shadow.core.model.CameraView
 import app.orcinus.shadow.core.model.ColorRgba
+import app.orcinus.shadow.core.model.ImexGhosts
+import app.orcinus.shadow.core.model.ImexMarkers
 import app.orcinus.shadow.core.model.CoordinateSystem
 import app.orcinus.shadow.core.model.CopyClearance
 import app.orcinus.shadow.core.model.FlatteningPlane
@@ -302,6 +304,20 @@ fun PlateView(
     /** GCodeViewer's tool marker, the plate's hotend model standing at this point; null while it hides. */
     toolMarker: Vector3? = null,
     /**
+     * GCodeViewer::render_markers()' IDEX/IQEX carriages: the markers of the
+     * secondary carriages beside [toolMarker] and the toolhead boxes, while the
+     * current plate prints in a parallel mode; null for none.
+     */
+    imexMarkers: ImexMarkers? = null,
+    /**
+     * The ghosts of the current plate's secondary IDEX/IQEX heads
+     * (PartPlate::get_imex_ghost_volumes()), drawn after the transparent
+     * volumes; null for none.
+     */
+    imexGhosts: ImexGhosts? = null,
+    /** A tap on a ghost (Plater::on_imex_ghost_click()): the physical head it is of. */
+    onImexGhostTap: (head: Int) -> Unit = {},
+    /**
      * The variable layer height while it is on: the object it edits is drawn
      * in the colours of its layers, and the bar the page placed with
      * [LayerHeightBar] shows them too.
@@ -487,7 +503,7 @@ fun PlateView(
         val hotend by produceState<MeshData?>(null, hotendPath) {
             value = hotendPath?.let { path -> withContext(Dispatchers.IO) { runCatching { MeshFiles.read(File(path.value)) }.getOrNull() } }
         }
-        LaunchedEffect(hotend, toolMarker) { controller.setToolMarker(hotend, toolMarker?.let { Vec3(it.x, it.y, it.z) }) }
+        LaunchedEffect(hotend, toolMarker, imexMarkers) { controller.setToolMarker(hotend, toolMarker?.let { Vec3(it.x, it.y, it.z) }, imexMarkers) }
         LaunchedEffect(shells, color, filamentColors, smoothNormals) {
             val loaded = withContext(Dispatchers.IO) {
                 shellMeshes.smoothNormals = smoothNormals
@@ -695,8 +711,31 @@ fun PlateView(
             found
         }
 
+        // The copies of the current plate the ghosts are of, numbered as the scene numbers the copies.
+        val sceneGhosts = remember(imexGhosts, objects) {
+            imexGhosts?.let { ghosts ->
+                var index = 0
+                val copies = buildSet {
+                    for (plateObject in objects) {
+                        for (instance in plateObject.instances.indices) {
+                            if (PlateInstanceId(plateObject.mesh, instance) in ghosts.copies) add(index)
+                            index++
+                        }
+                    }
+                }
+                SceneImexGhosts(
+                    ghosts.heads.map { head ->
+                        SceneImexGhostHead(head.head, Affine3(head.transform.columns.toDoubleArray()), ghosts.colors[head.head] ?: ColorRgba(0f, 0f, 0f, 0.55f))
+                    },
+                    copies,
+                )
+            }
+        }
+
         val haptics = LocalHapticFeedback.current
         SideEffect {
+            controller.setImexGhosts(sceneGhosts)
+            controller.onImexGhostTap = onImexGhostTap
             controller.onSelectObject = onSelectObject
             controller.onSelectVolume = onSelectVolume
             controller.onDoubleTapVolume = onDoubleTapVolume
@@ -1204,7 +1243,10 @@ private suspend fun PointerInputScope.detectPlateGestures(
             // A painting tool and the cut gizmo keep their object while the finger turns the camera around it,
             // and the variable layer height its selection (GLCanvas3D::on_mouse() for a left up).
             // With Shift held, as the selection mode holds it, a click there keeps the selection.
-            if (!controller.isPainting && !controller.isCutting && !controller.isEditingLayers && !controller.isMeasuring && !controller.isBrimEars) {
+            // A tap on an IDEX/IQEX ghost is the ghost's click, which takes the place of both.
+            if (!controller.isPainting && !controller.isCutting && !controller.isEditingLayers && !controller.isMeasuring && !controller.isBrimEars &&
+                !controller.tapImexGhost(down.position.x, down.position.y)
+            ) {
                 if (!controller.selectionMode) controller.clearSelection()
                 // A tap on another plate selects it.
                 controller.selectPlateAt(down.position.x, down.position.y)
@@ -1219,6 +1261,11 @@ private suspend fun PointerInputScope.detectPlateGestures(
             }
             lastObjectTapUptime = 0L
         } else if (!dragging && !multiTouch && pressedObject && !menuOpened && !longPressed) {
+            // _picking_pass_imex_ghosts() runs after the volumes' picking: a ghost in front of the
+            // object the finger pressed still takes the click.
+            if (!controller.isPainting && !controller.isCutting && !controller.isEditingLayers && !controller.isMeasuring && !controller.isBrimEars) {
+                controller.tapImexGhost(down.position.x, down.position.y)
+            }
             // GLCanvas3D::on_mouse()'s double click on an object: a text or an SVG opens its tool.
             val now = down.uptimeMillis
             if (now - lastObjectTapUptime <= doubleTapTimeoutMillis) {
@@ -1326,8 +1373,11 @@ private suspend fun AwaitPointerEventScope.mouseGesture(
     val now = down.uptimeMillis
     if (!pressedObject) {
         if (controller.isCutting) controller.tapCut(down.position.x, down.position.y)
-        // A left up over empty space deselects all, but with Ctrl or a tool holding its object.
-        if (!controller.isPainting && !controller.isCutting && !controller.isEditingLayers && !controller.isMeasuring && !controller.isBrimEars) {
+        // A left up over empty space deselects all, but with Ctrl or a tool holding its object;
+        // over an IDEX/IQEX ghost it is the ghost's click instead.
+        if (!controller.isPainting && !controller.isCutting && !controller.isEditingLayers && !controller.isMeasuring && !controller.isBrimEars &&
+            !controller.tapImexGhost(down.position.x, down.position.y)
+        ) {
             if (!ctrl) controller.clearSelection()
             controller.selectPlateAt(down.position.x, down.position.y)
         }
@@ -1934,9 +1984,48 @@ internal class PlateViewController(private val surface: GLSurfaceView, private v
         invalidate()
     }
 
-    fun setToolMarker(mesh: MeshData?, position: Vec3?) {
-        renderer.setToolMarker(mesh, position)
+    fun setToolMarker(mesh: MeshData?, position: Vec3?, imex: ImexMarkers? = null) {
+        renderer.setToolMarker(mesh, position, imex)
         invalidate()
+    }
+
+    /** The ghosts of the current plate's secondary IDEX/IQEX heads, which the scene draws and a tap picks. */
+    private var imexGhosts: SceneImexGhosts? = null
+
+    /** A tap on a ghost: its physical head (Plater::on_imex_ghost_click()). */
+    var onImexGhostTap: (Int) -> Unit = {}
+
+    fun setImexGhosts(ghosts: SceneImexGhosts?) {
+        if (ghosts === imexGhosts) return
+        imexGhosts = ghosts
+        renderer.setImexGhosts(ghosts)
+        invalidate()
+    }
+
+    /**
+     * GLCanvas3D::_picking_pass_imex_ghosts() and the left up that follows it:
+     * the ray under the finger against every ghost of the current plate's box
+     * (transformed_bounding_box()), in the order the ghosts are baked, copy by
+     * copy and head by head; the first hit is clicked. Whether one was.
+     */
+    fun tapImexGhost(x: Float, y: Float): Boolean {
+        val ghosts = imexGhosts ?: return false
+        if (ghosts.heads.isEmpty()) return false
+        val ray = camera.mouseRay(x.toDouble(), y.toDouble()) ?: return false
+        val direction = ray.b - ray.a
+        if (direction.x == 0.0 && direction.y == 0.0 && direction.z == 0.0) return false
+        val origin = plates.currentOrigin
+        val copies = objects.filter(ghosts::ghosts).groupBy(SceneObject::index).toSortedMap()
+        for ((_, volumes) in copies) {
+            for (head in ghosts.heads) {
+                val box = volumes.map { volume -> volume.mesh.bounds.transformed(head.world(origin, volume.world)) }.reduce(Box3::merge)
+                if (rayHitsBox(ray.a, direction, box)) {
+                    onImexGhostTap(head.head)
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     /** A finger or a mouse button down on the view, which [layer] is told of. */

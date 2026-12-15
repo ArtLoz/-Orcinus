@@ -183,6 +183,7 @@ import app.orcinus.shadow.domain.plate.SetGizmoOpenUseCase
 import app.orcinus.shadow.domain.plate.SetNumberOfInstancesUseCase
 import app.orcinus.shadow.domain.plate.SetPlateObjectAutoDropUseCase
 import app.orcinus.shadow.domain.plate.SetPlateObjectPrintableUseCase
+import app.orcinus.shadow.domain.plate.SetImexHeadFilamentUseCase
 import app.orcinus.shadow.domain.plate.SetPlateImexModeUseCase
 import app.orcinus.shadow.domain.plate.SetPlateSettingsUseCase
 import app.orcinus.shadow.domain.plate.SetSettingsScopeUseCase
@@ -811,6 +812,7 @@ class AppContainer(context: Context) : AboutViewModelFactory {
             sectionViewCut = SectionViewCutUseCase(engine, sceneFiles, plateRepository),
             primitiveSize = primitiveSizePrompt,
             plateImexMode = SetPlateImexModeUseCase(plateRepository),
+            imexHeadFilament = SetImexHeadFilamentUseCase(plateRepository),
             replaceObjectVolume = replaceObjectVolume,
             openSimplify = openSimplify,
             previewSimplify = PreviewSimplifyUseCase(engine, sceneFiles, plateRepository),

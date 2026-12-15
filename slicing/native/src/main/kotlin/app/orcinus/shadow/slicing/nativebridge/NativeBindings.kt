@@ -106,6 +106,20 @@ internal class NativePlateDescription(
     @JvmField val imexZoneCounts: IntArray,
     @JvmField val imexZoneTriangles: FloatArray,
     @JvmField val imexVizTheme: Int,
+    /**
+     * resolve_imex_marker_plan() of every mode with carriages: its name, primary head, box
+     * (four values) and carriage count; every carriage's head and six values.
+     */
+    @JvmField val imexMarkerModes: Array<String>,
+    @JvmField val imexMarkerPrimaryHeads: IntArray,
+    @JvmField val imexMarkerBoxes: FloatArray,
+    @JvmField val imexMarkerCounts: IntArray,
+    @JvmField val imexMarkerHeads: IntArray,
+    @JvmField val imexMarkerCarriages: FloatArray,
+    /** calc_imex_ghosts(): every ghost head's mode, head and transform (16 values, column-major). */
+    @JvmField val imexGhostModes: Array<String>,
+    @JvmField val imexGhostHeads: IntArray,
+    @JvmField val imexGhostTransforms: DoubleArray,
 )
 
 /** Constructed by the native bridge; see WipeTowerState in orca_engine_adapter.hpp. */
@@ -293,6 +307,8 @@ internal class NativePresetState(
     @JvmField val imexModes: Array<String>,
     @JvmField val imexModeKinds: IntArray,
     @JvmField val imexProcessMode: String,
+    /** effective_physical_extruder_map() of an IDEX/IQEX printer. */
+    @JvmField val imexPhysicalExtruderMap: IntArray,
 )
 
 /** MixedFilament of orca_engine_adapter.hpp; the curve flattened to x, y and the two tangents of each point. */
@@ -499,6 +515,8 @@ internal class NativeSettingState(
     @JvmField val listValues: Array<String>,
     /** Why the field is disabled or its line hidden; empty when the tab gave no reason. */
     @JvmField val disabledReason: Array<NativeUiText>,
+    /** The values of a row of the IDEX/IQEX modes table in the saved preset. */
+    @JvmField val savedListValues: Array<String>,
 )
 
 /** Constructed by the native bridge; see PresetSettings in orca_engine_adapter.hpp. */
@@ -2855,6 +2873,17 @@ internal object NativeBindings {
         kind: Long,
         page: String,
         parameters: String,
+        answerIds: Array<String>,
+        answers: BooleanArray,
+    ): NativePresetSettings
+
+    /** IMEXModesCtrl::on_change: the printer's IDEX/IQEX mode table, one entry of each per row. */
+    external fun setImexModes(
+        kind: Long,
+        page: String,
+        names: Array<String>,
+        tools: Array<String>,
+        gcodes: Array<String>,
         answerIds: Array<String>,
         answers: BooleanArray,
     ): NativePresetSettings

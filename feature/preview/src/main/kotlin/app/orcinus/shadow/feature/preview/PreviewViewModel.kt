@@ -34,7 +34,9 @@ import app.orcinus.shadow.core.model.sectionViewSphere
 import app.orcinus.shadow.core.model.SliceJobId
 import app.orcinus.shadow.core.model.SliceMode
 import app.orcinus.shadow.core.model.mesh
+import app.orcinus.shadow.core.model.ImexMarkerPlan
 import app.orcinus.shadow.core.model.effectiveImexMode
+import app.orcinus.shadow.core.model.imexHeadFilamentMap
 import app.orcinus.shadow.core.model.partPlates
 import app.orcinus.shadow.core.model.plateOrigins
 import app.orcinus.shadow.core.model.SentFilament
@@ -121,6 +123,16 @@ data class PreviewUiState(
     val plateNames: List<String> = listOf(""),
     /** The IDEX/IQEX mode every plate prints in (PartPlate::get_effective_imex_mode()), whose zones it shows. */
     val plateImexModes: List<String> = emptyList(),
+    /** An IDEX/IQEX printer (is_imex), whose View menu offers its toolhead. */
+    val imexPrinter: Boolean = false,
+    /**
+     * GCodeViewer::render_markers()' plan of the current plate's mode: the
+     * markers of its secondary carriages; null while it prints with one.
+     */
+    val imexMarkerPlan: ImexMarkerPlan? = null,
+    /** effective_physical_extruder_map() and the current plate's imex_head_filament_map, which a carriage's filament colour is resolved with. */
+    val imexPhysicalExtruderMap: List<Int> = emptyList(),
+    val imexHeadFilamentMap: Map<Int, Int> = emptyMap(),
     /** The all plates stats item of the plate bar; null while there is none. */
     val allPlates: AllPlatesStats? = null,
     /** "Slice all" can start, which the all plates stats item does. */
@@ -470,6 +482,13 @@ private fun PlateState.toPreviewUiState(connection: PrinterConnection?, section:
     canSelectPlate = !busy && !slicingAll,
     plateNames = plates.map(PartPlate::name),
     plateImexModes = partPlates().map { it.settings.effectiveImexMode(presets?.imexProcessMode.orEmpty()) },
+    imexPrinter = presets?.imexModes.orEmpty().isNotEmpty(),
+    // render_markers(): the plan of the mode the current plate prints in (resolve_imex_marker_plan()).
+    imexMarkerPlan = plateSettings.effectiveImexMode(presets?.imexProcessMode.orEmpty()).let { mode ->
+        plate?.geometry?.imexMarkerPlans?.firstOrNull { it.mode == mode }
+    },
+    imexPhysicalExtruderMap = presets?.imexPhysicalExtruderMap.orEmpty(),
+    imexHeadFilamentMap = plateSettings.imexHeadFilamentMap(),
     allPlates = allPlatesStats(),
     canSliceAll = canSliceAll,
     shells = validation?.printObjects.orEmpty().mapNotNull { printed -> objects.getOrNull(printed.objectIndex)?.let { it to printed.printZMin } },

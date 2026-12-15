@@ -1224,6 +1224,21 @@ interface PresetSettingsEditor {
         answers: Map<String, Boolean> = emptyMap(),
     ): PresetSettingsOutcome
 
+    /**
+     * IMEXModesCtrl::on_change of the printer tab's "Modes": the IDEX/IQEX
+     * mode table as the editor holds it, one entry of [names], [tools] and
+     * [gcodes] per row, becomes the edited printer's imex_mode_names,
+     * imex_mode_active_tools and imex_mode_gcodes.
+     */
+    suspend fun setImexModes(
+        kind: PresetKind,
+        page: String,
+        names: List<String>,
+        tools: List<String>,
+        gcodes: List<String>,
+        answers: Map<String, Boolean> = emptyMap(),
+    ): PresetSettingsOutcome = PresetSettingsOutcome.Failure("The IDEX/IQEX modes cannot be edited")
+
     /** BedShapeDialog: the printable area of the edited printer, as its dialog shows it. */
     suspend fun bedShape(): BedShapeOutcome
 

@@ -76,6 +76,8 @@ import app.orcinus.shadow.core.model.ClippingPlane
 import app.orcinus.shadow.core.model.DialogIcon
 import app.orcinus.shadow.core.model.ExternalDocumentReference
 import app.orcinus.shadow.core.model.HostStorageOutcome
+import app.orcinus.shadow.core.model.ImexMarkers
+import app.orcinus.shadow.core.model.imexMarkerColors
 import app.orcinus.shadow.core.model.ModelDimensions
 import app.orcinus.shadow.core.model.ModelInspection
 import app.orcinus.shadow.core.model.OrcaText
@@ -649,6 +651,21 @@ internal fun PreviewScreen(
                     // Preview::load_print_as_fff(): the shells, more see-through once the G-code shows.
                     shells = PlateShells(state.shells, if (view != null) SHELL_ALPHA_GCODE else SHELL_ALPHA),
                     toolMarker = view?.marker,
+                    // GCodeViewer::render_markers(): the secondary carriages of the plate's parallel mode, coloured by
+                    // filament in the Filament view (EViewType::ColorPrint) and by carriage elsewhere.
+                    imexMarkers = state.imexMarkerPlan?.let { plan ->
+                        ImexMarkers(
+                            plan = plan,
+                            colors = imexMarkerColors(
+                                plan,
+                                state.imexPhysicalExtruderMap,
+                                state.imexHeadFilamentMap,
+                                state.filamentColors,
+                                byFilament = view?.viewType == ToolpathsViewType.ColorPrint,
+                            ),
+                            toolheadBoxes = canvas.imexToolheadBoxes,
+                        )
+                    },
                     filamentColors = state.filamentColors.mapNotNull(::parseFilamentColor),
                     // The toolpaths stand where the current plate does (GCodeProcessor::set_xy_offset).
                     plateOrigins = state.plateOrigins,
@@ -701,6 +718,7 @@ internal fun PreviewScreen(
                         preview = true,
                         section = section,
                         sectionActions = sectionActions,
+                        imex = state.imexPrinter,
                     )
                 }
                 if (legendBeside) {

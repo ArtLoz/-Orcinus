@@ -21,4 +21,6 @@ parcelable SettingStateParcel {
     @nullable String[] listValues;
     /** Why the field is disabled or its line hidden; empty for no reason. */
     @nullable OrcaTextParcel[] disabledReason;
+    /** SettingState.savedListValues */
+    @nullable String[] savedListValues;
 }

@@ -656,6 +656,8 @@ interface ISlicerService {
     PresetSettingsParcel editCustomGcode(String kind, String page, String key, String value, in String[] answerIds, in boolean[] answers);
     /** RammingDialog closed with OK. */
     PresetSettingsParcel setRammingParameters(String kind, String page, String parameters, in String[] answerIds, in boolean[] answers);
+    /** IMEXModesCtrl::on_change of the printer tab's "Modes". */
+    PresetSettingsParcel setImexModes(String kind, String page, in String[] names, in String[] tools, in String[] gcodes, in String[] answerIds, in boolean[] answers);
     /** BedShapeDialog: the printable area of the edited printer, and the shape it is set to. */
     BedShapeParcel bedShape();
     PresetSettingsParcel setBedShape(

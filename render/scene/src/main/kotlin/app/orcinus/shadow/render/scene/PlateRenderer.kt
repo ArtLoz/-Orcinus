@@ -7,6 +7,7 @@ import androidx.compose.ui.geometry.Rect
 import app.orcinus.shadow.core.model.BedLogoKind
 import app.orcinus.shadow.core.model.BuildVolumeShape
 import app.orcinus.shadow.core.model.ColorRgba
+import app.orcinus.shadow.core.model.ImexMarkers
 import app.orcinus.shadow.core.model.ImexVizTheme
 import app.orcinus.shadow.core.model.ImexZoneKind
 import app.orcinus.shadow.core.model.Point2
@@ -233,9 +234,16 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
     /** GCodeViewer::SequentialView::Marker: the hotend's mesh, on the GPU, and where it stands. */
     private var pendingMarkerMesh: MeshData? = null
     private var pendingMarkerPosition: Vec3? = null
+    private var pendingImexMarkers: ImexMarkers? = null
     private var markerChanged = false
     private var gpuMarker: Pair<MeshData, GlVertexArray>? = null
     private var markerPosition: Vec3? = null
+    /** GCodeViewer::m_imex_secondary_markers and the toolhead boxes: the carriages of the current plate's mode. */
+    private var imexMarkers: ImexMarkers? = null
+
+    /** PartPlate::get_imex_ghost_volumes() of the current plate; null for none. */
+    @Volatile
+    private var imexGhosts: SceneImexGhosts? = null
     /** Selection::m_box of every bracket drawn in the last frame, by its box and auto drop. */
     private val bracketArrays = HashMap<Pair<Box3, Boolean>, GlVertexArray>()
     private var grabberCone: GlVertexArray? = null
@@ -329,10 +337,15 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
         shellsChanged = true
     }
 
-    fun setToolMarker(mesh: MeshData?, position: Vec3?) = synchronized(lock) {
+    fun setToolMarker(mesh: MeshData?, position: Vec3?, imex: ImexMarkers? = null) = synchronized(lock) {
         pendingMarkerMesh = mesh
         pendingMarkerPosition = position
+        pendingImexMarkers = imex
         markerChanged = true
+    }
+
+    fun setImexGhosts(ghosts: SceneImexGhosts?) {
+        imexGhosts = ghosts
     }
 
     /** Frees the layers once the GL thread has ended: the context and its objects went with it. */
@@ -688,6 +701,7 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
             if (markerChanged) {
                 newMarker = pendingMarkerMesh
                 markerPosition = pendingMarkerPosition
+                imexMarkers = pendingImexMarkers
                 markerChanged = false
             }
             bed = if (bedChanged) pendingBed else null
@@ -745,15 +759,22 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
     }
 
     /**
-     * GCodeViewer::SequentialView::Marker::render(): the hotend in white at
-     * half alpha with gouraud_light, blended, turned upside down and lifted by
-     * its height and m_model_z_offset over the current vertex.
+     * GCodeViewer::render_markers(): the hotend (SequentialView::Marker::render())
+     * in white at half alpha with gouraud_light, blended, turned upside down and
+     * lifted by its height and m_model_z_offset over the current vertex. While
+     * the current plate prints in a parallel IDEX/IQEX mode the hotend is the
+     * primary carriage's, a marker of each secondary carriage stands where the
+     * plan puts it, each in its carriage's colour, and the toolhead boxes
+     * follow them.
      */
     private fun renderToolMarker(light: GlProgram, frame: SceneFrame) {
         val (mesh, array) = gpuMarker ?: return
         val position = markerPosition ?: return
+        val imex = imexMarkers?.takeIf { it.plan.carriages.isNotEmpty() }
+        // The carriage positions: the primary at the current vertex, the secondaries from it.
+        val origin = plates.currentOrigin
+        val carriages = listOf(position) + imex?.plan?.carriages.orEmpty().map { it.positionFrom(position, origin) }
         val height = mesh.bounds.max.z - mesh.bounds.min.z
-        val world = Affine3.assemble(Vec3(position.x, position.y, position.z + MARKER_Z_OFFSET + height), Vec3(Math.PI, 0.0, 0.0), Vec3(1.0, 1.0, 1.0))
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         GLES30.glEnable(GLES30.GL_CULL_FACE)
         GLES30.glCullFace(GLES30.GL_BACK)
@@ -762,12 +783,38 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
         light.use()
         light.setFloat("emission_factor", 0f)
         light.setMatrix4("projection_matrix", frame.projection)
-        light.setVec4("uniform_color", 1f, 1f, 1f, MARKER_ALPHA)
-        light.setMatrix4("view_model_matrix", (frame.view * world).toFloatArray())
-        light.setMatrix3("view_normal_matrix", normalMatrix(frame.view, world))
-        array.draw()
-        GLES30.glDisable(GLES30.GL_BLEND)
+        carriages.forEachIndexed { index, at ->
+            // Marker::default_color() when no parallel mode is active.
+            val color = imex?.colors?.getOrNull(index) ?: ColorRgba(1f, 1f, 1f, MARKER_ALPHA)
+            val world = Affine3.assemble(Vec3(at.x, at.y, at.z + MARKER_Z_OFFSET + height), Vec3(Math.PI, 0.0, 0.0), Vec3(1.0, 1.0, 1.0))
+            light.setVec4("uniform_color", color.red, color.green, color.blue, color.alpha)
+            light.setMatrix4("view_model_matrix", (frame.view * world).toFloatArray())
+            light.setMatrix3("view_normal_matrix", normalMatrix(frame.view, world))
+            array.draw()
+        }
         GLES30.glDisable(GLES30.GL_CULL_FACE)
+        // The toolhead footprint boxes, imex_nozzle_clearance_x by imex_nozzle_clearance_y and as
+        // tall as the larger of the two, from the nozzle tip up, each moved by its box offsets so
+        // the nozzle lands at the edge its carriage could collide from; hidden while "Show IDEX/IQEX
+        // Toolhead" is off.
+        val plan = imex?.plan
+        if (imex != null && plan != null && imex.toolheadBoxes && plan.boxWidthX > 0.0 && plan.boxWidthY > 0.0) {
+            val boxHeight = max(plan.boxWidthX, plan.boxWidthY)
+            val cube = grabberCube ?: meshArray(GrabberMeshes.cube).also { grabberCube = it }
+            val offsets = listOf(plan.primaryBoxOffsetX to plan.primaryBoxOffsetY) + plan.carriages.map { it.boxOffsetX to it.boxOffsetY }
+            carriages.forEachIndexed { index, at ->
+                val (offsetX, offsetY) = offsets[index]
+                val color = imex.colors.getOrNull(index) ?: return@forEachIndexed
+                // its_make_cube(wx, wy, h) stands from its origin; the grabber's cube is centred on it.
+                val world = Affine3().translated(Vec3(at.x + offsetX, at.y + offsetY, at.z)) *
+                    Affine3.assemble(Vec3(plan.boxWidthX / 2.0, plan.boxWidthY / 2.0, boxHeight / 2.0), Vec3.ZERO, Vec3(plan.boxWidthX, plan.boxWidthY, boxHeight))
+                light.setVec4("uniform_color", color.red, color.green, color.blue, color.alpha)
+                light.setMatrix4("view_model_matrix", (frame.view * world).toFloatArray())
+                light.setMatrix3("view_normal_matrix", normalMatrix(frame.view, world))
+                cube.draw()
+            }
+        }
+        GLES30.glDisable(GLES30.GL_BLEND)
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
     }
 
@@ -1532,6 +1579,10 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
             GLES30.glDepthMask(true)
             GLES30.glDisable(GLES30.GL_BLEND)
         }
+        // The IDEX/IQEX ghosts are transparent and share the same shader and camera state: they
+        // follow the main transparent pass while the shader is still bound. The assembly view's
+        // canvas shows the volumes where they stand in the assembly, so none there.
+        if (!frame.assembly) renderImexGhosts(program, frame)
         if (shadowed) {
             GLES30.glActiveTexture(GLES30.GL_TEXTURE0 + SHADOW_MAP_UNIT)
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
@@ -1541,6 +1592,45 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
         programs?.let { renderSinkingContours(it.flat, frame, forcedContours, over = true) }
         GLES30.glDisable(GLES30.GL_CULL_FACE)
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
+    }
+
+    /**
+     * GLCanvas3D::_render_imex_ghosts(): the ghosts of the current plate alone,
+     * every model part of a copy on it through each secondary head's
+     * transformation, the copy's live one followed during a drag
+     * (update_imex_ghost_transforms()), in the colour update_imex_ghost_colors()
+     * stamps, blended without writing the depth; outside the build volume's
+     * check and without the slope.
+     */
+    private fun renderImexGhosts(program: GlProgram, frame: SceneFrame) {
+        val ghosts = imexGhosts ?: return
+        if (ghosts.heads.isEmpty()) return
+        val volumes = objects.filter(ghosts::ghosts)
+        if (volumes.isEmpty()) return
+        val origin = plates.currentOrigin
+        GLES30.glEnable(GLES30.GL_BLEND)
+        GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+        GLES30.glDepthMask(false)
+        program.setInt("print_volume.type", -1)
+        program.setBoolean("slope.actived", false)
+        for (volume in volumes) {
+            val mesh = gpuObjects[volume.key]?.second ?: continue
+            for (head in ghosts.heads) {
+                val world = head.world(origin, volume.world)
+                program.setVec4("uniform_color", head.color.red, head.color.green, head.color.blue, head.color.alpha)
+                program.setMatrix4("volume_world_matrix", world.toFloatArray())
+                program.setMatrix4("view_model_matrix", (frame.view * world).toFloatArray())
+                program.setMatrix3("view_normal_matrix", normalMatrix(frame.view, world))
+                program.setMatrix3("slope.volume_world_normal_matrix", normalMatrix(Affine3(), world))
+                // GLVolume::render(): a mirror head's ghost is a mirror image, whose faces turn.
+                val leftHanded = world.isLeftHanded
+                if (leftHanded) GLES30.glFrontFace(GLES30.GL_CW)
+                mesh.draw()
+                if (leftHanded) GLES30.glFrontFace(GLES30.GL_CCW)
+            }
+        }
+        GLES30.glDepthMask(true)
+        GLES30.glDisable(GLES30.GL_BLEND)
     }
 
     /** A model part that may be sinking (SinkingContours::update() of a volume of the model). */

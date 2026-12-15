@@ -339,6 +339,13 @@ data class PlateGeometry(
      */
     val imexZones: List<ImexZone> = emptyList(),
     val imexTheme: ImexVizTheme = ImexVizTheme.STANDARD,
+    /**
+     * GCodeViewer::resolve_imex_marker_plan() of every mode a plate can print
+     * in whose plan has carriages: the preview's secondary carriage markers.
+     */
+    val imexMarkerPlans: List<ImexMarkerPlan> = emptyList(),
+    /** PartPlate::calc_imex_ghosts()' secondary heads of every mode, which the copies of a plate in it are ghosted for. */
+    val imexGhostHeads: List<ImexGhostHead> = emptyList(),
 )
 
 /**

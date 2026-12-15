@@ -1653,6 +1653,19 @@ class RemoteSlicerEngine(
         setRammingParameters(kind.name, page, parameters, answers.keys.toTypedArray(), answers.values.toBooleanArray()).toPresetSettingsOutcome()
     }
 
+    override suspend fun setImexModes(
+        kind: PresetKind,
+        page: String,
+        names: List<String>,
+        tools: List<String>,
+        gcodes: List<String>,
+        answers: Map<String, Boolean>,
+    ): PresetSettingsOutcome = remote(PresetSettingsOutcome::Failure) {
+        setImexModes(
+            kind.name, page, names.toTypedArray(), tools.toTypedArray(), gcodes.toTypedArray(), answers.keys.toTypedArray(), answers.values.toBooleanArray(),
+        ).toPresetSettingsOutcome()
+    }
+
     override suspend fun bedShape(): BedShapeOutcome = remote(BedShapeOutcome::Failure) { bedShape().toBedShapeOutcome() }
 
     override suspend fun loadBedShape(path: ModelPath): BedShapeOutcome =

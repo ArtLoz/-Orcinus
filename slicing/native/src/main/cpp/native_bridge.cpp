@@ -343,7 +343,7 @@ jobject to_java(JNIEnv* env, const orcinus::orca::PresetState& state)
         "[Lapp/orcinus/shadow/slicing/nativebridge/NativePresetItem;"
         "Ljava/lang/String;Ljava/lang/String;IZI"
         "[Lapp/orcinus/shadow/slicing/nativebridge/NativeMixedFilamentSlot;"
-        "[Ljava/lang/String;[ILjava/lang/String;)V"
+        "[Ljava/lang/String;[ILjava/lang/String;[I)V"
     );
     return env->NewObject(
         state_class,
@@ -402,7 +402,8 @@ jobject to_java(JNIEnv* env, const orcinus::orca::PresetState& state)
         ),
         to_java(env, state.imex_modes),
         to_java_ints(env, std::vector<int>(state.imex_mode_kinds.begin(), state.imex_mode_kinds.end())),
-        to_java(env, state.imex_process_mode)
+        to_java(env, state.imex_process_mode),
+        to_java_ints(env, std::vector<int>(state.imex_physical_extruder_map.begin(), state.imex_physical_extruder_map.end()))
     );
 }
 
@@ -1159,7 +1160,7 @@ jobject to_java(JNIEnv* env, const orcinus::orca::SettingState& state)
         state_class,
         "<init>",
         "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZZZZZ[Ljava/lang/String;[Ljava/lang/String;ZZZZ[Ljava/lang/String;"
-        "[Lapp/orcinus/shadow/slicing/nativebridge/NativeUiText;)V"
+        "[Lapp/orcinus/shadow/slicing/nativebridge/NativeUiText;[Ljava/lang/String;)V"
     );
     return env->NewObject(
         state_class,
@@ -1179,7 +1180,8 @@ jobject to_java(JNIEnv* env, const orcinus::orca::SettingState& state)
         state.mixed ? JNI_TRUE : JNI_FALSE,
         state.override_enabled ? JNI_TRUE : JNI_FALSE,
         to_java(env, state.list_values),
-        to_java(env, state.disabled_reason.msgid.empty() ? std::vector<orcinus::orca::UiText>{} : std::vector<orcinus::orca::UiText>{state.disabled_reason})
+        to_java(env, state.disabled_reason.msgid.empty() ? std::vector<orcinus::orca::UiText>{} : std::vector<orcinus::orca::UiText>{state.disabled_reason}),
+        to_java(env, state.saved_list_values)
     );
 }
 
@@ -2018,7 +2020,8 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_describePlate(
         result_class,
         "<init>",
         "(JLjava/lang/String;[DD[F[F[F[FLjava/lang/String;Ljava/lang/String;Ljava/lang/String;I[DLjava/lang/String;ZZ[I[Ljava/lang/String;[D[Ljava/lang/String;"
-        "[Ljava/lang/String;[I[I[FI)V"
+        "[Ljava/lang/String;[I[I[FI"
+        "[Ljava/lang/String;[I[F[I[I[F[Ljava/lang/String;[I[D)V"
     );
     const double circle[3] = {plate.circle_center_x, plate.circle_center_y, plate.circle_radius};
     const jintArray logo_kinds = env->NewIntArray(static_cast<jsize>(plate.logo_kinds.size()));
@@ -2052,7 +2055,16 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_describePlate(
         to_java_ints(env, std::vector<int>(plate.imex_zone_kinds.begin(), plate.imex_zone_kinds.end())),
         to_java_ints(env, std::vector<int>(plate.imex_zone_counts.begin(), plate.imex_zone_counts.end())),
         to_java(env, plate.imex_zone_triangles),
-        static_cast<jint>(plate.imex_viz_theme)
+        static_cast<jint>(plate.imex_viz_theme),
+        to_java(env, plate.imex_marker_modes),
+        to_java_ints(env, std::vector<int>(plate.imex_marker_primary_heads.begin(), plate.imex_marker_primary_heads.end())),
+        to_java(env, plate.imex_marker_boxes),
+        to_java_ints(env, std::vector<int>(plate.imex_marker_counts.begin(), plate.imex_marker_counts.end())),
+        to_java_ints(env, std::vector<int>(plate.imex_marker_heads.begin(), plate.imex_marker_heads.end())),
+        to_java(env, plate.imex_marker_carriages),
+        to_java(env, plate.imex_ghost_modes),
+        to_java_ints(env, std::vector<int>(plate.imex_ghost_heads.begin(), plate.imex_ghost_heads.end())),
+        to_java(env, plate.imex_ghost_transforms.data(), plate.imex_ghost_transforms.size())
     );
 }
 
@@ -3712,6 +3724,32 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_setRammingParameters
             static_cast<orcinus::orca::PresetKind>(kind),
             to_utf8(env, page),
             to_utf8(env, parameters),
+            to_answers(env, answer_ids, answers)
+        )
+    );
+}
+
+extern "C" JNIEXPORT jobject JNICALL
+Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_setImexModes(
+    JNIEnv* env,
+    jobject /* this */,
+    jlong kind,
+    jstring page,
+    jobjectArray names,
+    jobjectArray tools,
+    jobjectArray gcodes,
+    jobjectArray answer_ids,
+    jbooleanArray answers
+)
+{
+    return to_java(
+        env,
+        orcinus::orca::set_imex_modes(
+            static_cast<orcinus::orca::PresetKind>(kind),
+            to_utf8(env, page),
+            to_strings(env, names),
+            to_strings(env, tools),
+            to_strings(env, gcodes),
             to_answers(env, answer_ids, answers)
         )
     );

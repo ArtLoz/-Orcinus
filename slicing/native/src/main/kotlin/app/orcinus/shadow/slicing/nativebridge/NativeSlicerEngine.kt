@@ -106,6 +106,9 @@ import app.orcinus.shadow.core.model.ModelInspectionOutcome
 import app.orcinus.shadow.core.model.ModelLoad
 import app.orcinus.shadow.core.model.ModelLoadOutcome
 import app.orcinus.shadow.core.model.ModelPath
+import app.orcinus.shadow.core.model.ImexCarriage
+import app.orcinus.shadow.core.model.ImexGhostHead
+import app.orcinus.shadow.core.model.ImexMarkerPlan
 import app.orcinus.shadow.core.model.ImexModeChoice
 import app.orcinus.shadow.core.model.ImexModeKind
 import app.orcinus.shadow.core.model.ImexVizTheme
@@ -395,11 +398,50 @@ class NativeSlicerEngine(context: Context) :
                     },
                     imexZones = imexZones(plate),
                     imexTheme = ImexVizTheme.entries.getOrElse(plate.imexVizTheme) { ImexVizTheme.STANDARD },
+                    imexMarkerPlans = imexMarkerPlans(plate),
+                    imexGhostHeads = plate.imexGhostHeads.indices.map { index ->
+                        ImexGhostHead(
+                            mode = plate.imexGhostModes[index],
+                            head = plate.imexGhostHeads[index],
+                            transform = Transform3(List(16) { plate.imexGhostTransforms[index * 16 + it] }),
+                        )
+                    },
                 ),
                 filamentColor = decodeColor(plate.filamentColour),
                 hotendModel = plate.hotendModelMesh.ifBlank { null }?.let(::ScenePath),
             ),
         )
+    }
+
+    /** GCodeViewer::resolve_imex_marker_plan() of the plate's modes, each its carriages from the carriages one after another. */
+    private fun imexMarkerPlans(plate: NativePlateDescription): List<ImexMarkerPlan> {
+        var at = 0
+        return plate.imexMarkerModes.indices.map { index ->
+            val count = plate.imexMarkerCounts[index]
+            val carriages = List(count) { carriage ->
+                val values = plate.imexMarkerCarriages
+                val base = (at + carriage) * 6
+                ImexCarriage(
+                    head = plate.imexMarkerHeads[at + carriage],
+                    mirrorX = values[base] != 0f,
+                    mirrorY = values[base + 1] != 0f,
+                    xTerm = values[base + 2].toDouble(),
+                    yTerm = values[base + 3].toDouble(),
+                    boxOffsetX = values[base + 4].toDouble(),
+                    boxOffsetY = values[base + 5].toDouble(),
+                )
+            }
+            at += count
+            ImexMarkerPlan(
+                mode = plate.imexMarkerModes[index],
+                primaryHead = plate.imexMarkerPrimaryHeads[index],
+                primaryBoxOffsetX = plate.imexMarkerBoxes[index * 4].toDouble(),
+                primaryBoxOffsetY = plate.imexMarkerBoxes[index * 4 + 1].toDouble(),
+                boxWidthX = plate.imexMarkerBoxes[index * 4 + 2].toDouble(),
+                boxWidthY = plate.imexMarkerBoxes[index * 4 + 3].toDouble(),
+                carriages = carriages,
+            )
+        }
     }
 
     /** The IDEX/IQEX zones of the plate's modes, each its corners from the triangles one after another. */
@@ -3057,6 +3099,19 @@ class NativeSlicerEngine(context: Context) :
         NativeBindings.setRammingParameters(kind.native, page, parameters, answers.answerIds(), answers.answerFlags()).toOutcome()
     }
 
+    override suspend fun setImexModes(
+        kind: PresetKind,
+        page: String,
+        names: List<String>,
+        tools: List<String>,
+        gcodes: List<String>,
+        answers: Map<String, Boolean>,
+    ): PresetSettingsOutcome = whenReady(PresetSettingsOutcome::Failure) {
+        NativeBindings.setImexModes(
+            kind.native, page, names.toTypedArray(), tools.toTypedArray(), gcodes.toTypedArray(), answers.answerIds(), answers.answerFlags(),
+        ).toOutcome()
+    }
+
     override suspend fun bedShape(): BedShapeOutcome = whenReady(BedShapeOutcome::Failure) {
         NativeBindings.describeBedShape().toOutcome()
     }
@@ -3235,6 +3290,7 @@ class NativeSlicerEngine(context: Context) :
             ImexModeChoice(imexModes[index], ImexModeKind.entries.getOrElse(imexModeKinds.getOrElse(index) { 0 }) { ImexModeKind.PRIMARY })
         },
         imexProcessMode = imexProcessMode,
+        imexPhysicalExtruderMap = imexPhysicalExtruderMap.toList(),
     )
 
     private fun MixedFilament.toNative() = NativeMixedFilament(

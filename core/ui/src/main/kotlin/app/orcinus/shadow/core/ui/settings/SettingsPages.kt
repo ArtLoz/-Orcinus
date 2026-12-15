@@ -63,6 +63,8 @@ import app.orcinus.shadow.core.designsystem.icon.orcaIcon
 import app.orcinus.shadow.core.designsystem.component.orcaClickable
 import app.orcinus.shadow.core.designsystem.layout.OrcaPageList
 import app.orcinus.shadow.core.designsystem.theme.OrcaTheme
+import app.orcinus.shadow.core.model.GcodePlaceholderInfo
+import app.orcinus.shadow.core.model.GcodePlaceholdersOutcome
 import app.orcinus.shadow.core.model.SettingChoice
 import app.orcinus.shadow.core.model.SettingDefinition
 import app.orcinus.shadow.core.model.OrcaText
@@ -146,6 +148,8 @@ internal fun LazyListScope.settingsPageItems(ui: SettingsTabUi, view: SettingsVi
                 SettingsLineRow(
                     view, line, ui.enabled, ui.state.changing, ui.request, ui.showTooltip, ui.chooseCompatible, ui.openBedShape, ui.editCustomGcode,
                     ui.editRamming, ui.actions.imexPreSliceWarnings, ui.actions.setImexPreSliceWarnings,
+                    loadPlaceholders = { key -> ui.actions.gcodePlaceholders(ui.state.kind, key) },
+                    describePlaceholder = ui.actions.gcodePlaceholder,
                 )
             }
         }
@@ -166,6 +170,8 @@ private fun SettingsLineRow(
     onRamming: (parameters: String) -> Unit,
     imexPreSliceWarnings: () -> Boolean = { true },
     setImexPreSliceWarnings: (Boolean) -> Unit = {},
+    loadPlaceholders: suspend (String) -> GcodePlaceholdersOutcome = { GcodePlaceholdersOutcome.Failure("") },
+    describePlaceholder: suspend (String, Boolean) -> GcodePlaceholderInfo = { _, _ -> GcodePlaceholderInfo(emptyList(), "", emptyList(), undefined = true) },
 ) {
     val colors = OrcaTheme.colors
     if (line.separator) {
@@ -200,6 +206,11 @@ private fun SettingsLineRow(
             }
             OrcaCheckBox(checked = checked, onCheckedChange = null, enabled = enabled)
         }
+        return
+    }
+    if (line.widget == SettingWidget.IMEX_MODES) {
+        // TabPrinter's "Modes" (IMEXModesCtrl), which edits the three settings of the line together.
+        ImexModesLine(view, line, enabled && !changing, onRequest, loadPlaceholders, describePlaceholder)
         return
     }
     if (line.widget == SettingWidget.RAMMING) {

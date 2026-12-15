@@ -100,6 +100,8 @@ class AppPreferences(private val store: AppConfigStore) {
             // AppConfig::set_defaults(): 40, a stored value kept within 0..99.
             dimPreviousLayersBrightness = (values[AppConfigKeys.PREVIEW_DIM_PREVIOUS_LAYERS_BRIGHTNESS]?.toIntOrNull() ?: 40).coerceIn(0, 99),
             translucentFilaments = values[AppConfigKeys.PREVIEW_TRANSLUCENT_FILAMENTS]?.let(AppConfigKeys::bool) ?: true,
+            // GCodeViewer::render_markers() and MainFrame's View menu compare with "false" alone.
+            imexToolheadBoxes = values[AppConfigKeys.SHOW_IMEX_TOOLHEAD_BOXES] != "false",
         )
     }
 }

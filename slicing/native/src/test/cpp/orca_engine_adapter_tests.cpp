@@ -10249,6 +10249,94 @@ TEST_CASE("An IDEX plate in a parallel mode keeps its objects in the primary zon
     CHECK(std::find(warnings.front().begin(), warnings.front().end(), mismatch) != warnings.front().end());
     CHECK(orca::imex_pre_slice_warnings(plate_of({}, at(100.0)), two_filaments, {orca::ModelSettings{}}, {0}).front().empty());
 
+    // GCodeViewer::resolve_imex_marker_plan(): the zone centres are 110, 200 and 310, 200. The copy
+    // carriage tracks the primary 200 mm to the right; the mirror one reflects it about x = 210
+    // (term 420) and its box faces the primary. Both boxes face the front, the primary's the right.
+    REQUIRE(plate.imex_marker_modes == std::vector<std::string>{"copy", "mirror"});
+    CHECK(plate.imex_marker_primary_heads == std::vector<std::int32_t>{0, 0});
+    CHECK(plate.imex_marker_counts == std::vector<std::int32_t>{1, 1});
+    CHECK(plate.imex_marker_heads == std::vector<std::int32_t>{1, 1});
+    const std::vector<float> marker_boxes{0.f, -30.f, 40.f, 30.f, 0.f, -30.f, 40.f, 30.f};
+    REQUIRE(plate.imex_marker_boxes.size() == marker_boxes.size());
+    for (std::size_t index = 0; index < marker_boxes.size(); ++index) {
+        CHECK(plate.imex_marker_boxes[index] == Catch::Approx(marker_boxes[index]).margin(0.01));
+    }
+    // mirror_x, mirror_y, x_term, y_term, box_offset_x, box_offset_y of the copy, then of the mirror carriage.
+    const std::vector<float> carriages{0.f, 0.f, 200.f, 0.f, 0.f, -30.f, 1.f, 0.f, 420.f, 0.f, -40.f, -30.f};
+    REQUIRE(plate.imex_marker_carriages.size() == carriages.size());
+    for (std::size_t index = 0; index < carriages.size(); ++index) {
+        CHECK(plate.imex_marker_carriages[index] == Catch::Approx(carriages[index]).margin(0.01));
+    }
+
+    // PartPlate::calc_imex_ghosts(): the copy head's ghost moves the copy 200 mm right; the mirror
+    // head's reflects it about x = 210, so a cube at x = 100 has its mirror ghost at x = 320.
+    REQUIRE(plate.imex_ghost_modes == std::vector<std::string>{"copy", "mirror"});
+    CHECK(plate.imex_ghost_heads == std::vector<std::int32_t>{1, 1});
+    REQUIRE(plate.imex_ghost_transforms.size() == 32);
+    const std::vector<double> copy_ghost{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 200, 0, 0, 1};
+    const std::vector<double> mirror_ghost{-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 420, 0, 0, 1};
+    for (std::size_t index = 0; index < 16; ++index) {
+        CHECK(plate.imex_ghost_transforms[index] == Catch::Approx(copy_ghost[index]).margin(1e-9));
+        CHECK(plate.imex_ghost_transforms[16 + index] == Catch::Approx(mirror_ghost[index]).margin(1e-9));
+    }
+    // The heads' filaments resolve through effective_physical_extruder_map(): one nozzle each.
+    CHECK(presets.imex_physical_extruder_map == std::vector<std::int32_t>{0, 1});
+
+    // TabPrinter's "Modes" line (IMEXModesCtrl): the three tables are the line's options, their
+    // rows the list values, the saved preset's alongside.
+    const auto printer = orca::PresetKind::printer;
+    const std::string multimaterial = "Multimaterial";
+    const orca::PresetSettings modes = orca::describe_settings(printer, multimaterial, {});
+    INFO(modes.message);
+    REQUIRE(modes.status == orca::SceneStatus::success);
+    const auto modes_setting = [](const orca::PresetSettings& settings, const std::string& id) -> const orca::SettingState& {
+        const auto state = std::find_if(settings.settings.begin(), settings.settings.end(), [&id](const orca::SettingState& candidate) { return candidate.id == id; });
+        INFO(id);
+        REQUIRE(state != settings.settings.end());
+        return *state;
+    };
+    const orca::SettingsLine* modes_line = nullptr;
+    for (const orca::SettingsPage& page : modes.pages) {
+        for (const orca::SettingsGroup& group : page.groups) {
+            for (const orca::SettingsLine& line : group.lines) {
+                if (line.widget == orca::SettingWidget::imex_modes) {
+                    modes_line = &line;
+                }
+            }
+        }
+    }
+    REQUIRE(modes_line != nullptr);
+    CHECK(modes_line->label == "Modes");
+    REQUIRE(modes_line->options.size() == 3);
+    CHECK(modes_line->options[0].key == "imex_mode_names");
+    const std::vector<std::string> names{"primary", "copy", "mirror"};
+    CHECK(modes_setting(modes, "imex_mode_names").list_values == names);
+    CHECK(modes_setting(modes, "imex_mode_names").saved_list_values == names);
+    CHECK(modes_setting(modes, "imex_mode_active_tools").list_values == std::vector<std::string>{"0:P", "0:P,1:C", "0:P,1:M"});
+    CHECK(modes_setting(modes, "imex_mode_names").visible);
+
+    // IMEXModesCtrl::on_change of an added row: the table goes into the printer, the saved one stays,
+    // and the plates may take the new mode.
+    const orca::PresetSettings added = orca::set_imex_modes(
+        printer, multimaterial, {"primary", "copy", "mirror", "Mode 2"}, {"0:P", "0:P,1:C", "0:P,1:M", "0:P"},
+        {"SET_PRINT_MODE MODE=PRIMARY", "SET_PRINT_MODE MODE=COPY", "SET_PRINT_MODE MODE=MIRROR", ""}, {});
+    INFO(added.message);
+    REQUIRE(added.status == orca::SceneStatus::success);
+    CHECK(added.dirty);
+    CHECK(modes_setting(added, "imex_mode_names").list_values == std::vector<std::string>{"primary", "copy", "mirror", "Mode 2"});
+    CHECK(modes_setting(added, "imex_mode_names").saved_list_values == names);
+    CHECK(modes_setting(added, "imex_mode_gcodes").list_values.back().empty());
+    const orca::PresetState with_mode = orca::describe_presets();
+    CHECK(with_mode.imex_modes == std::vector<std::string>{"primary", "copy", "mirror", "Mode 2"});
+    // A mode of the printer tab only: the process tab is refused.
+    CHECK(orca::set_imex_modes(orca::PresetKind::print, "Quality", names, {"0:P", "0:P,1:C", "0:P,1:M"}, {"", "", ""}, {}).status
+          != orca::SceneStatus::success);
+    // EditGCodeDialog of a mode's G-code: the placeholders of no setting, which the dialog is given.
+    const orca::GcodePlaceholders mode_gcode = orca::describe_gcode_placeholders(printer, "imex_mode_gcode");
+    CHECK(mode_gcode.status == orca::SceneStatus::success);
+    CHECK(mode_gcode.value.empty());
+    CHECK_FALSE(orca::reset_settings(printer, multimaterial, {}, {}).dirty);
+
     // Back to the printer the other tests work with.
     REQUIRE(orca::apply_setup({"Creality K2 Plus"}, {"Generic PLA @K2 Plus-all"}).status == orca::SceneStatus::success);
     REQUIRE(orca::select_preset(orca::PresetChoice::printer, "Creality K2 Plus 0.4 nozzle").status == orca::SceneStatus::success);

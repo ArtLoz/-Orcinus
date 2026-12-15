@@ -24,7 +24,12 @@ import app.orcinus.shadow.core.model.EmbossVolume
 import app.orcinus.shadow.core.model.EngineAvailability
 import app.orcinus.shadow.core.model.FlatteningPlane
 import app.orcinus.shadow.core.model.Imex
+import app.orcinus.shadow.core.model.ImexGhostTooltip
+import app.orcinus.shadow.core.model.ImexGhosts
 import app.orcinus.shadow.core.model.ImexModeChoice
+import app.orcinus.shadow.core.model.imexGhostColor
+import app.orcinus.shadow.core.model.imexGhostTooltip
+import app.orcinus.shadow.core.model.imexHeadFilamentMap
 import app.orcinus.shadow.core.model.LayerEditing
 import app.orcinus.shadow.core.model.LayerHeightEdit
 import app.orcinus.shadow.core.model.ListClipboard
@@ -361,6 +366,10 @@ data class PrepareUiState(
     val plateImexModes: List<String> = emptyList(),
     /** PartPlate::has_imex_multimaterial_conflict() of the current plate: its mode icon's warning badge. */
     val imexConflict: Boolean = false,
+    /** The ghosts of the current plate's secondary IDEX/IQEX heads (PartPlate::get_imex_ghost_volumes()); null for none. */
+    val imexGhosts: ImexGhosts? = null,
+    /** What a tap on a ghost of each head shows (Plater::format_imex_ghost_tooltip(), on_imex_ghost_click()). */
+    val imexGhostTooltips: Map<Int, ImexGhostTooltip> = emptyMap(),
     /** PlateSettingsDialog opens with the filament sequences alone (PlateState.layerSequencePrompt). */
     val layerSequencePrompt: Boolean = false,
     /** GLGizmoCut3D::on_is_selectable(): the toolbar has Cut unless the app is in simple mode. */
@@ -1251,6 +1260,25 @@ private fun PlateState.wipeTowerCenter(): Vector3? {
 /** load_wipe_tower_preview(): a tower of no height stands 0.1 mm tall. */
 private const val WIPE_TOWER_MIN_HEIGHT = 0.1
 
+/**
+ * PartPlate::calc_imex_ghosts() and update_imex_ghost_colors() of the current
+ * plate: the secondary heads of the mode it prints in, their colours, and the
+ * copies standing on it (obj_to_instance_set); null when it shows none.
+ */
+private fun PlateState.imexGhosts(): ImexGhosts? {
+    val mode = plateSettings.effectiveImexMode(presets?.imexProcessMode.orEmpty())
+    val heads = plate?.geometry?.imexGhostHeads.orEmpty().filter { it.mode == mode }
+    if (heads.isEmpty()) return null
+    val copies = objects.flatMap { plateObject ->
+        plateObject.instances.mapIndexedNotNull { index, instance -> PlateInstanceId(plateObject.mesh, index).takeIf { plateOf(instance) == currentPlate } }
+    }.toSet()
+    if (copies.isEmpty()) return null
+    val pem = presets?.imexPhysicalExtruderMap.orEmpty()
+    val plateMap = plateSettings.imexHeadFilamentMap()
+    val colors = presets?.filamentColors.orEmpty()
+    return ImexGhosts(heads, heads.associate { it.head to imexGhostColor(it.head, pem, plateMap, colors) }, copies)
+}
+
 internal fun PlateState.toPrepareUiState(view: PrepareViewState): PrepareUiState {
     // The canvas that shows keeps its section view: the assembly view's own, else the one Preview shares.
     val section = if (view.assemblyView) view.assemblySectionView else view.canvasSection
@@ -1418,6 +1446,15 @@ internal fun PlateState.toPrepareUiState(view: PrepareViewState): PrepareUiState
         plateImexMode = plateSettings.imexMode(),
         plateImexModes = partPlates().map { it.settings.effectiveImexMode(presets?.imexProcessMode.orEmpty()) },
         imexConflict = validation?.imexConflict == true,
+        imexGhosts = imexGhosts(),
+        imexGhostTooltips = imexGhosts()?.heads.orEmpty().associate { ghost ->
+            ghost.head to imexGhostTooltip(
+                ghost.head,
+                presets?.imexPhysicalExtruderMap.orEmpty(),
+                plateSettings.imexHeadFilamentMap(),
+                presets?.filamentColors.orEmpty(),
+            )
+        },
         layerSequencePrompt = layerSequencePrompt,
         // wxGetApp().get_mode(), which the tabs describe their settings in.
         cutSelectable = settingsTabs[PresetKind.PRINT]?.settings?.mode != SettingsMode.SIMPLE,
