@@ -437,6 +437,27 @@ internal class NativeDirtyPresets(
     @JvmField val presets: Array<NativeDirtyPreset>,
 )
 
+/** Constructed by the native bridge; see FilamentColorCode in orca_engine_adapter.hpp. */
+internal class NativeFilamentColorCode(
+    @JvmField val code: String,
+    @JvmField val colors: Array<String>,
+    @JvmField val type: Int,
+    @JvmField val nameLanguages: Array<String>,
+    @JvmField val names: Array<String>,
+)
+
+/** Constructed by the native bridge; see FilamentColorCodes in orca_engine_adapter.hpp. */
+internal class NativeFilamentColorCodes(
+    @JvmField val status: Long,
+    @JvmField val message: String,
+    @JvmField val filamentType: String,
+    @JvmField val official: Boolean,
+    @JvmField val currentColors: Array<String>,
+    @JvmField val currentType: Int,
+    @JvmField val codes: Array<NativeFilamentColorCode>,
+    @JvmField val currentCode: Long,
+)
+
 /** Constructed by the native bridge; see PresetChange in orca_engine_adapter.hpp. */
 internal class NativePresetChange(
     @JvmField val id: String,
@@ -2840,6 +2861,9 @@ internal object NativeBindings {
 
     external fun discardPresetChanges(): NativePresetState
 
+    /** filament_color_codes() of the filament at [index]. */
+    external fun filamentColorCodes(index: Long): NativeFilamentColorCodes
+
     /** profile_update_request(): enabled ("1" or empty), the vendor and the address its check asks. */
     external fun profileUpdateRequest(startup: Boolean): Array<String>
 
@@ -2864,7 +2888,8 @@ internal object NativeBindings {
     /** set_extruder_ams_count(): the AMS of four slots and of one slot on the extruder. */
     external fun setExtruderAmsCount(extruder: Int, ams4: Int, ams1: Int): NativePresetState
 
-    external fun resetProjectPresets(): NativePresetState
+    /** reset_project_presets(): with [keep], the changes [unselectedIds] each of the PresetKind [unselectedKinds] holds for it stay behind. */
+    external fun resetProjectPresets(keep: Boolean, unselectedKinds: LongArray, unselectedIds: Array<String>): NativePresetState
 
     /** update_saved_presets() */
     external fun updateSavedPresets()
@@ -2914,7 +2939,13 @@ internal object NativeBindings {
     /** For the printer model ids [models]. */
     external fun describeSetupFilaments(models: Array<String>): NativeSetupFilaments
 
-    external fun applySetup(models: Array<String>, filaments: Array<String>, keepChanges: Boolean): NativePresetState
+    external fun applySetup(
+        models: Array<String>,
+        filaments: Array<String>,
+        keepChanges: Boolean,
+        unselectedKinds: LongArray,
+        unselectedIds: Array<String>,
+    ): NativePresetState
 
     external fun setupChangesInstallation(models: Array<String>, filaments: Array<String>): Boolean
 

@@ -1165,7 +1165,8 @@ abstract class SlicerService<E> : Service()
         override fun setExtruderAmsCount(extruder: Int, ams4: Int, ams1: Int): PresetsParcel =
             runBlocking { engine.setExtruderAmsCount(extruder, ams4, ams1) }.toParcel()
 
-        override fun resetProjectPresets(): PresetsParcel = runBlocking { engine.resetProjectPresets() }.toParcel()
+        override fun resetProjectPresets(keep: Boolean, untickedKinds: Array<String>, untickedIds: Array<String>): PresetsParcel =
+            runBlocking { engine.resetProjectPresets(if (keep) untickedOf(untickedKinds, untickedIds) else null) }.toParcel()
 
         override fun updateSavedPresets() = runBlocking { engine.updateSavedPresets() }
 
@@ -1177,8 +1178,17 @@ abstract class SlicerService<E> : Service()
         override fun setupFilaments(models: Array<String>): SetupFilamentsParcel =
             runBlocking { engine.setupFilaments(models.toList()) }.toParcel()
 
-        override fun applySetup(models: Array<String>, filaments: Array<String>, keepChanges: Boolean): PresetsParcel =
-            runBlocking { engine.applySetup(models.toList(), filaments.toList(), keepChanges) }.toParcel()
+        override fun applySetup(
+            models: Array<String>,
+            filaments: Array<String>,
+            keepChanges: Boolean,
+            untickedKinds: Array<String>,
+            untickedIds: Array<String>,
+        ): PresetsParcel = runBlocking { engine.applySetup(models.toList(), filaments.toList(), keepChanges, untickedOf(untickedKinds, untickedIds)) }.toParcel()
+
+        /** The changes a project's UnsavedChangesDialog left unticked, by the PresetKind named beside each. */
+        private fun untickedOf(kinds: Array<String>, ids: Array<String>): Map<PresetKind, List<String>> =
+            kinds.zip(ids).groupBy({ PresetKind.valueOf(it.first) }, { it.second })
 
         override fun setupChangesInstallation(models: Array<String>, filaments: Array<String>): Boolean =
             runBlocking { engine.setupChangesInstallation(models.toList(), filaments.toList()) }
@@ -1297,6 +1307,8 @@ abstract class SlicerService<E> : Service()
 
         override fun previewMixedFilament(mix: MixedFilamentParcel): MixedFilamentPreviewParcel? =
             runBlocking { engine.previewMixedFilament(mix.toMix()) }?.toParcel()
+
+        override fun filamentColorCodes(index: Int): FilamentColorCodesParcel = runBlocking { engine.filamentColorCodes(index) }.toParcel()
 
         override fun decomposeColor(slot: Int, target: String, preferredType: String): ColorDecompositionParcel? =
             runBlocking { engine.decomposeColor(slot, target, preferredType) }?.toParcel()

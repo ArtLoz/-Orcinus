@@ -41,6 +41,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -121,9 +122,10 @@ val LocalColorPickerStore = staticCompositionLocalOf<ColorPickerStore?> { null }
  * the caller's own colours are more than the picker can show, and stay until
  * another colour is chosen.
  *
- * The desktop's screen eyedropper (ColorSampler) is left out: Android lets an
- * app read no other app's pixels, and the page offers it only where the host
- * can sample (can_sample_screen).
+ * Its eyedropper (ColorSampler) picks a colour from the app's own windows,
+ * as Android lets an app read no other app's pixels: the sheet steps aside
+ * for a frozen picture of the screen under it, and comes back with the
+ * colour picked.
  */
 @Composable
 fun ColorPickerDialog(
@@ -151,6 +153,36 @@ fun ColorPickerDialog(
     var sidebarOpen by remember(loaded) { mutableStateOf(loaded?.sidebarOpen == true) }
     var palette by remember(loaded) { mutableStateOf(loaded?.palette?.takeIf { it in paletteIds } ?: ColorPickerPalettes.BASIC) }
     val saveUi = { scope.launch { store?.saveUi(sidebarOpen, palette) } }
+    // ColorSampler (can_sample_screen): the windows under the picker; m_sampling while the sheet stands aside for it.
+    val sampler = rememberColorSamplerHost()
+    var sampling by remember { mutableStateOf(false) }
+    var snapshot by remember { mutableStateOf<ScreenSnapshot?>(null) }
+    if (sampling) {
+        LaunchedEffect(Unit) {
+            // The sheet leaves the screen before the windows under it are read.
+            withFrameNanos {}
+            snapshot = sampler?.capture()
+            // Nothing to sample from ends the sampling as a cancel does.
+            if (snapshot == null) sampling = false
+        }
+        snapshot?.let { shot ->
+            // ColorPickerDialog::sample_screen()'s callback and the page's sampled_color: setSampling(false),
+            // and applySampledRgb() replaces the active colour's RGB, keeping its alpha.
+            ColorSamplerOverlay(
+                snapshot = shot,
+                onPick = { red, green, blue ->
+                    snapshot = null
+                    sampling = false
+                    page.render(page.state.setRgb(listOf(red, green, blue).map(Int::toDouble)), null, reset = true)
+                },
+                onCancel = {
+                    snapshot = null
+                    sampling = false
+                },
+            )
+        }
+        return
+    }
 
     val wide = currentOrcaWindowLayout() != OrcaWindowLayout.Compact
     val colors = OrcaTheme.colors
@@ -177,6 +209,9 @@ fun ColorPickerDialog(
                     sidebarOpen = !sidebarOpen
                     saveUi()
                 },
+                // sampleScreen(): one sampler at a time.
+                onSample = if (sampler != null) ({ if (!sampling) sampling = true }) else null,
+                sampling = sampling,
                 canConfirm = page.invalid.isEmpty(),
                 onConfirm = { ColorPickerModel.normalize(page.state.exportSelection(), options)?.let(onConfirm) },
                 onCancel = onDismiss,
@@ -762,11 +797,20 @@ private fun Badge(icon: ImageVector, modifier: Modifier) {
     Image(rememberVectorPainter(icon), contentDescription = null, modifier = modifier.padding(2.dp).size(18.dp))
 }
 
-/** The palette toggle, then OK and Cancel. */
+/** The palette toggle, the eyedropper where the app can sample ([onSample]), then OK and Cancel. */
 @Composable
-private fun Actions(sidebarOpen: Boolean, onToggleSidebar: () -> Unit, canConfirm: Boolean, onConfirm: () -> Unit, onCancel: () -> Unit) {
+private fun Actions(
+    sidebarOpen: Boolean,
+    onToggleSidebar: () -> Unit,
+    onSample: (() -> Unit)?,
+    sampling: Boolean,
+    canConfirm: Boolean,
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit,
+) {
     val colors = OrcaTheme.colors
     val palettesLabel = orcaString("Palettes")
+    val sampleLabel = orcaString("Pick color from screen")
     Row(
         Modifier
             .fillMaxWidth()
@@ -787,6 +831,23 @@ private fun Actions(sidebarOpen: Boolean, onToggleSidebar: () -> Unit, canConfir
             contentAlignment = Alignment.Center,
         ) {
             Icon(PaletteIcon, contentDescription = null, tint = if (sidebarOpen) colors.onAccent else colors.text, modifier = Modifier.size(16.dp))
+        }
+        // eyedropperBtn, pressed while sampling (setSampling()).
+        if (onSample != null) {
+            Box(
+                Modifier
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(if (sampling) colors.accent else colors.buttonBackground)
+                    .orcaClickable(role = Role.Button, onClickLabel = sampleLabel, onClick = onSample)
+                    .semantics {
+                        contentDescription = sampleLabel
+                        selected = sampling
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(EyedropperIcon, contentDescription = null, tint = if (sampling) colors.onAccent else colors.text, modifier = Modifier.size(16.dp))
+            }
         }
         Spacer(Modifier.weight(1f))
         OrcaButton(orcaString("OK"), onClick = onConfirm, enabled = canConfirm)
@@ -975,6 +1036,15 @@ private val PaletteIcon = pageIcon(
     "palettes",
     16f,
     IconPath("M2.5,1.5h11a2,2 0 0 1 2,2v9a2,2 0 0 1 -2,2h-11a2,2 0 0 1 -2,-2v-9a2,2 0 0 1 2,-2z M4.5,1.5v13", stroke = Color.Black),
+)
+
+/** index.html's eyedropperBtn icon. */
+private val EyedropperIcon = pageIcon(
+    "eyedropper",
+    16f,
+    IconPath("M7.5,2.5L13.5,8.5 M3.5,9.5H9.5", stroke = Color.Black),
+    IconPath("M10.5,3.5h-1l-7,7-.72,2.86c-.13.52.34.98.85.85l2.86-.72,7-7v-1", stroke = Color.Black),
+    IconPath("M10.5,3.5c0-1.1.9-2,2-2s2,.9,2,2-.9,2-2,2", stroke = Color.Black, strokeWidth = 1.1f),
 )
 
 /** gradientAdd and gradientRemove. */

@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
@@ -25,6 +24,7 @@ import app.orcinus.shadow.core.designsystem.component.OrcaButton
 import app.orcinus.shadow.core.designsystem.component.OrcaButtonStyle
 import app.orcinus.shadow.core.designsystem.component.OrcaCheckBox
 import app.orcinus.shadow.core.designsystem.theme.OrcaTheme
+import app.orcinus.shadow.core.model.PresetChange
 import app.orcinus.shadow.core.model.PresetChangesAnswer
 import app.orcinus.shadow.core.model.PresetKind
 import app.orcinus.shadow.core.model.PresetNameOutcome
@@ -32,7 +32,7 @@ import app.orcinus.shadow.core.model.PresetSave
 import app.orcinus.shadow.core.model.ProjectPrompt
 import app.orcinus.shadow.core.ui.orca.orcaString
 import app.orcinus.shadow.core.ui.orca.orcaText
-import app.orcinus.shadow.core.ui.settings.PresetChangeRow
+import app.orcinus.shadow.core.ui.settings.presetChangeItems
 import app.orcinus.shadow.core.ui.settings.SavePresetDialog
 
 /**
@@ -90,12 +90,15 @@ fun ProjectRestoreDialog(onAnswer: (restore: Boolean) -> Unit) {
 }
 
 /**
- * UnsavedChangesDialog for a project (no dependent presets): every preset with
- * unsaved changes and its changes; Transfer keeps them for a new project,
- * Save saves them (SavePresetDialog asks the names of the presets that cannot
- * be overwritten, one after another on a phone), Discard lets them go. A
- * project asks it with REMEMBER_CHOISE: "Remember my choice." keeps the action;
- * the configuration updates ask it without.
+ * UnsavedChangesDialog for a project (no dependent presets), titled "caption:
+ * unsaved changes": the changes of every preset with unsaved changes, each
+ * with a box (m_option_checks) under the boxes of its type, page and group.
+ * Transfer keeps the ticked changes for what comes next, Save saves the
+ * presets but for the unticked changes (SavePresetDialog asks the names of the
+ * presets that cannot be overwritten, one after another on a phone), Discard
+ * lets them go. A project asks it with REMEMBER_CHOISE: "Remember my choice."
+ * keeps the action; the Setup Wizard and the configuration updates ask it
+ * without.
  */
 @Composable
 fun ProjectPresetChangesDialog(
@@ -110,13 +113,19 @@ fun ProjectPresetChangesDialog(
     var names by rememberSaveable { mutableStateOf(mapOf<PresetKind, String>()) }
     var toProject by rememberSaveable { mutableStateOf(mapOf<PresetKind, Boolean>()) }
     var remember by rememberSaveable { mutableStateOf(false) }
+    // The boxes left unticked, as "kind:id"; every box starts ticked (check->SetValue(true)).
+    var unticked by rememberSaveable(prompt.presets) { mutableStateOf(emptyList<String>()) }
+    // get_unselected_options(type) of every type.
+    val untickedByKind = {
+        prompt.presets.associate { preset -> preset.kind to preset.changes.map(PresetChange::id).filter { boxId(preset.kind, it) in unticked } }
+            .filterValues { it.isNotEmpty() }
+    }
     AlertDialog(
         onDismissRequest = { onAnswer(null, false) },
         properties = DialogProperties(dismissOnClickOutside = false),
-        title = { Text(orcaText(prompt.caption), style = OrcaTheme.typography.head16) },
+        title = { Text(orcaText(prompt.caption) + ": " + orcaString("unsaved changes"), style = OrcaTheme.typography.head16) },
         text = {
             Column(Modifier.fillMaxWidth()) {
-                Text(prompt.header.map { orcaText(it) }.joinToString(""), style = OrcaTheme.typography.body14)
                 Text(
                     orcaString("You have previously modified your settings.") + orcaString(
                         if (prompt.transfer) {
@@ -125,21 +134,16 @@ fun ProjectPresetChangesDialog(
                             "\nYou can save or discard the preset values you have modified."
                         },
                     ),
-                    color = colors.textSide,
-                    style = OrcaTheme.typography.body13,
-                    modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
+                    style = OrcaTheme.typography.body14,
+                    modifier = Modifier.padding(bottom = 8.dp),
                 )
                 LazyColumn(Modifier.heightIn(max = 320.dp)) {
-                    prompt.presets.forEach { preset ->
-                        item(key = preset.kind) {
-                            Text(
-                                "${orcaString(kindLabel(preset.kind))}: ${preset.name}",
-                                style = OrcaTheme.typography.head14,
-                                modifier = Modifier.padding(top = 8.dp),
-                            )
-                        }
-                        items(preset.changes) { PresetChangeRow(it) }
-                    }
+                    presetChangeItems(
+                        prompt.presets.map { it.kind to it.changes },
+                        unticked,
+                        onUntick = { unticked = it },
+                        box = { kind, change -> boxId(kind, change.id) },
+                    )
                 }
                 if (prompt.remember) RememberChoice(remember) { remember = it }
             }
@@ -147,12 +151,16 @@ fun ProjectPresetChangesDialog(
         confirmButton = {
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (prompt.transfer) {
-                    OrcaButton(orcaString("Transfer"), onClick = { onAnswer(PresetChangesAnswer.Transfer, remember) }, style = OrcaButtonStyle.Regular)
+                    OrcaButton(
+                        orcaString("Transfer"),
+                        onClick = { onAnswer(PresetChangesAnswer.Transfer(untickedByKind()), remember) },
+                        style = OrcaButtonStyle.Regular,
+                    )
                 }
                 if (prompt.save) {
                     OrcaButton(
                         orcaString("Save"),
-                        onClick = { if (naming.isEmpty()) onAnswer(PresetChangesAnswer.Save(emptyMap()), remember) else saving = true },
+                        onClick = { if (naming.isEmpty()) onAnswer(PresetChangesAnswer.Save(emptyMap(), untickedByKind()), remember) else saving = true },
                         style = OrcaButtonStyle.Regular,
                     )
                 }
@@ -179,7 +187,7 @@ fun ProjectPresetChangesDialog(
                 toProject = inProject
                 if (naming.all { it.kind in chosen }) {
                     saving = false
-                    onAnswer(PresetChangesAnswer.Save(chosen.mapValues { (kind, name) -> PresetSave(name, inProject[kind] == true) }), remember)
+                    onAnswer(PresetChangesAnswer.Save(chosen.mapValues { (kind, name) -> PresetSave(name, inProject[kind] == true) }, untickedByKind()), remember)
                 }
             },
             onDismiss = {
@@ -206,9 +214,5 @@ private fun RememberChoice(checked: Boolean, onChange: (Boolean) -> Unit) {
     }
 }
 
-/** The tab a preset of [kind] belongs to, as OrcaSlicer names it. */
-private fun kindLabel(kind: PresetKind): String = when (kind) {
-    PresetKind.FILAMENT -> "Filament"
-    PresetKind.PRINTER -> "Printer"
-    else -> "Process"
-}
+/** The box of the change [id] of the preset of [kind]: options_by_selection() tells the presets' changes apart by their type. */
+private fun boxId(kind: PresetKind, id: String): String = "${kind.name}:$id"

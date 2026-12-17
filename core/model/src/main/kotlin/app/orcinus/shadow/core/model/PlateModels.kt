@@ -1052,14 +1052,15 @@ sealed interface ProjectPrompt {
     data object SaveAs : ProjectPrompt
 
     /**
-     * The presets with unsaved changes, under [caption] and [header]. The
-     * changes can move to a new project ([transfer]), be saved ([save]),
-     * discarded, or the project stays as it is. [remember] offers "Remember
-     * my choice." (REMEMBER_CHOISE).
+     * The presets with unsaved changes, under [caption] (UnsavedChangesDialog's
+     * title, "caption: unsaved changes"; OrcaSlicer 2.5 shows none of the
+     * header its callers pass). The changes can move to a new project
+     * ([transfer], ActionButtons::KEEP), be saved ([save]), discarded, or the
+     * project stays as it is. [remember] offers "Remember my choice."
+     * (REMEMBER_CHOISE).
      */
     data class PresetChanges(
         val caption: OrcaText,
-        val header: List<OrcaText>,
         val presets: List<DirtyPreset>,
         val transfer: Boolean,
         val save: Boolean,
@@ -1079,15 +1080,23 @@ sealed interface ReloadPrompt {
     data class Replace(val name: String) : ReloadPrompt
 }
 
-/** What the user answered to [ProjectPrompt.PresetChanges]. */
+/**
+ * What the user answered to [ProjectPrompt.PresetChanges], with the changes
+ * whose box was left unticked (m_option_checks) by the kind of their preset
+ * and the ids of [PresetChange].
+ */
 sealed interface PresetChangesAnswer {
-    /** Keep: the changes stay with the presets of the new project. */
-    data object Transfer : PresetChangesAnswer
+    /** Transfer: the ticked changes stay with the presets that come next (get_selected_options(type)). */
+    data class Transfer(val unticked: Map<PresetKind, List<String>> = emptyMap()) : PresetChangesAnswer
 
     data object Discard : PresetChangesAnswer
 
-    /** Save: the presets that cannot be overwritten under the names given, the others under their own. */
-    data class Save(val names: Map<PresetKind, PresetSave>) : PresetChangesAnswer
+    /**
+     * Save: the presets that cannot be overwritten under the names given, the
+     * others under their own; the unticked changes go back to the saved values
+     * first (get_unselected_options(type)).
+     */
+    data class Save(val names: Map<PresetKind, PresetSave>, val unticked: Map<PresetKind, List<String>> = emptyMap()) : PresetChangesAnswer
 }
 
 /**

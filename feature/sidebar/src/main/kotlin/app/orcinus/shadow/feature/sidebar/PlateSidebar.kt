@@ -123,6 +123,7 @@ import app.orcinus.shadow.core.model.EngineState
 import app.orcinus.shadow.core.model.EngineVersion
 import app.orcinus.shadow.core.model.ExternalDocumentReference
 import app.orcinus.shadow.core.model.ExtruderSyncOutcome
+import app.orcinus.shadow.core.model.FilamentColorCodes
 import app.orcinus.shadow.core.model.FilamentColorPicker
 import app.orcinus.shadow.core.model.FilamentColorPickerValue
 import app.orcinus.shadow.core.model.FilamentSwatch
@@ -196,6 +197,7 @@ import app.orcinus.shadow.core.ui.ExportResultDialog
 import app.orcinus.shadow.core.ui.LocalToolpathsExport
 import app.orcinus.shadow.core.ui.R as UiR
 import app.orcinus.shadow.core.ui.color.ColorPickerDialog
+import app.orcinus.shadow.core.ui.color.FilamentPickerDialog
 import app.orcinus.shadow.core.ui.displayName
 import app.orcinus.shadow.core.ui.network.rememberLocalNetworkAccess
 import app.orcinus.shadow.core.ui.orca.orcaString
@@ -808,6 +810,9 @@ class SidebarViewModel(
 
     /** ColorDecomposeDialog of the filament at [slot], for [preferredType]. */
     suspend fun colorDecomposition(slot: Int, preferredType: String): ColorDecomposition? = plateFilaments.decomposition(slot, preferredType)
+
+    /** FilamentPickerDialog's official colours of the filament at [index]. */
+    suspend fun filamentColorCodes(index: Int): FilamentColorCodes? = plateFilaments.colorCodes(index)
 
     /** Sidebar::decompose_filament_color() after the dialog's OK. */
     fun decomposeColor(result: ColorDecomposeResult) = plateFilaments.decompose(result)
@@ -1909,6 +1914,8 @@ internal class FilamentActions(
     /** "Decompose Color": ColorDecomposeDialog's results for a slot and a type, and its OK. */
     val decomposition: suspend (slot: Int, preferredType: String) -> ColorDecomposition? = { _, _ -> null },
     val decompose: (ColorDecomposeResult) -> Unit = {},
+    /** The swatch's FilamentPickerDialog: the official colours of a slot's filament; null leaves ColorPickerDialog. */
+    val colorCodes: suspend (index: Int) -> FilamentColorCodes? = { null },
     /** confirm_create_decompose_missing_components()'s "Don't show again": whether it is ticked, and ticking it. */
     val decomposeTipOff: () -> Boolean = { false },
     val turnDecomposeTipOff: () -> Unit = {},
@@ -2474,6 +2481,7 @@ fun PlateSidebar(
             previewMixed = viewModel::previewMixedFilament,
             decomposition = viewModel::colorDecomposition,
             decompose = viewModel::decomposeColor,
+            colorCodes = viewModel::filamentColorCodes,
             decomposeTipOff = viewModel::decomposeTipOff,
             turnDecomposeTipOff = viewModel::turnDecomposeTipOff,
         ),
@@ -2668,6 +2676,18 @@ internal fun PlateSidebarContent(
     var editingSlot by rememberSaveable { mutableStateOf(0) }
     // The filament whose colour is being picked (the combo box's clr_picker).
     var pickingColor by rememberSaveable { mutableStateOf<Int?>(null) }
+    // FilamentPickerDialog of a Bambu Lab filament: the slot and its official colours.
+    var pickingFilament by remember { mutableStateOf<Pair<Int, FilamentColorCodes>?>(null) }
+    val colorScope = rememberCoroutineScope()
+    // clr_picker's click: an official filament whose colours the catalogue
+    // holds opens FilamentPickerDialog; any other, or when FilamentPicker
+    // fails, the default colour picker.
+    val pickColor = { index: Int ->
+        colorScope.launch {
+            val codes = filaments.colorCodes(index)
+            if (codes != null && codes.official && codes.dataLoaded) pickingFilament = index to codes else pickingColor = index
+        }
+    }
     // The height range whose heights are being edited.
     var editingRange by remember { mutableStateOf<LayerRangeId?>(null) }
     // The drag of a row of the object list onto another, which its rows share.
@@ -3007,7 +3027,7 @@ internal fun PlateSidebarContent(
                                 enabled = enabled,
                                 role = Role.Button,
                                 onClickLabel = orcaString("Click to select filament color"),
-                            ) { pickingColor = index },
+                            ) { pickColor(index) },
                         )
                         Spacer(Modifier.width(8.dp))
                     }
@@ -3387,6 +3407,20 @@ internal fun PlateSidebarContent(
                 }
             },
             onDismiss = { pickingColor = null },
+        )
+    }
+
+    // PlaterPresetComboBox's clr_picker for an official filament: FilamentPickerDialog,
+    // whose OK with a colour chosen writes it as sync_colour_config() does.
+    pickingFilament?.let { (index, codes) ->
+        FilamentPickerDialog(
+            codes = codes,
+            ordered = presets?.let { FilamentColorPicker.value(it, index) } ?: FilamentColorPickerValue(emptyList()),
+            onConfirm = { colors, gradient ->
+                pickingFilament = null
+                filaments.setColor(index, colors, gradient)
+            },
+            onDismiss = { pickingFilament = null },
         )
     }
 

@@ -267,6 +267,11 @@ std::vector<PresetChange> preset_changes(PresetKind kind);
 // no_transfer_variant, a dependent preset of a printer that is left for one of
 // other extruder variants, the changes of the variants stay behind.
 void cache_preset_changes(PresetKind kind, bool no_transfer_variant = false, const std::vector<std::string>& unselected = {});
+// The Transfer of GUI_App::check_and_keep_current_preset_changes(), a project's
+// dialog: the tab of kind keeps the changes of its preset whose box was
+// ticked, all but unselected, for the preset it shows next, each without the
+// index of its extruder.
+void keep_preset_changes(PresetKind kind, const std::vector<std::string>& unselected);
 // The changes of the variants that Transfer leaves behind, which the desktop
 // app warns about ("Use Modified Value") when the dialog has one ticked.
 std::vector<std::string> transfer_dropped(PresetKind kind);

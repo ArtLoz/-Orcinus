@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <deque>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <set>
 #include <stdexcept>
@@ -303,6 +304,32 @@ void cache_preset_changes(const PresetKind kind, const bool no_transfer_variant,
         }
     }
     tab->cache_config_diff(options);
+}
+
+void keep_preset_changes(const PresetKind kind, const std::vector<std::string>& unselected)
+{
+    Slic3r::PresetBundle& bundle = *engine().bundle;
+    const DialogAnswers no_answers;
+    detail::SettingsDialogs dialogs(no_answers);
+    const std::unique_ptr<detail::Tab> tab = make_tab(kind, bundle, *engine().config, dialogs);
+    tab->build();
+    // GUI_App::check_and_keep_current_preset_changes()
+    std::vector<std::string> selected_options = ::orcinus::orca::selected_options(*tab, unselected);
+    if (kind == PresetKind::printer) {
+        auto it = std::find(selected_options.begin(), selected_options.end(), "extruders_count");
+        if (it != selected_options.end()) {
+            // erase "extruders_count" option from the list
+            selected_options.erase(it);
+            // cache the extruders count
+            static_cast<detail::TabPrinter*>(tab.get())->cache_extruder_cnt();
+        }
+    }
+    std::vector<std::string> selected_options2;
+    std::transform(selected_options.begin(), selected_options.end(), std::back_inserter(selected_options2), [](auto& o) {
+        auto i = o.find('#');
+        return i != std::string::npos ? o.substr(0, i) : o;
+    });
+    tab->cache_config_diff(selected_options2);
 }
 
 std::vector<std::string> transfer_dropped(const PresetKind kind)

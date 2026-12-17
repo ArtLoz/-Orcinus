@@ -21,6 +21,7 @@ add_library(orca_engine_adapter STATIC
     layer_editing.cpp
     engine_context.cpp
     exclusion_volumes.cpp
+    filament_color_codes.cpp
     flush_volumes.cpp
     gcode_files.cpp
     imex.cpp

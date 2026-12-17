@@ -132,7 +132,7 @@ fun UnsavedChangesDialog(
                     modifier = Modifier.padding(bottom = 8.dp),
                 )
                 LazyColumn(Modifier.heightIn(max = 320.dp)) {
-                    presetChangeItems(change, unticked, onUntick = { unticked = it })
+                    presetChangeItems(listOf(change.kind to change.changes), unticked, onUntick = { unticked = it })
                 }
                 OrcaLink(orcaString("Help"), onClick = { runCatching { uriHandler.openUri(TRANSFER_DISCARD_HELP) } })
             }
@@ -212,36 +212,62 @@ private const val EXTRUDERS_COUNT = "extruders_count"
 private val LEVEL_INDENT = 8.dp
 
 /**
- * UnsavedChangesDialog::update_list(): the changes under their preset type,
- * page and group, each level with a box over every change under it, and every
- * change with its own box. Pages and groups are grouped by name, not by
+ * UnsavedChangesDialog::update_list(): under the table's "Settings" header,
+ * whose box ticks every change, the changes of each preset in [presets] (the
+ * one that is switched, or every modified one for a project), the presets'
+ * types in PRESET_TYPE_ORDER, each under its type, page and group, each
+ * level with a box over every change under it, and every change with its own
+ * box, identified by [box]. Pages and groups are grouped by name, not by
  * adjacency, in the order they first come.
  */
-private fun LazyListScope.presetChangeItems(change: PendingPresetChange, unticked: List<String>, onUntick: (List<String>) -> Unit) {
-    val ids = { changes: List<PresetChange> -> changes.map(PresetChange::id).filter { it != EXTRUDERS_COUNT } }
-    val sections = LinkedHashMap<List<OrcaText>, LinkedHashMap<List<OrcaText>, MutableList<PresetChange>>>()
-    for (preset in change.changes) sections.getOrPut(preset.category) { LinkedHashMap() }.getOrPut(preset.group) { mutableListOf() } += preset
-    // emit_type_header(): the preset's type, whose box ticks every change.
-    item(key = "type") {
-        ChangeHeaderRow(typeHeader(change.kind), ids(change.changes), unticked, onUntick, level = 0, style = OrcaTheme.typography.head14)
+internal fun LazyListScope.presetChangeItems(
+    presets: List<Pair<PresetKind, List<PresetChange>>>,
+    unticked: List<String>,
+    onUntick: (List<String>) -> Unit,
+    box: (PresetKind, PresetChange) -> String = { _, change -> change.id },
+) {
+    val ordered = presets.sortedBy { (kind, _) -> PRESET_TYPE_ORDER.indexOf(kind).let { if (it < 0) PRESET_TYPE_ORDER.size else it } }
+    val ids = { kind: PresetKind, changes: List<PresetChange> -> changes.filter { it.id != EXTRUDERS_COUNT }.map { box(kind, it) } }
+    // The header's tick-all box (header_checks, column -1).
+    item(key = "settings") {
+        ChangeHeaderRow(
+            orcaString("Settings"),
+            ordered.flatMap { (kind, changes) -> ids(kind, changes) },
+            unticked,
+            onUntick,
+            level = 0,
+            style = OrcaTheme.typography.head13,
+            color = OrcaTheme.colors.textSide,
+        )
     }
-    sections.entries.forEachIndexed { section, (category, groups) ->
-        item(key = "category:$section") {
-            ChangeHeaderRow(orcaText(category), ids(groups.values.flatten()), unticked, onUntick, level = 1, style = OrcaTheme.typography.head13)
-        }
-        groups.entries.forEachIndexed { group, (name, rows) ->
-            item(key = "group:$section:$group") {
-                ChangeHeaderRow(orcaText(name), ids(rows), unticked, onUntick, level = 2, style = OrcaTheme.typography.head13, color = OrcaTheme.colors.textSide)
+    for ((kind, changes) in ordered) {
+        val sections = LinkedHashMap<List<OrcaText>, LinkedHashMap<List<OrcaText>, MutableList<PresetChange>>>()
+        for (preset in changes) sections.getOrPut(preset.category) { LinkedHashMap() }.getOrPut(preset.group) { mutableListOf() } += preset
+        // emit_type_header(): the preset's type, whose box ticks every change of it; other types get none.
+        typeHeader(kind)?.let { label ->
+            item(key = "type:$kind") {
+                ChangeHeaderRow(orcaString(label), ids(kind, changes), unticked, onUntick, level = 0, style = OrcaTheme.typography.head14)
             }
-            items(rows, key = { "change:${it.id}" }) { row ->
-                PresetChangeRow(row, place = false, modifier = Modifier.padding(start = LEVEL_INDENT * 3)) {
-                    if (row.id == EXTRUDERS_COUNT) {
-                        CheckBoxSpace()
-                    } else {
-                        OrcaCheckBox(
-                            checked = row.id !in unticked,
-                            onCheckedChange = { tick -> onUntick(if (tick) unticked - row.id else unticked + row.id) },
-                        )
+        }
+        sections.entries.forEachIndexed { section, (category, groups) ->
+            item(key = "category:$kind:$section") {
+                ChangeHeaderRow(orcaText(category), ids(kind, groups.values.flatten()), unticked, onUntick, level = 1, style = OrcaTheme.typography.head13)
+            }
+            groups.entries.forEachIndexed { group, (name, rows) ->
+                item(key = "group:$kind:$section:$group") {
+                    ChangeHeaderRow(orcaText(name), ids(kind, rows), unticked, onUntick, level = 2, style = OrcaTheme.typography.head13, color = OrcaTheme.colors.textSide)
+                }
+                items(rows, key = { "change:$kind:${it.id}" }) { row ->
+                    PresetChangeRow(row, place = false, modifier = Modifier.padding(start = LEVEL_INDENT * 3)) {
+                        if (row.id == EXTRUDERS_COUNT) {
+                            CheckBoxSpace()
+                        } else {
+                            val id = box(kind, row)
+                            OrcaCheckBox(
+                                checked = id !in unticked,
+                                onCheckedChange = { tick -> onUntick(if (tick) unticked - id else unticked + id) },
+                            )
+                        }
                     }
                 }
             }
@@ -249,16 +275,16 @@ private fun LazyListScope.presetChangeItems(change: PendingPresetChange, unticke
     }
 }
 
-/** emit_type_header()'s labels, or the "Settings" of the header for a preset of another type. */
-@Composable
-private fun typeHeader(kind: PresetKind): String = orcaString(
-    when (kind) {
-        PresetKind.PRINT -> "Process settings"
-        PresetKind.FILAMENT -> "Material settings"
-        PresetKind.PRINTER -> "Printer settings"
-        else -> "Settings"
-    },
-)
+/** PRESET_TYPE_ORDER of UnsavedChangesDialog.cpp, by which the list sorts the presets' types. */
+private val PRESET_TYPE_ORDER = listOf(PresetKind.PRINTER, PresetKind.FILAMENT, PresetKind.PRINT)
+
+/** emit_type_header()'s labels; null for a preset of another type, which gets no header. */
+private fun typeHeader(kind: PresetKind): String? = when (kind) {
+    PresetKind.PRINT -> "Process settings"
+    PresetKind.FILAMENT -> "Material settings"
+    PresetKind.PRINTER -> "Printer settings"
+    else -> null
+}
 
 /** A preset type, a page or a group, with its box over the changes [ids] under it. */
 @Composable

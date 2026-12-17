@@ -44,6 +44,10 @@ import app.orcinus.shadow.core.model.CutPlaneOutcome
 import app.orcinus.shadow.core.model.CutPreviewPart
 import app.orcinus.shadow.core.model.DirtyPreset
 import app.orcinus.shadow.core.model.DirtyPresetsOutcome
+import app.orcinus.shadow.core.model.FilamentColorCode
+import app.orcinus.shadow.core.model.FilamentColorCodes
+import app.orcinus.shadow.core.model.FilamentColorCodesOutcome
+import app.orcinus.shadow.core.model.FilamentColorType
 import app.orcinus.shadow.core.model.EmbossData
 import app.orcinus.shadow.core.model.EmbossKind
 import app.orcinus.shadow.core.model.EmbossPlacement
@@ -1813,6 +1817,49 @@ internal fun DirtyPresetsOutcome.toParcel() = DirtyPresetsParcel().also { parcel
             }
         }.toTypedArray()
     }
+}
+
+internal fun FilamentColorCodesOutcome.toParcel() = FilamentColorCodesParcel().also { parcel ->
+    when (this) {
+        is FilamentColorCodesOutcome.Failure -> parcel.error = message
+        is FilamentColorCodesOutcome.Success -> {
+            parcel.filamentType = codes.filamentType
+            parcel.official = codes.official
+            parcel.currentColors = codes.currentColors.toTypedArray()
+            parcel.currentType = codes.currentType.name
+            parcel.codes = codes.codes.map { code ->
+                FilamentColorCodeParcel().also {
+                    it.code = code.code
+                    it.colors = code.colors.toTypedArray()
+                    it.type = code.type.name
+                    it.nameLanguages = code.names.keys.toTypedArray()
+                    it.names = code.names.values.toTypedArray()
+                }
+            }.toTypedArray()
+            parcel.currentCode = codes.currentCode
+        }
+    }
+}
+
+internal fun FilamentColorCodesParcel.toFilamentColorCodesOutcome(): FilamentColorCodesOutcome {
+    error?.let { return FilamentColorCodesOutcome.Failure(it) }
+    return FilamentColorCodesOutcome.Success(
+        FilamentColorCodes(
+            filamentType = filamentType.orEmpty(),
+            official = official,
+            currentColors = currentColors.orEmpty().toList(),
+            currentType = FilamentColorType.valueOf(currentType ?: FilamentColorType.SINGLE.name),
+            codes = codes.orEmpty().map { code ->
+                FilamentColorCode(
+                    code = code.code.orEmpty(),
+                    colors = code.colors.orEmpty().toList(),
+                    type = FilamentColorType.valueOf(code.type),
+                    names = code.nameLanguages.orEmpty().zip(code.names.orEmpty()).toMap(),
+                )
+            },
+            currentCode = currentCode,
+        ),
+    )
 }
 
 internal fun DirtyPresetsParcel.toDirtyPresetsOutcome(): DirtyPresetsOutcome {

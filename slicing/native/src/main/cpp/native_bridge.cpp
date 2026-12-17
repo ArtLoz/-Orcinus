@@ -2414,6 +2414,23 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_describePresets(JNIE
     return to_java(env, orcinus::orca::describe_presets());
 }
 
+namespace {
+
+// The changes a project's UnsavedChangesDialog left unticked: each id with the
+// PresetKind of its preset.
+orcinus::orca::UnselectedOptions to_unselected_options(JNIEnv* env, jlongArray kinds, jobjectArray ids)
+{
+    orcinus::orca::UnselectedOptions unselected;
+    const std::vector<std::int64_t> owners = to_longs(env, kinds);
+    const std::vector<std::string> options = to_strings(env, ids);
+    for (std::size_t i = 0; i < owners.size() && i < options.size(); ++i) {
+        unselected[static_cast<orcinus::orca::PresetKind>(owners[i])].push_back(options[i]);
+    }
+    return unselected;
+}
+
+}  // namespace
+
 extern "C" JNIEXPORT jobject JNICALL
 Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_selectPreset(
     JNIEnv* env,
@@ -2516,9 +2533,20 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_describeSetupFilamen
 
 extern "C" JNIEXPORT jobject JNICALL
 Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_applySetup(
-    JNIEnv* env, jobject /* this */, jobjectArray models, jobjectArray filaments, jboolean keep_changes)
+    JNIEnv* env,
+    jobject /* this */,
+    jobjectArray models,
+    jobjectArray filaments,
+    jboolean keep_changes,
+    jlongArray unselected_kinds,
+    jobjectArray unselected_ids
+)
 {
-    return to_java(env, orcinus::orca::apply_setup(to_strings(env, models), to_strings(env, filaments), keep_changes == JNI_TRUE));
+    return to_java(
+        env,
+        orcinus::orca::apply_setup(to_strings(env, models), to_strings(env, filaments), keep_changes == JNI_TRUE,
+                                   to_unselected_options(env, unselected_kinds, unselected_ids))
+    );
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
@@ -2787,6 +2815,48 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_dirtyPresets(JNIEnv*
 }
 
 extern "C" JNIEXPORT jobject JNICALL
+Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_filamentColorCodes(JNIEnv* env, jobject /* this */, jlong index)
+{
+    const orcinus::orca::FilamentColorCodes codes = orcinus::orca::filament_color_codes(index);
+    const jclass result_class = env->FindClass("app/orcinus/shadow/slicing/nativebridge/NativeFilamentColorCodes");
+    const jmethodID constructor = env->GetMethodID(
+        result_class,
+        "<init>",
+        "(JLjava/lang/String;Ljava/lang/String;Z[Ljava/lang/String;I[Lapp/orcinus/shadow/slicing/nativebridge/NativeFilamentColorCode;J)V"
+    );
+    return env->NewObject(
+        result_class,
+        constructor,
+        static_cast<jlong>(codes.status),
+        to_java(env, codes.message),
+        to_java(env, codes.filament_type),
+        codes.official ? JNI_TRUE : JNI_FALSE,
+        to_java(env, codes.current_colors),
+        static_cast<jint>(codes.current_type),
+        to_java_objects(
+            env,
+            "app/orcinus/shadow/slicing/nativebridge/NativeFilamentColorCode",
+            codes.codes,
+            [](JNIEnv* code_env, const orcinus::orca::FilamentColorCode& code) {
+                const jclass code_class = code_env->FindClass("app/orcinus/shadow/slicing/nativebridge/NativeFilamentColorCode");
+                const jmethodID code_constructor =
+                    code_env->GetMethodID(code_class, "<init>", "(Ljava/lang/String;[Ljava/lang/String;I[Ljava/lang/String;[Ljava/lang/String;)V");
+                return code_env->NewObject(
+                    code_class,
+                    code_constructor,
+                    to_java(code_env, code.code),
+                    to_java(code_env, code.colors),
+                    static_cast<jint>(code.type),
+                    to_java(code_env, code.name_languages),
+                    to_java(code_env, code.names)
+                );
+            }
+        ),
+        static_cast<jlong>(codes.current_code)
+    );
+}
+
+extern "C" JNIEXPORT jobject JNICALL
 Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_selectBedType(JNIEnv* env, jobject /* this */, jstring value)
 {
     return to_java(env, orcinus::orca::select_bed_type(to_utf8(env, value)));
@@ -2861,9 +2931,11 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_reloadSystemPresets(
 }
 
 extern "C" JNIEXPORT jobject JNICALL
-Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_resetProjectPresets(JNIEnv* env, jobject /* this */)
+Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_resetProjectPresets(
+    JNIEnv* env, jobject /* this */, jboolean keep, jlongArray unselected_kinds, jobjectArray unselected_ids)
 {
-    return to_java(env, orcinus::orca::reset_project_presets());
+    const orcinus::orca::UnselectedOptions kept = to_unselected_options(env, unselected_kinds, unselected_ids);
+    return to_java(env, orcinus::orca::reset_project_presets(keep == JNI_TRUE ? &kept : nullptr));
 }
 
 extern "C" JNIEXPORT void JNICALL

@@ -1849,6 +1849,10 @@ struct PresetChangeAnswer {
     std::vector<std::string> unselected;
 };
 
+// The changes UnsavedChangesDialog of a project left unticked, by the kind of
+// their preset (get_unselected_options(type)).
+using UnselectedOptions = std::map<PresetKind, std::vector<std::string>>;
+
 // Selects a preset as the desktop app's sidebar does and remembers the
 // selection in the app configuration (PresetBundle::export_selections).
 // Tab::select_preset() asks about the unsaved changes of the edited preset,
@@ -1892,12 +1896,54 @@ DirtyPresets dirty_presets();
 PresetState discard_preset_changes();
 
 // Plater::priv::reset() for a new project: the presets the project before
-// brought go (PresetBundle::reset_project_embedded_presets).
-PresetState reset_project_presets();
+// brought go (PresetBundle::reset_project_embedded_presets). With kept, the
+// Transfer of GUI_App::check_and_keep_current_preset_changes(): every preset
+// with unsaved changes first keeps those whose box was ticked
+// (Tab::cache_config_diff(get_selected_options(type))), all but kept's, and
+// the presets left selected take them (apply_keeped_preset_modifications()).
+PresetState reset_project_presets(const UnselectedOptions* kept = nullptr);
 
 // GUI_App::update_saved_preset_from_current_preset(), when a project is saved
 // or a new one starts: the edited presets are what the project has.
 void update_saved_presets();
+
+// A colour of Bambu Lab's filament catalogue, filaments_color_codes.json
+// (FilamentColorCode of EncodedFilament.hpp).
+struct FilamentColorCode {
+    // fila_color_code, e.g. "10300".
+    std::string code;
+    // FilamentColor::m_colors as "#RRGGBBAA", in the order its set keeps them
+    // (by hue, saturation, value and alpha).
+    std::vector<std::string> colors;
+    // FilamentColor::ColorType: 0 one colour, 1 several, 2 a gradient.
+    int type{0};
+    // fila_color_name: each language code ("en", "de", ...) beside the name in it.
+    std::vector<std::string> name_languages;
+    std::vector<std::string> names;
+};
+
+// What PlaterPresetComboBox's clr_picker hands FilamentPickerDialog for the
+// filament of a sidebar slot.
+struct FilamentColorCodes {
+    SceneStatus status{SceneStatus::engine_not_ready};
+    std::string message;
+    // fila_type: the combo box's value without the modified mark.
+    std::string filament_type;
+    // is_official: it starts with "Bambu", and the dialog is offered.
+    bool official{false};
+    // get_cur_color_info(): the slot's colours, as FilamentColorCode::colors, and type.
+    std::vector<std::string> current_colors;
+    int current_type{0};
+    // FilamentColorCodes::GetFilamentColor2CodeMap() of the preset's filament
+    // id (FilamentColorCodeQuery::GetFilaInfoMap()), in the map's order; none
+    // when the catalogue has no colours for it (IsDataLoaded() is false).
+    std::vector<FilamentColorCode> codes;
+    // GetColorCode() of the slot's colours: their entry of codes, or -1.
+    std::int64_t current_code{-1};
+};
+
+// The colours FilamentPickerDialog offers for the filament at filament_index.
+FilamentColorCodes filament_color_codes(std::int64_t filament_index);
 
 // Sidebar::add_custom_filament(): another filament joins the plate, up to
 // MAXIMUM_EXTRUDER_NUMBER, with color ("#RRGGBB"), or without one the next
@@ -2099,7 +2145,9 @@ SetupFilaments describe_setup_filaments(const std::vector<std::string>& models);
 // installs the printer models (model ids), each with all its nozzle diameters,
 // and the filaments in place of the installed ones, selects the first printer
 // the wizard added (PresetBundle::apply_vendor_config), and saves the configuration.
-PresetState apply_setup(const std::vector<std::string>& models, const std::vector<std::string>& filaments, bool keep_changes = false);
+// With keep_changes, the changes unselected left unticked stay behind.
+PresetState apply_setup(const std::vector<std::string>& models, const std::vector<std::string>& filaments, bool keep_changes = false,
+                        const UnselectedOptions& unselected = {});
 
 // GuideFrame::apply_config()'s check_unsaved_preset_changes: the wizard
 // installs other printers or filaments than the app configuration has, after

@@ -1294,6 +1294,25 @@ TEST_CASE("Selecting another preset asks what happens to the unsaved changes", "
         REQUIRE(orca::select_preset(orca::PresetChoice::printer, "Creality K2 Plus 0.4 nozzle").status == orca::SceneStatus::success);
     }
 
+    SECTION("the Setup Wizard keeps only the changes whose box was ticked")
+    {
+        // check_and_keep_current_preset_changes(): cache_config_diff() of
+        // get_selected_options(type), the unticked one left behind.
+        const std::string first_layer = value_of(orca::describe_settings(print, quality, {}), "initial_layer_print_height");
+        REQUIRE(first_layer != "0.24");
+        REQUIRE(orca::change_setting(print, quality, "initial_layer_print_height", "0.24", {}).dirty);
+        CHECK(orca::setup_changes_installation({"Creality K2 Plus", "Bambu Lab A1"}, {"Generic PLA @K2 Plus-all"}));
+        const orca::UnselectedOptions unticked{{print, {"initial_layer_print_height"}}};
+        REQUIRE(orca::apply_setup({"Creality K2 Plus", "Bambu Lab A1"}, {"Generic PLA @K2 Plus-all"}, true, unticked).status == orca::SceneStatus::success);
+        const orca::PresetSettings kept = orca::describe_settings(print, quality, {});
+        CHECK(kept.dirty);
+        CHECK(value_of(kept, "layer_height") == "0.16");
+        CHECK(value_of(kept, "initial_layer_print_height") == first_layer);
+        REQUIRE(orca::select_preset(orca::PresetChoice::process, standard, orca::PresetChangeAction::discard).status == orca::SceneStatus::success);
+        REQUIRE(orca::apply_setup({"Creality K2 Plus"}, {"Generic PLA @K2 Plus-all"}).status == orca::SceneStatus::success);
+        REQUIRE(orca::select_preset(orca::PresetChoice::printer, "Creality K2 Plus 0.4 nozzle").status == orca::SceneStatus::success);
+    }
+
     // The tests that follow slice with the unchanged preset.
     REQUIRE(orca::select_preset(orca::PresetChoice::process, standard, orca::PresetChangeAction::discard).status == orca::SceneStatus::success);
     CHECK_FALSE(orca::describe_settings(print, quality, {}).dirty);
@@ -10207,6 +10226,47 @@ TEST_CASE("Decompose Color makes a colour of the project's filaments or of PLA B
 
     REQUIRE(orca::remove_filament(2).status == orca::SceneStatus::success);
     REQUIRE(orca::remove_filament(1).status == orca::SceneStatus::success);
+}
+
+TEST_CASE("FilamentPickerDialog offers Bambu Lab's official colours of the slot's filament", "[Adapter][Presets][FilamentPicker]")
+{
+    require_engine();
+    // The case installs the printer and the one filament it takes, as Catch runs the cases in random order.
+    const orca::PresetState installed = orca::apply_setup({"Bambu Lab A1"}, {"Bambu PLA Basic @BBL A1"});
+    INFO(installed.message);
+    REQUIRE(installed.status == orca::SceneStatus::success);
+    REQUIRE(orca::select_preset(orca::PresetChoice::printer, "Bambu Lab A1 0.4 nozzle").status == orca::SceneStatus::success);
+    for (std::size_t count = orca::describe_presets().selection.filaments.size(); count > 1; --count) {
+        REQUIRE(orca::remove_filament(std::int64_t(count) - 1).status == orca::SceneStatus::success);
+    }
+    REQUIRE(orca::select_preset(orca::PresetChoice::filament, "Bambu PLA Basic @BBL A1").status == orca::SceneStatus::success);
+    REQUIRE(orca::set_filament_color(0, {"#FF6A13"}, false).status == orca::SceneStatus::success);
+
+    // The official filament's colours of filaments_color_codes.json (GFA00), with Orange (10300) the slot's.
+    const orca::FilamentColorCodes orange = orca::filament_color_codes(0);
+    INFO(orange.message);
+    REQUIRE(orange.status == orca::SceneStatus::success);
+    CHECK(orange.official);
+    CHECK(orange.filament_type.rfind("Bambu PLA Basic", 0) == 0);
+    CHECK(orange.current_colors == std::vector<std::string>{"#FF6A13FF"});
+    REQUIRE(orange.codes.size() > 10);
+    REQUIRE(orange.current_code >= 0);
+    CHECK(orange.codes[std::size_t(orange.current_code)].code == "10300");
+    // FilamentColor::operator<(): the colours of fewer colours first.
+    CHECK(std::is_sorted(orange.codes.begin(), orange.codes.end(),
+                         [](const orca::FilamentColorCode& a, const orca::FilamentColorCode& b) { return a.colors.size() < b.colors.size(); }));
+
+    // A gradient matches whatever order its colours are in: Arctic Whisper (10900).
+    REQUIRE(orca::set_filament_color(0, {"#FFFFFF", "#9CDBD9"}, true).status == orca::SceneStatus::success);
+    const orca::FilamentColorCodes gradient = orca::filament_color_codes(0);
+    REQUIRE(gradient.current_code >= 0);
+    const orca::FilamentColorCode& whisper = gradient.codes[std::size_t(gradient.current_code)];
+    CHECK(whisper.code == "10900");
+    CHECK(whisper.type == 2);
+    CHECK(whisper.colors.size() == 2);
+
+    CHECK(orca::filament_color_codes(5).status != orca::SceneStatus::success);
+    REQUIRE(orca::set_filament_color(0, {"#808080"}, false).status == orca::SceneStatus::success);
 }
 
 TEST_CASE("Texture displacement paints a layer onto the cube's top and bakes it into relief", "[Adapter][TextureDisplacement]")

@@ -7,6 +7,7 @@ import app.orcinus.shadow.slicing.service.BrimEarsParcel;
 import app.orcinus.shadow.slicing.service.CalibrationParcel;
 import app.orcinus.shadow.slicing.service.CalibrationPrinterParcel;
 import app.orcinus.shadow.slicing.service.ColorDecompositionParcel;
+import app.orcinus.shadow.slicing.service.FilamentColorCodesParcel;
 import app.orcinus.shadow.slicing.service.ConfigExportOptionsParcel;
 import app.orcinus.shadow.slicing.service.ConfigTransferParcel;
 import app.orcinus.shadow.slicing.service.CreateFilamentOptionsParcel;
@@ -533,7 +534,8 @@ interface ISlicerService {
     /** select_nozzle_volume_type() and set_extruder_ams_count() of a sidebar extruder card. */
     PresetsParcel selectNozzleVolumeType(int extruder, int volumeType);
     PresetsParcel setExtruderAmsCount(int extruder, int ams4, int ams1);
-    PresetsParcel resetProjectPresets();
+    /** With keep, the changes untickedIds, each of the PresetKind named alongside in untickedKinds, stay behind. */
+    PresetsParcel resetProjectPresets(boolean keep, in String[] untickedKinds, in String[] untickedIds);
     /** update_saved_presets() */
     void updateSavedPresets();
     PresetsParcel addFilament(@nullable String color, @nullable String preset);
@@ -547,6 +549,8 @@ interface ISlicerService {
     @nullable MixedFilamentPreviewParcel previewMixedFilament(in MixedFilamentParcel mix);
     /** decompose_color(); null when the engine cannot tell. */
     @nullable ColorDecompositionParcel decomposeColor(int slot, String target, String preferredType);
+    /** filament_color_codes(): what FilamentPickerDialog offers for the filament at index. */
+    FilamentColorCodesParcel filamentColorCodes(int index);
     /** standard_recipes(); null when the engine cannot tell. */
     @nullable StandardRecipeParcel[] standardRecipes(in String[] colors, int mode);
     /** finish_filament_edit(): the filament tab edits no slot any more. */
@@ -567,7 +571,7 @@ interface ISlicerService {
      */
     SetupPrintersParcel setupPrinters();
     SetupFilamentsParcel setupFilaments(in String[] models);
-    PresetsParcel applySetup(in String[] models, in String[] filaments, boolean keepChanges);
+    PresetsParcel applySetup(in String[] models, in String[] filaments, boolean keepChanges, in String[] untickedKinds, in String[] untickedIds);
     boolean setupChangesInstallation(in String[] models, in String[] filaments);
     PresetsParcel applyDefaultSetup();
 

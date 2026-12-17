@@ -257,6 +257,15 @@ fun OrcaFilamentSlot(
     }
 }
 
+/**
+ * A filament's colours without a number, as create_filament_bitmap() draws
+ * them for FilamentPickerDialog; no colours leave it empty (wxNullColour).
+ */
+@Composable
+fun OrcaFilamentSwatch(colors: List<Color>, gradient: Boolean, modifier: Modifier = Modifier) {
+    Box(modifier.drawBehind { if (colors.isNotEmpty()) drawFilamentColors(colors, gradient) })
+}
+
 /** create_filament_bitmap(), over BitmapDC's checkerboard where a colour is translucent. */
 private fun DrawScope.drawFilamentColors(colors: List<Color>, gradient: Boolean) {
     if (colors.any { it.alpha < 1f }) {

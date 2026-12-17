@@ -73,6 +73,10 @@ import app.orcinus.shadow.core.model.EngineVersion
 import app.orcinus.shadow.core.model.ExportedMesh
 import app.orcinus.shadow.core.model.FilamentPresetChoice
 import app.orcinus.shadow.core.model.FilamentPresetList
+import app.orcinus.shadow.core.model.FilamentColorCode
+import app.orcinus.shadow.core.model.FilamentColorCodes
+import app.orcinus.shadow.core.model.FilamentColorCodesOutcome
+import app.orcinus.shadow.core.model.FilamentColorType
 import app.orcinus.shadow.core.model.FilamentPresetsOutcome
 import app.orcinus.shadow.core.model.FilamentTemperatureWarning
 import app.orcinus.shadow.core.model.FlatteningPlane
@@ -2541,8 +2545,13 @@ class NativeSlicerEngine(context: Context) :
 
     override suspend fun updateSavedPresets() = whenReady({ }) { NativeBindings.updateSavedPresets() }
 
-    override suspend fun resetProjectPresets(): PresetsOutcome = whenReady(PresetsOutcome::Failure) {
-        NativeBindings.resetProjectPresets().toOutcome()
+    override suspend fun resetProjectPresets(kept: Map<PresetKind, List<String>>?): PresetsOutcome = whenReady(PresetsOutcome::Failure) {
+        val unselected = kept.orEmpty().entries.flatMap { (kind, ids) -> ids.map { kind to it } }
+        NativeBindings.resetProjectPresets(
+            kept != null,
+            unselected.map { it.first.native }.toLongArray(),
+            unselected.map { it.second }.toTypedArray(),
+        ).toOutcome()
     }
 
     /** PresetChangeAction in orca_engine_adapter.hpp. */
@@ -2611,8 +2620,20 @@ class NativeSlicerEngine(context: Context) :
         NativeBindings.setupChangesInstallation(models.toTypedArray(), filaments.toTypedArray())
     }
 
-    override suspend fun applySetup(models: List<String>, filaments: List<String>, keepChanges: Boolean): PresetsOutcome = whenReady(PresetsOutcome::Failure) {
-        NativeBindings.applySetup(models.toTypedArray(), filaments.toTypedArray(), keepChanges).toOutcome()
+    override suspend fun applySetup(
+        models: List<String>,
+        filaments: List<String>,
+        keepChanges: Boolean,
+        unticked: Map<PresetKind, List<String>>,
+    ): PresetsOutcome = whenReady(PresetsOutcome::Failure) {
+        val unselected = unticked.entries.flatMap { (kind, ids) -> ids.map { kind to it } }
+        NativeBindings.applySetup(
+            models.toTypedArray(),
+            filaments.toTypedArray(),
+            keepChanges,
+            unselected.map { it.first.native }.toLongArray(),
+            unselected.map { it.second }.toTypedArray(),
+        ).toOutcome()
     }
 
     override suspend fun applyDefaultSetup(): PresetsOutcome = whenReady(PresetsOutcome::Failure) {
@@ -2927,6 +2948,31 @@ class NativeSlicerEngine(context: Context) :
                 )
             },
         )
+    }
+
+    override suspend fun filamentColorCodes(index: Int): FilamentColorCodesOutcome = whenReady(FilamentColorCodesOutcome::Failure) {
+        val result = NativeBindings.filamentColorCodes(index.toLong())
+        if (result.status != NativeSceneStatus.SUCCESS) {
+            FilamentColorCodesOutcome.Failure(result.message.ifBlank { "OrcaSlicer could not read the official colours" })
+        } else {
+            FilamentColorCodesOutcome.Success(
+                FilamentColorCodes(
+                    filamentType = result.filamentType,
+                    official = result.official,
+                    currentColors = result.currentColors.toList(),
+                    currentType = FilamentColorType.entries.getOrElse(result.currentType) { FilamentColorType.SINGLE },
+                    codes = result.codes.map { code ->
+                        FilamentColorCode(
+                            code = code.code,
+                            colors = code.colors.toList(),
+                            type = FilamentColorType.entries.getOrElse(code.type) { FilamentColorType.SINGLE },
+                            names = code.nameLanguages.zip(code.names).toMap(),
+                        )
+                    },
+                    currentCode = result.currentCode.toInt(),
+                ),
+            )
+        }
     }
 
     override suspend fun decomposeColor(slot: Int, target: String, preferredType: String): ColorDecomposition? = withContext(Dispatchers.IO) {

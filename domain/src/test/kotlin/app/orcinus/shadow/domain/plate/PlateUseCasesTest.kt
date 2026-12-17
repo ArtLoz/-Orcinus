@@ -37,6 +37,8 @@ import app.orcinus.shadow.core.model.CutPlaneOutcome
 import app.orcinus.shadow.core.model.DialogIcon
 import app.orcinus.shadow.core.model.EngineAvailability
 import app.orcinus.shadow.core.model.EnginePlate
+import app.orcinus.shadow.core.model.DirtyPreset
+import app.orcinus.shadow.core.model.DirtyPresetsOutcome
 import app.orcinus.shadow.core.model.EngineState
 import app.orcinus.shadow.core.model.EngineStatus
 import app.orcinus.shadow.core.model.EngineVersion
@@ -122,7 +124,9 @@ import app.orcinus.shadow.core.model.PlateSliceResult
 import app.orcinus.shadow.core.model.PlateSlicing
 import app.orcinus.shadow.core.model.PlateState
 import app.orcinus.shadow.core.model.Point2
+import app.orcinus.shadow.core.model.PresetChange
 import app.orcinus.shadow.core.model.PresetChangeAction
+import app.orcinus.shadow.core.model.PresetChangesAnswer
 import app.orcinus.shadow.core.model.PresetChoice
 import app.orcinus.shadow.core.model.PresetComparisonOutcome
 import app.orcinus.shadow.core.model.PresetCreationOutcome
@@ -1344,6 +1348,64 @@ class PlateUseCasesTest {
         }
         assertEquals("no", preferences[AppConfigKeys.SAVE_PROJECT_CHOISE])
         assertTrue(asking.state.value.objects.isEmpty())
+    }
+
+    @Test
+    fun `a new project keeps only the ticked preset changes, and a project that loads saves the presets without the unticked ones`() {
+        val changed = readyState(CUBE).let { it.copy(history = PlateHistory(undo = listOf(it.snapshot()))) }
+        fun change(id: String) = PresetChange(id, listOf(OrcaText("Quality")), listOf(OrcaText("Layer height")), listOf(OrcaText(id)), emptyList(), emptyList())
+        val dirty = DirtyPreset(PresetKind.PRINT, "My process", canOverwrite = true, saveName = "", saveNameCopySuffix = false, listOf(change("layer_height"), change("wall_loops")))
+        val unticked = mapOf(PresetKind.PRINT to listOf("wall_loops"))
+        var keptChanges: Map<PresetKind, List<String>>? = null
+        val saved = mutableListOf<Pair<String, List<String>>>()
+        val presetManager = object : PresetManager by FakePresetManager() {
+            override suspend fun dirtyPresets() = DirtyPresetsOutcome.Success(listOf(dirty))
+
+            override suspend fun resetProjectPresets(kept: Map<PresetKind, List<String>>?): PresetsOutcome {
+                keptChanges = kept
+                return PresetsOutcome.Success(PRESETS)
+            }
+        }
+        val editor = object : PresetSettingsEditor by NoSettingsEditor {
+            override suspend fun savePreset(kind: PresetKind, name: String, detach: Boolean, saveToProject: Boolean, unticked: List<String>): PresetSettingsOutcome {
+                saved += name to unticked
+                return PresetSettingsOutcome.Failure("not used")
+            }
+        }
+        fun lifecycle(repository: FakeRepository) = ProjectLifecycleUseCase(
+            repository,
+            SaveProjectUseCase(FakeInspector(), { _, _, _, _, _, _, _ -> emptyList() }, FakeSceneFiles(), FakeDocuments(), repository, scope) { _, _ -> null },
+            presetManager,
+            editor,
+            PresetsApplier { _, _ -> },
+            scope,
+            preferences(AppConfigKeys.SAVE_PROJECT_CHOISE to "no"),
+        )
+
+        // check_and_keep_current_preset_changes(): Transfer keeps the ticked changes for the new project.
+        val creating = FakeRepository(changed)
+        lifecycle(creating).run {
+            newProject()
+            val prompt = creating.state.value.projectPrompt as ProjectPrompt.PresetChanges
+            assertEquals(OrcaText("Creating a new project"), prompt.caption)
+            assertTrue(prompt.transfer)
+            answerPresetChanges(PresetChangesAnswer.Transfer(unticked))
+        }
+        assertEquals(unticked, keptChanges)
+        assertTrue(creating.state.value.objects.isEmpty())
+
+        // check_and_save_current_preset_changes(): Save reverts the unticked changes, then saves.
+        val loading = FakeRepository(changed)
+        var confirmed: Boolean? = null
+        lifecycle(loading).run {
+            scope.launch { confirmed = confirm(newProject = false) }
+            val prompt = loading.state.value.projectPrompt as ProjectPrompt.PresetChanges
+            assertEquals(OrcaText("Load project"), prompt.caption)
+            assertFalse(prompt.transfer)
+            answerPresetChanges(PresetChangesAnswer.Save(emptyMap(), unticked))
+        }
+        assertEquals(true, confirmed)
+        assertEquals(listOf("My process" to listOf("wall_loops")), saved)
     }
 
     @Test
@@ -5378,7 +5440,7 @@ class PlateUseCasesTest {
 
         override suspend fun setupFilaments(models: List<String>) = SetupFilamentsOutcome.Failure("not used")
 
-        override suspend fun applySetup(models: List<String>, filaments: List<String>, keepChanges: Boolean): PresetsOutcome {
+        override suspend fun applySetup(models: List<String>, filaments: List<String>, keepChanges: Boolean, unticked: Map<PresetKind, List<String>>): PresetsOutcome {
             appliedSetup = models to filaments
             return setup
         }

@@ -27,6 +27,8 @@ import app.orcinus.shadow.core.model.EngineAvailability
 import app.orcinus.shadow.core.model.EnginePlate
 import app.orcinus.shadow.core.model.EngineState
 import app.orcinus.shadow.core.model.ExternalDocumentReference
+import app.orcinus.shadow.core.model.FilamentColorCodes
+import app.orcinus.shadow.core.model.FilamentColorCodesOutcome
 import app.orcinus.shadow.core.model.FilamentPresetsOutcome
 import app.orcinus.shadow.core.model.FlashforgeDiscoveryOutcome
 import app.orcinus.shadow.core.model.FlashforgeSlotsOutcome
@@ -514,6 +516,13 @@ class PlateFilamentsUseCase(
         presetManager.decomposeColor(slot, preferredType = preferredType)
 
     /**
+     * PlaterPresetComboBox's clr_picker: Bambu Lab's official colours
+     * FilamentPickerDialog offers for the filament at [index]; null when the
+     * engine cannot tell, which leaves the general colour picker.
+     */
+    suspend fun colorCodes(index: Int): FilamentColorCodes? = (presetManager.filamentColorCodes(index) as? FilamentColorCodesOutcome.Success)?.codes
+
+    /**
      * Sidebar::decompose_filament_color() after the dialog's OK and the question about the
      * base colours the project lacks: each of them joins as the last physical filament
      * (add_custom_filament() with its official colour and preset) and becomes its component
@@ -958,11 +967,11 @@ class ApplySetupUseCase(
     private val repository: PlateRepository,
     private val applicationScope: CoroutineScope,
     /**
-     * check_and_keep_current_preset_changes() of the wizard: true to keep the
-     * presets' unsaved changes, false when they were saved, discarded or none,
-     * null for Cancel.
+     * check_and_keep_current_preset_changes() of the wizard: whether the
+     * presets keep their unsaved changes, but for the unticked ones; null for
+     * Cancel.
      */
-    private val keepPresetChanges: suspend () -> Boolean? = { false },
+    private val keepPresetChanges: suspend () -> KeptPresetChanges? = { KeptPresetChanges.NONE },
 ) {
     /**
      * Installs the printer models with the ids [models] and the [filaments];
@@ -972,8 +981,8 @@ class ApplySetupUseCase(
     suspend operator fun invoke(models: List<String>, filaments: List<String>): PresetsOutcome? {
         // GuideFrame::apply_config(): the wizard that changes the installed
         // printers or filaments asks about the presets' unsaved changes first.
-        val keep = if (presetManager.setupChangesInstallation(models, filaments)) keepPresetChanges() ?: return null else false
-        return change { presetManager.applySetup(models, filaments, keep) }
+        val kept = if (presetManager.setupChangesInstallation(models, filaments)) keepPresetChanges() ?: return null else KeptPresetChanges.NONE
+        return change { presetManager.applySetup(models, filaments, kept.keep, kept.unticked) }
     }
 
     /** OrcaSlicer's default printer and filament, when no printer is installed. */

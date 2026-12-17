@@ -1420,6 +1420,29 @@ PresetState set_extruder_ams_count(const int extruder, const int ams4, const int
     }
 }
 
+namespace {
+
+// GUI_App::check_and_keep_current_preset_changes()'s Transfer, with
+// postponed_apply_of_keeped_changes as both its callers here pass it: the tab
+// of every preset with unsaved changes (dlg.get_names_and_types()) keeps those
+// whose box was ticked, all but unselected's of its kind, for the preset it
+// shows next; nothing is discarded. The kinds that kept changes.
+std::vector<PresetKind> keep_dirty_preset_changes(Slic3r::PresetBundle& bundle, const UnselectedOptions& unselected)
+{
+    std::vector<PresetKind> kept;
+    for (const PresetKind kind : {PresetKind::print, PresetKind::filament, PresetKind::printer}) {
+        if (!preset_collection(bundle, kind).current_is_dirty()) {
+            continue;
+        }
+        const auto options = unselected.find(kind);
+        detail::keep_preset_changes(kind, options != unselected.end() ? options->second : std::vector<std::string>{});
+        kept.push_back(kind);
+    }
+    return kept;
+}
+
+}  // namespace
+
 DirtyPresets dirty_presets()
 {
     DirtyPresets result;
@@ -1474,7 +1497,7 @@ PresetState discard_preset_changes()
     }
 }
 
-PresetState reset_project_presets()
+PresetState reset_project_presets(const UnselectedOptions* kept)
 {
     const std::lock_guard<std::mutex> engine_lock(engine().mutex);
     if (engine().bundle == nullptr) {
@@ -1483,8 +1506,14 @@ PresetState reset_project_presets()
     try {
         Slic3r::PresetBundle& bundle = *engine().bundle;
         follow_config(engine());
+        // GUI_App::check_and_keep_current_preset_changes() of Plater::new_project() with
+        // "Transfer", whose changes Plater::priv::reset(apply_presets_change) applies.
+        if (kept != nullptr) {
+            keep_dirty_preset_changes(bundle, *kept);
+        }
         //BBS: reset all project embedded presets
         bundle.reset_project_embedded_presets();
+        // apply_keeped_preset_modifications(), or load_current_presets()
         for (const PresetKind kind : {PresetKind::print, PresetKind::filament, PresetKind::printer}) {
             detail::reload_tab(kind);
         }
@@ -1950,7 +1979,8 @@ bool setup_changes_installation(const std::vector<std::string>& models, const st
     return vendors != old_vendors || enabled_filaments != old_filaments;
 }
 
-PresetState apply_setup(const std::vector<std::string>& models, const std::vector<std::string>& filaments, const bool keep_changes)
+PresetState apply_setup(const std::vector<std::string>& models, const std::vector<std::string>& filaments, const bool keep_changes,
+                        const UnselectedOptions& unselected)
 {
     const std::lock_guard<std::mutex> engine_lock(engine().mutex);
     if (engine().bundle == nullptr) {
@@ -1973,15 +2003,10 @@ PresetState apply_setup(const std::vector<std::string>& models, const std::vecto
         engine().config->set("firstguide", "finish", "1");
 
         // GUI_App::check_and_keep_current_preset_changes() of the wizard with
-        // "Keep": every tab caches its changes (Tab::cache_config_diff()).
+        // "Transfer": every tab caches the ticked changes (Tab::cache_config_diff()).
         std::vector<PresetKind> kept;
         if (keep_changes) {
-            for (const PresetKind kind : {PresetKind::print, PresetKind::filament, PresetKind::printer}) {
-                if (preset_collection(bundle, kind).current_is_dirty()) {
-                    detail::cache_preset_changes(kind);
-                    kept.push_back(kind);
-                }
-            }
+            kept = keep_dirty_preset_changes(bundle, unselected);
         }
 
         // GuideFrame::apply_config(): Orca's "custom" printers are considered first, then 3rd party.

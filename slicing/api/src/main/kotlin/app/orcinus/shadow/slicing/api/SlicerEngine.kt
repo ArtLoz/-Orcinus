@@ -30,6 +30,7 @@ import app.orcinus.shadow.core.model.DirtyPresetsOutcome
 import app.orcinus.shadow.core.model.EngineStatus
 import app.orcinus.shadow.core.model.ExtruderCopy
 import app.orcinus.shadow.core.model.ExtruderSyncOutcome
+import app.orcinus.shadow.core.model.FilamentColorCodesOutcome
 import app.orcinus.shadow.core.model.FilamentPresetsOutcome
 import app.orcinus.shadow.core.model.FilamentTemperatureWarning
 import app.orcinus.shadow.core.model.FlatteningPlanesOutcome
@@ -977,8 +978,15 @@ interface PresetManager {
      */
     suspend fun setExtruderAmsCount(extruder: Int, ams4: Int, ams1: Int): PresetsOutcome = presets()
 
-    /** A new project: the presets the project before brought go (reset_project_embedded_presets). */
-    suspend fun resetProjectPresets(): PresetsOutcome = presets()
+    /**
+     * A new project: the presets the project before brought go
+     * (reset_project_embedded_presets). With [kept], the Transfer of
+     * GUI_App::check_and_keep_current_preset_changes(): every preset with
+     * unsaved changes first keeps those whose box was ticked, all but the ids
+     * [kept] holds for its kind (get_selected_options(type)), and the presets
+     * left selected take them (apply_keeped_preset_modifications()).
+     */
+    suspend fun resetProjectPresets(kept: Map<PresetKind, List<String>>? = null): PresetsOutcome = presets()
 
     /**
      * GUI_App::update_saved_preset_from_current_preset(): a saved or new
@@ -1081,6 +1089,12 @@ interface PresetManager {
     suspend fun decomposeColor(slot: Int, target: String = "", preferredType: String = ""): ColorDecomposition? = null
 
     /**
+     * PlaterPresetComboBox's clr_picker: what FilamentPickerDialog offers for
+     * the filament at [index], Bambu Lab's official colours of its preset.
+     */
+    suspend fun filamentColorCodes(index: Int): FilamentColorCodesOutcome = FilamentColorCodesOutcome.Failure("The official colours are not supported")
+
+    /**
      * TextureImportDialog::apply_auto_standard_mix(): lookup_standard_recipe()
      * of each of [colors] in [mode] (CMYW or RYBW) for PLA Basic, null for a
      * colour without one; null when the engine cannot tell.
@@ -1102,9 +1116,16 @@ interface PresetManager {
     /**
      * The Setup Wizard's Finish: installs the printer models with the ids
      * [models], each with all its nozzle diameters, and the [filaments] in place
-     * of the installed ones, and selects the printer it added first.
+     * of the installed ones, and selects the printer it added first. With
+     * [keepChanges], the presets it leaves selected take the unsaved changes
+     * but for the ones left unticked, [unticked] by preset kind.
      */
-    suspend fun applySetup(models: List<String>, filaments: List<String>, keepChanges: Boolean = false): PresetsOutcome
+    suspend fun applySetup(
+        models: List<String>,
+        filaments: List<String>,
+        keepChanges: Boolean = false,
+        unticked: Map<PresetKind, List<String>> = emptyMap(),
+    ): PresetsOutcome
 
     /**
      * GuideFrame::apply_config()'s check_unsaved_preset_changes: the wizard

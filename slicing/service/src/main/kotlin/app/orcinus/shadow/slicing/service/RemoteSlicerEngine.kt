@@ -46,6 +46,7 @@ import app.orcinus.shadow.core.model.ExportedMesh
 import app.orcinus.shadow.core.model.ExtruderCopy
 import app.orcinus.shadow.core.model.ExtruderSyncOutcome
 import app.orcinus.shadow.core.model.FilamentPresetChoice
+import app.orcinus.shadow.core.model.FilamentColorCodesOutcome
 import app.orcinus.shadow.core.model.FilamentPresetsOutcome
 import app.orcinus.shadow.core.model.FilamentTemperatureWarning
 import app.orcinus.shadow.core.model.FlatteningPlanesOutcome
@@ -1397,7 +1398,10 @@ class RemoteSlicerEngine(
     override suspend fun setExtruderAmsCount(extruder: Int, ams4: Int, ams1: Int): PresetsOutcome =
         remote(PresetsOutcome::Failure) { setExtruderAmsCount(extruder, ams4, ams1).toPresetsOutcome() }
 
-    override suspend fun resetProjectPresets(): PresetsOutcome = remote(PresetsOutcome::Failure) { resetProjectPresets().toPresetsOutcome() }
+    override suspend fun resetProjectPresets(kept: Map<PresetKind, List<String>>?): PresetsOutcome = remote(PresetsOutcome::Failure) {
+        val unticked = kept.orEmpty().entries.flatMap { (kind, ids) -> ids.map { kind to it } }
+        resetProjectPresets(kept != null, unticked.map { it.first.name }.toTypedArray(), unticked.map { it.second }.toTypedArray()).toPresetsOutcome()
+    }
 
     override suspend fun updateSavedPresets() = remote({ }) { updateSavedPresets() }
 
@@ -1415,8 +1419,17 @@ class RemoteSlicerEngine(
     override suspend fun setupChangesInstallation(models: List<String>, filaments: List<String>): Boolean =
         remote({ false }) { setupChangesInstallation(models.toTypedArray(), filaments.toTypedArray()) }
 
-    override suspend fun applySetup(models: List<String>, filaments: List<String>, keepChanges: Boolean): PresetsOutcome =
-        remote(PresetsOutcome::Failure) { applySetup(models.toTypedArray(), filaments.toTypedArray(), keepChanges).toPresetsOutcome() }
+    override suspend fun applySetup(models: List<String>, filaments: List<String>, keepChanges: Boolean, unticked: Map<PresetKind, List<String>>): PresetsOutcome =
+        remote(PresetsOutcome::Failure) {
+            val changes = unticked.entries.flatMap { (kind, ids) -> ids.map { kind to it } }
+            applySetup(
+                models.toTypedArray(),
+                filaments.toTypedArray(),
+                keepChanges,
+                changes.map { it.first.name }.toTypedArray(),
+                changes.map { it.second }.toTypedArray(),
+            ).toPresetsOutcome()
+        }
 
     override suspend fun applyDefaultSetup(): PresetsOutcome = remote(PresetsOutcome::Failure) { applyDefaultSetup().toPresetsOutcome() }
 
@@ -1600,6 +1613,9 @@ class RemoteSlicerEngine(
 
     override suspend fun previewMixedFilament(mix: MixedFilament): MixedFilamentPreview? =
         remote({ null }) { previewMixedFilament(mix.toParcel())?.toPreview() }
+
+    override suspend fun filamentColorCodes(index: Int): FilamentColorCodesOutcome =
+        remote(FilamentColorCodesOutcome::Failure) { filamentColorCodes(index).toFilamentColorCodesOutcome() }
 
     override suspend fun decomposeColor(slot: Int, target: String, preferredType: String): ColorDecomposition? =
         remote({ null }) { decomposeColor(slot, target, preferredType)?.toDecomposition() }
