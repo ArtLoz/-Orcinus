@@ -5,14 +5,18 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,13 +27,19 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import app.orcinus.shadow.core.designsystem.component.OrcaButton
 import app.orcinus.shadow.core.designsystem.component.OrcaButtonSize
@@ -42,13 +52,20 @@ import app.orcinus.shadow.core.model.OrcaText
 import app.orcinus.shadow.core.model.PaintState
 import app.orcinus.shadow.core.model.PaintTool
 import app.orcinus.shadow.core.model.TextureBlend
+import app.orcinus.shadow.core.model.TextureCamera
+import app.orcinus.shadow.core.model.TextureImageAdjust
 import app.orcinus.shadow.core.model.TextureLayerSettings
 import app.orcinus.shadow.core.model.TextureLayerState
 import app.orcinus.shadow.core.model.TextureLibraryEntry
 import app.orcinus.shadow.core.model.TextureProjection
+import app.orcinus.shadow.core.model.TextureStackOptions
 import app.orcinus.shadow.core.model.TextureTileMethod
 import app.orcinus.shadow.core.ui.orca.orcaString
 import app.orcinus.shadow.core.ui.orca.orcaText
+import kotlin.math.ln
+import kotlin.math.max
+import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import app.orcinus.shadow.core.designsystem.R as DesignR
@@ -56,45 +73,93 @@ import app.orcinus.shadow.core.designsystem.R as DesignR
 /** What the texture displacement tool's window does with it (GLGizmoTextureDisplacement). */
 internal class TextureActions(
     /** The library sheet for the layer at a slot, -1 for a new layer, null to close it. */
-    val pick: (Int?) -> Unit,
-    val choose: (path: String) -> Unit,
+    val pick: (Int?) -> Unit = {},
+    val choose: (path: String) -> Unit = {},
     /** "Import": the document picker for an image. */
-    val import: () -> Unit,
-    val removeUserTexture: (path: String) -> Unit,
-    val select: (slot: Int) -> Unit,
-    val remove: (slot: Int) -> Unit,
-    val move: (slot: Int, up: Boolean) -> Unit,
+    val import: () -> Unit = {},
+    val removeUserTexture: (path: String) -> Unit = {},
+    val select: (slot: Int) -> Unit = {},
+    val remove: (slot: Int) -> Unit = {},
+    val move: (slot: Int, up: Boolean) -> Unit = { _, _ -> },
     /** A layer's settings, kept with the object once committed. */
-    val setLayer: (TextureLayerSettings, commit: Boolean) -> Unit,
+    val setLayer: (TextureLayerSettings, commit: Boolean) -> Unit = { _, _ -> },
     /** A slider let go: the layer's settings as they are now, kept with the object. */
-    val commitLayer: (slot: Int) -> Unit,
-    val setQuality: (refineMm: Double, budgetK: Int, commit: Boolean) -> Unit,
+    val commitLayer: (slot: Int) -> Unit = {},
+    val setQuality: (refineMm: Double, budgetK: Int, commit: Boolean) -> Unit = { _, _, _ -> },
     /** A quality slider let go: the quality as it is now, kept with the object. */
-    val commitQuality: () -> Unit,
-    val togglePreview: () -> Unit,
-    val bake: () -> Unit,
-    val stop: () -> Unit,
+    val commitQuality: () -> Unit = {},
+    val togglePreview: () -> Unit = {},
+    val bake: () -> Unit = {},
+    val stop: () -> Unit = {},
+    /** The header's Standard / Pro. */
+    val setPro: (Boolean) -> Unit = {},
+    /** "Select whole model" */
+    val selectWholeModel: () -> Unit = {},
+    /** Pro mode's "Result", kept with the object once committed. */
+    val setOptions: (TextureStackOptions, commit: Boolean) -> Unit = { _, _ -> },
+    val commitOptions: () -> Unit = {},
+    /** Pro mode's subdivision and remesh controls; the subdivision's preview follows them once committed. */
+    val setMesh: (TextureMeshControls, commit: Boolean) -> Unit = { _, _ -> },
+    val commitMesh: () -> Unit = {},
+    /** "Preview subdivision" / "Hide preview". */
+    val toggleSubdivision: () -> Unit = {},
+    val subdivide: () -> Unit = {},
+    val remesh: () -> Unit = {},
+    /** "Smooth baked mesh now" */
+    val smooth: () -> Unit = {},
+    /** The active layer's Mapping; "From view" captures the view of the camera as it is chosen. */
+    val setMapping: (TextureProjection, TextureCamera?) -> Unit = { _, _ -> },
+    /** "Capture current view" */
+    val captureView: (TextureCamera) -> Unit = {},
+    /** "Project only on visible", which paints what the camera sees once on. */
+    val setProjectOnlyVisible: (Boolean, TextureCamera?) -> Unit = { _, _ -> },
+    /** "Projection frame", its opacity, "Apply projection frame" and the frame's "Clear". */
+    val toggleFrame: () -> Unit = {},
+    val setFrame: (TextureProjectionFrame) -> Unit = {},
+    val applyFrame: (TextureCamera) -> Unit = {},
+    val clearFrame: () -> Unit = {},
+    /** The image-adjustment panel of a layer: opened, its sliders, Cancel and "Save as copy". */
+    val openAdjust: (slot: Int) -> Unit = {},
+    val setAdjust: (TextureImageAdjust, commit: Boolean) -> Unit = { _, _ -> },
+    val commitAdjust: () -> Unit = {},
+    val closeAdjust: () -> Unit = {},
+    val saveAdjust: () -> Unit = {},
 ) {
     companion object {
-        val NONE = TextureActions({}, {}, {}, {}, {}, {}, { _, _ -> }, { _, _ -> }, {}, { _, _, _ -> }, {}, {}, {}, {})
+        val NONE = TextureActions()
     }
 }
 
 /**
- * GLGizmoTextureDisplacement's window in Standard mode: whether the finger
+ * GLGizmoTextureDisplacement's window: Standard or Pro; whether the finger
  * paints the active layer or erases it, with the brush (circle or sphere),
- * faces or a connected area, and "Erase whole model"; the texture layers,
- * each with its texture, how far it is painted, Move up / Move down and
- * Remove, and "+ Add layer"; the active layer's settings; the "Normal" view;
- * the default pipeline's quality; and Bake with its progress and Stop.
- * Settings apply once a slider is let go, as the gizmo bakes them.
+ * faces or a connected area, "Select whole model" and "Erase whole model";
+ * the texture layers, each with its texture, how far it is painted, Move up /
+ * Move down and Remove, and "+ Add layer"; the active layer's settings with
+ * its mapping (the view projection and its frame) and "Adjust image"; the
+ * "Normal" view; in Pro mode the mesh preparation (Subdivision, Remeshing)
+ * and the stack's Result; the default pipeline's quality; and Bake with its
+ * progress, Stop and what it will make. Settings apply once a slider is let
+ * go, as the gizmo bakes them. [camera] is the 3D view's, which the view
+ * projection is seen from.
  */
 @Composable
-internal fun TextureDisplacementPanel(painting: PaintingMode, actions: TextureActions, paintingActions: PaintingActions) {
+internal fun TextureDisplacementPanel(
+    painting: PaintingMode,
+    actions: TextureActions,
+    paintingActions: PaintingActions,
+    camera: () -> TextureCamera? = { null },
+) {
     val texture = painting.texture ?: return
     val colors = OrcaTheme.colors
     val busy = texture.busy
     PaintingPanelFrame(orcaString("Texture displacement"), orcaString("Done"), paintingActions.close) {
+        // Standard / Pro is a mode, not an option.
+        PaintingChoices(
+            listOf(false to orcaString("Standard", "Mode"), true to orcaString("Pro")),
+            selected = texture.options.pro,
+            onSelect = { if (!busy) actions.setPro(it) },
+        )
         Heading(orcaString("Paint"))
         val active = texture.active
         if (active == null) {
@@ -132,13 +197,23 @@ internal fun TextureDisplacementPanel(painting: PaintingMode, actions: TextureAc
                 onChange = { paintingActions.setRadius(it.toDouble()) },
             )
         }
-        OrcaButton(
-            text = orcaString("Erase whole model"),
-            size = OrcaButtonSize.Compact,
-            style = OrcaButtonStyle.Regular,
-            enabled = !busy && active?.painted == true,
-            onClick = paintingActions.clear,
-        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Whole model: paint every face with the active layer, or clear its paint from all of them.
+            OrcaButton(
+                text = orcaString("Select whole model"),
+                size = OrcaButtonSize.Compact,
+                style = OrcaButtonStyle.Regular,
+                enabled = !busy && active != null,
+                onClick = actions.selectWholeModel,
+            )
+            OrcaButton(
+                text = orcaString("Erase whole model"),
+                size = OrcaButtonSize.Compact,
+                style = OrcaButtonStyle.Regular,
+                enabled = !busy && active?.painted == true,
+                onClick = paintingActions.clear,
+            )
+        }
 
         Heading(orcaString("Texture layers"))
         texture.layers.forEachIndexed { index, layer ->
@@ -158,7 +233,9 @@ internal fun TextureDisplacementPanel(painting: PaintingMode, actions: TextureAc
             enabled = !busy && texture.layers.size < MAX_LAYERS,
             onClick = { actions.pick(-1) },
         )
-        if (active != null) LayerSettings(active, base = texture.layers.firstOrNull()?.settings?.slot == active.settings.slot, enabled = !busy, actions = actions)
+        if (active != null) {
+            LayerSettings(texture, active, base = texture.layers.firstOrNull()?.settings?.slot == active.settings.slot, enabled = !busy, actions = actions, camera = camera)
+        }
 
         Heading(orcaString("View"))
         OrcaButton(
@@ -168,6 +245,8 @@ internal fun TextureDisplacementPanel(painting: PaintingMode, actions: TextureAc
             enabled = (!busy || texture.preview != null) && texture.painted,
             onClick = actions.togglePreview,
         )
+        // Mesh preparation: Pro only. Standard pins all of it and runs it from Bake.
+        if (texture.options.pro) MeshPreparation(texture, enabled = !busy, actions = actions)
         Quality(texture, enabled = !busy, actions = actions)
 
         val progress = texture.progress
@@ -206,6 +285,7 @@ internal fun TextureDisplacementPanel(painting: PaintingMode, actions: TextureAc
                 )
             }
         }
+        BakeNote(texture)
     }
     texture.picking?.let { slot -> TextureLibrarySheet(texture.library, slot, actions) }
 }
@@ -218,6 +298,11 @@ private fun Heading(text: String) {
         style = OrcaTheme.typography.head12,
         modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
     )
+}
+
+@Composable
+private fun Dimmed(text: String) {
+    Text(text, color = OrcaTheme.colors.textDimmed, style = OrcaTheme.typography.body12)
 }
 
 /** A layer of the stack: its texture, name and depth (or "not painted"), and its buttons; a tap makes it the one painted. */
@@ -274,18 +359,48 @@ private fun LayerRow(layer: TextureLayerState, active: Boolean, first: Boolean, 
     }
 }
 
-/** The active layer's card: how the texture is mapped and how far it moves the surface. */
+/** The active layer's card: how the texture is mapped and how far it moves the surface, and its image's adjustment. */
 @Composable
-private fun LayerSettings(layer: TextureLayerState, base: Boolean, enabled: Boolean, actions: TextureActions) {
+private fun LayerSettings(
+    texture: TextureToolMode,
+    layer: TextureLayerState,
+    base: Boolean,
+    enabled: Boolean,
+    actions: TextureActions,
+    camera: () -> TextureCamera?,
+) {
     val settings = layer.settings
     val set = { changed: TextureLayerSettings -> actions.setLayer(changed, false) }
     // A tap on a slider sets and lets go in one frame: what is kept is read from the state, not from this frame.
     val commit = { actions.commitLayer(settings.slot) }
     Heading(layerName(settings))
+    // "Adjust image": brightness, contrast, sharpness, blur and hue, shown on the image as they are set.
+    val adjusting = texture.adjusting?.takeIf { it.slot == settings.slot }
+    if (adjusting != null) {
+        ImageAdjustment(adjusting, hasColor = layer.hasColor, actions = actions)
+    } else {
+        OrcaButton(
+            text = orcaString("Adjust image"),
+            size = OrcaButtonSize.Compact,
+            style = OrcaButtonStyle.Regular,
+            enabled = enabled && layer.image != null,
+            onClick = { actions.openAdjust(settings.slot) },
+        )
+    }
     LayerSlider(orcaString("Depth"), settings.depth, 0.01..10.0, "%.3f mm", enabled, { set(settings.copy(depth = it)) }, commit)
-    LayerSlider(orcaString("Tile size"), settings.tileSize, 0.2..200.0, "%.2f mm", enabled, { set(settings.copy(tileSize = it)) }, commit)
+    // Mapped by the model's own UV layout there is no millimetre scale to set: the layout is the placement.
+    LayerSlider(
+        orcaString("Tile size"),
+        settings.tileSize,
+        0.2..200.0,
+        "%.2f mm",
+        enabled && settings.projection != TextureProjection.MODEL_UV,
+        { set(settings.copy(tileSize = it)) },
+        commit,
+    )
     LayerSlider(orcaString("Rotation"), settings.rotation, 0.0..360.0, "%.0f°", enabled, { set(settings.copy(rotation = it)) }, commit)
     LayerSlider(orcaString("Midlevel"), settings.midlevel, 0.0..10.0, "%.2f", enabled, { set(settings.copy(midlevel = it)) }, commit)
+    if (settings.midlevel > 0.0 && settings.depth > 1.0) Warning(orcaString("Deep inward displacement may self-intersect."))
     LayerSlider(orcaString("Smoothing"), settings.smoothing, 0.0..1.0, "%.2f", enabled, { set(settings.copy(smoothing = it)) }, commit)
     PaintingCheck(orcaString("Edge fade"), settings.edgeFade) { actions.setLayer(settings.copy(edgeFade = it), true) }
     if (settings.edgeFade) {
@@ -294,15 +409,20 @@ private fun LayerSettings(layer: TextureLayerState, base: Boolean, enabled: Bool
     }
     PaintingCheck(orcaString("Invert"), settings.invert) { actions.setLayer(settings.copy(invert = it), true) }
     Text(orcaString("Mapping", "Texture Displacement"), color = OrcaTheme.colors.textDimmed, style = OrcaTheme.typography.body12)
+    // One choice per TextureProjectionMethod, in the enum's order; only a model with a UV channel can be mapped by it.
     PaintingChoices(
-        listOf(
+        listOfNotNull(
             TextureProjection.TRIPLANAR to orcaString("Triplanar (blended)"),
             TextureProjection.CYLINDRICAL to orcaString("Cylindrical"),
             TextureProjection.SPHERICAL to orcaString("Spherical"),
+            TextureProjection.LSCM to orcaString("Unwrap (LSCM)"),
+            TextureProjection.VIEW_PROJECTED to orcaString("From view"),
+            (TextureProjection.MODEL_UV to orcaString("Model UV")).takeIf { texture.hasModelUv || settings.projection == TextureProjection.MODEL_UV },
         ),
         selected = settings.projection,
-        onSelect = { actions.setLayer(settings.copy(projection = it), true) },
+        onSelect = { if (enabled && it != settings.projection) actions.setMapping(it, camera()) },
     )
+    if (settings.projection == TextureProjection.VIEW_PROJECTED) ViewProjection(texture, settings, enabled, actions, camera)
     PaintingCheck(orcaString("Tile"), settings.tile) { actions.setLayer(settings.copy(tile = it), true) }
     if (settings.tile) {
         PaintingChoices(
@@ -329,6 +449,191 @@ private fun LayerSettings(layer: TextureLayerState, base: Boolean, enabled: Bool
     }
 }
 
+/**
+ * The "From view" mapping: "Capture current view", "Project only on
+ * visible", the projection frame with its opacity and "Apply projection
+ * frame", and the frame's placement with its "Clear".
+ */
+@Composable
+private fun ViewProjection(
+    texture: TextureToolMode,
+    settings: TextureLayerSettings,
+    enabled: Boolean,
+    actions: TextureActions,
+    camera: () -> TextureCamera?,
+) {
+    OrcaButton(
+        orcaString("Capture current view"),
+        size = OrcaButtonSize.Compact,
+        style = OrcaButtonStyle.Regular,
+        enabled = enabled,
+        onClick = { camera()?.let(actions.captureView) },
+    )
+    PaintingCheck(orcaString("Project only on visible"), texture.projectOnlyVisible) { if (enabled) actions.setProjectOnlyVisible(it, camera()) }
+    val frame = texture.frame
+    PaintingCheck(orcaString("Projection frame"), frame != null) { actions.toggleFrame() }
+    if (frame != null) {
+        PaintingSlider(
+            label = orcaString("Opacity"),
+            value = frame.opacity.toFloat(),
+            range = 20f..255f,
+            text = frame.opacity.toString(),
+            onChange = { actions.setFrame(frame.copy(opacity = it.roundToInt())) },
+        )
+        OrcaButton(
+            orcaString("Apply projection frame"),
+            size = OrcaButtonSize.Compact,
+            style = OrcaButtonStyle.Regular,
+            enabled = enabled && frame.rect != null,
+            onClick = { camera()?.let(actions.applyFrame) },
+        )
+    }
+    if (settings.viewProjective) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Dimmed(orcaString("Placed by projection frame."))
+            OrcaButton(orcaString("Clear"), size = OrcaButtonSize.Compact, style = OrcaButtonStyle.Regular, enabled = enabled, onClick = actions.clearFrame)
+        }
+    }
+}
+
+/**
+ * render_image_adjust_window(): the layer's image as the sliders adjust it,
+ * the sliders, and Cancel or "Save as copy". The model follows on release
+ * while its "Normal" view shows.
+ */
+@Composable
+private fun ImageAdjustment(adjusting: TextureImageAdjusting, hasColor: Boolean, actions: TextureActions) {
+    val adjust = adjusting.adjust
+    val set = { changed: TextureImageAdjust -> actions.setAdjust(changed, false) }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .border(1.dp, OrcaTheme.colors.border, OrcaTheme.shapes.control)
+            .padding(6.dp),
+    ) {
+        Text(orcaString("Adjust image"), color = OrcaTheme.colors.onCanvasPanel, style = OrcaTheme.typography.head12)
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Thumbnail(adjusting.image?.value, 160.dp, contentScale = ContentScale.Fit)
+        }
+        LayerSlider(orcaString("Brightness"), adjust.brightness, -1.0..1.0, "%.2f", true, { set(adjust.copy(brightness = it)) }, actions.commitAdjust)
+        LayerSlider(orcaString("Contrast"), adjust.contrast, -1.0..1.0, "%.2f", true, { set(adjust.copy(contrast = it)) }, actions.commitAdjust)
+        LayerSlider(orcaString("Sharpness"), adjust.sharpness, 0.0..1.0, "%.2f", true, { set(adjust.copy(sharpness = it)) }, actions.commitAdjust)
+        LayerSlider(orcaString("Blur"), adjust.blur, 0.0..1.0, "%.2f", true, { set(adjust.copy(blur = it)) }, actions.commitAdjust)
+        // Grey has no hue to turn: disabled with the reason given.
+        LayerSlider(orcaString("Hue"), adjust.hue, -180.0..180.0, "%.0f°", hasColor, { set(adjust.copy(hue = it)) }, actions.commitAdjust)
+        if (!hasColor) Dimmed(orcaString("This texture is grayscale, so it has no hue to shift."))
+        Dimmed(
+            orcaString(
+                "The model updates when you release a slider. Save as copy writes the adjusted image to your texture library and points this layer at it.",
+            ),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
+            OrcaButton(orcaString("Reset"), size = OrcaButtonSize.Compact, style = OrcaButtonStyle.Regular, onClick = { actions.setAdjust(TextureImageAdjust(), true) })
+            OrcaButton(orcaString("Cancel"), size = OrcaButtonSize.Compact, style = OrcaButtonStyle.Regular, onClick = actions.closeAdjust)
+            // Nothing to save until a slider has actually moved.
+            OrcaButton(orcaString("Save as copy"), size = OrcaButtonSize.Compact, enabled = !adjust.identity, onClick = actions.saveAdjust)
+        }
+    }
+}
+
+/**
+ * Pro mode's mesh preparation: Subdivision (the painted area only, following
+ * the texture's detail, or the whole model in steps) with its preview,
+ * Remeshing, and the stack's Result.
+ */
+@Composable
+private fun MeshPreparation(texture: TextureToolMode, enabled: Boolean, actions: TextureActions) {
+    val mesh = texture.mesh
+    val set = { changed: TextureMeshControls -> actions.setMesh(changed, false) }
+    Heading(orcaString("Subdivision"))
+    PaintingCheck(orcaString("Only painted area (adaptive)"), mesh.adaptive) { actions.setMesh(mesh.copy(adaptive = it), true) }
+    if (mesh.adaptive) {
+        PaintingCheck(orcaString("Follow texture detail"), mesh.feature) { actions.setMesh(mesh.copy(feature = it), true) }
+        // The edge-length target is a baseline in both modes.
+        LayerSlider(
+            orcaString(if (mesh.feature) "Max edge" else "Target edge"),
+            mesh.targetMm,
+            0.001..20.0,
+            "%.3f mm",
+            enabled,
+            { set(mesh.copy(targetMm = it)) },
+            actions.commitMesh,
+            log = true,
+        )
+        if (mesh.feature) {
+            LayerSlider(orcaString("Detail"), mesh.detailMm, 0.001..1.0, "%.3f mm", enabled, { set(mesh.copy(detailMm = it)) }, actions.commitMesh, log = true)
+            LayerSlider(orcaString("Min edge"), mesh.minEdgeMm, 0.001..20.0, "%.3f mm", enabled, { set(mesh.copy(minEdgeMm = it)) }, actions.commitMesh, log = true)
+        }
+        LayerSlider(orcaString("Edge detail"), mesh.borderMm, 0.0..5.0, "%.3f mm", enabled, { set(mesh.copy(borderMm = it)) }, actions.commitMesh)
+        Dimmed(orcaString("Triangle budget: set with Triangles, below."))
+        texture.subdivision?.triangles?.takeIf { it > 0 }?.let { triangles ->
+            Text(
+                orcaText(OrcaText("Preview: %1% triangle", listOf(triangles.toString()), msgidPlural = "Preview: %1% triangles", count = triangles.toLong())),
+                color = OrcaTheme.colors.onCanvasPanel,
+                style = OrcaTheme.typography.body12,
+            )
+        }
+    } else {
+        PaintingSlider(
+            label = orcaString("Steps"),
+            value = mesh.count.toFloat(),
+            range = 0f..5f,
+            text = mesh.count.toString(),
+            onChange = { set(mesh.copy(count = it.roundToInt())) },
+            enabled = enabled,
+            onFinished = actions.commitMesh,
+        )
+    }
+    // Subdivide is a no-op with nothing to commit: 0 uniform passes, or an adaptive target that is not set.
+    val ready = if (mesh.adaptive) mesh.targetMm > 0.0 else mesh.count >= 1
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OrcaButton(
+            text = orcaString(if (texture.subdivision != null) "Hide preview" else "Preview subdivision"),
+            size = OrcaButtonSize.Compact,
+            style = if (texture.subdivision != null) OrcaButtonStyle.Confirm else OrcaButtonStyle.Regular,
+            enabled = enabled,
+            onClick = actions.toggleSubdivision,
+        )
+        OrcaButton(orcaString("Subdivide"), size = OrcaButtonSize.Compact, style = OrcaButtonStyle.Regular, enabled = enabled && ready, onClick = actions.subdivide)
+    }
+
+    // Remesh: even out uneven triangle sizes.
+    Heading(orcaString("Remeshing"))
+    LayerSlider(orcaString("Target edge"), mesh.remeshEdgeMm, 0.1..20.0, "%.2f mm", enabled, { set(mesh.copy(remeshEdgeMm = it)) }, actions.commitMesh, log = true)
+    PaintingCheck(orcaString("Keep sharp edges"), mesh.keepSharpEdges) { actions.setMesh(mesh.copy(keepSharpEdges = it), true) }
+    LayerSlider("", mesh.sharpAngleDeg, 5.0..90.0, "%.0f°", enabled && mesh.keepSharpEdges, { set(mesh.copy(sharpAngleDeg = it)) }, actions.commitMesh)
+    OrcaButton(orcaString("Remesh"), size = OrcaButtonSize.Compact, style = OrcaButtonStyle.Regular, enabled = enabled, onClick = actions.remesh)
+
+    // Settings for the whole stack rather than one layer.
+    val options = texture.options
+    Heading(orcaString("Result"))
+    PaintingCheck(orcaString("Displace up to the border"), options.displaceBorder) { actions.setOptions(options.copy(displaceBorder = it), true) }
+    PaintingCheck(orcaString("Smooth result"), options.smoothEnabled) { actions.setOptions(options.copy(smoothEnabled = it), true) }
+    if (options.smoothEnabled) {
+        LayerSlider(
+            orcaString("Strength", "Texture Displacement"),
+            options.smoothStrength * 100.0,
+            1.0..100.0,
+            "%.0f %%",
+            enabled,
+            { actions.setOptions(options.copy(smoothStrength = (it / 100.0).coerceIn(0.01, 1.0)), false) },
+            actions.commitOptions,
+        )
+        PaintingSlider(
+            label = orcaString("Passes"),
+            value = options.smoothIterations.toFloat(),
+            range = 1f..10f,
+            text = options.smoothIterations.toString(),
+            onChange = { actions.setOptions(options.copy(smoothIterations = it.roundToInt()), false) },
+            enabled = enabled,
+            onFinished = actions.commitOptions,
+        )
+        PaintingCheck(orcaString("Ignore outer ring"), options.smoothSkipBorder) { actions.setOptions(options.copy(smoothSkipBorder = it), true) }
+        // For geometry already baked, where there is no displacement left to fold the smoothing into.
+        OrcaButton(orcaString("Smooth baked mesh now"), size = OrcaButtonSize.Compact, style = OrcaButtonStyle.Regular, enabled = enabled, onClick = actions.smooth)
+    }
+}
+
 @Composable
 private fun LayerSlider(
     label: String,
@@ -338,13 +643,18 @@ private fun LayerSlider(
     enabled: Boolean,
     onChange: (Double) -> Unit,
     onFinished: () -> Unit,
+    log: Boolean = false,
 ) {
+    // ImGuiSliderFlags_Logarithmic: both ends of a wide range stay usable.
+    val logarithmic = log && range.start > 0.0
+    val span = ln(range.endInclusive / range.start)
+    val position = if (logarithmic) (ln(value.coerceIn(range.start, range.endInclusive) / range.start) / span).toFloat() else value.toFloat()
     PaintingSlider(
         label = label,
-        value = value.toFloat(),
-        range = range.start.toFloat()..range.endInclusive.toFloat(),
+        value = position,
+        range = if (logarithmic) 0f..1f else range.start.toFloat()..range.endInclusive.toFloat(),
         text = String.format(textLocale(), format, value),
-        onChange = { onChange(it.toDouble()) },
+        onChange = { onChange(if (logarithmic) range.start * (range.endInclusive / range.start).pow(it.toDouble()) else it.toDouble()) },
         enabled = enabled,
         onFinished = onFinished,
     )
@@ -352,12 +662,28 @@ private fun LayerSlider(
 
 /**
  * "Quality": automatic, the resolution following the size of the model and
- * the budget left to the engine; else the resolution and the budget set.
+ * the budget left to the engine; else the resolution and the budget set. The
+ * classic pipeline sets the triangles the refinement may add instead. A
+ * budget clearly too small for the resolution over what is painted is told.
  */
 @Composable
 private fun Quality(texture: TextureToolMode, enabled: Boolean, actions: TextureActions) {
     val auto = texture.refineMm <= 0.0
     Heading(orcaString("Quality") + if (auto) " (" + orcaString("Auto") + ")" else "")
+    if (!texture.options.pipelineV2) {
+        val mesh = texture.mesh
+        LayerSlider(
+            orcaString("Triangles"),
+            mesh.budgetK.toDouble(),
+            10.0..2000.0,
+            "+%.0f k",
+            enabled,
+            { actions.setMesh(mesh.copy(budgetK = it.roundToInt()), false) },
+            actions.commitMesh,
+            log = true,
+        )
+        return
+    }
     PaintingCheck(orcaString("Auto"), auto) { on ->
         if (on) {
             actions.setQuality(0.0, -1, true)
@@ -372,12 +698,89 @@ private fun Quality(texture: TextureToolMode, enabled: Boolean, actions: Texture
         val budget = if (texture.budgetK < 0) texture.recommendedBudgetK else texture.budgetK
         LayerSlider(orcaString("Budget"), budget.toDouble(), 0.0..4000.0, "%.0f k", enabled, { actions.setQuality(texture.refineMm, it.toInt(), false) }, actions.commitQuality)
     }
+    // estimated_refined_triangles(): only when clearly over, as the estimate runs high.
+    val edge = if (auto) texture.recommendedRefineMm else texture.refineMm
+    val budget = (if (texture.budgetK < 0) texture.recommendedBudgetK else texture.budgetK).coerceAtLeast(0).toLong() * 1000
+    val needed = if (edge > 0.0) (4.0 * texture.paintedAreaMm2 / (edge * edge)).toLong() else 0L
+    if (budget > 0 && needed > budget * 5 / 4) {
+        Warning(
+            orcaText(
+                OrcaText(
+                    "Needs about %1% triangles, budget %2% - the bake will simplify back down and lose detail.",
+                    listOf(triangleCount(needed), triangleCount(budget)),
+                ),
+            ),
+        )
+    }
+}
+
+/** Thousands under a million: a 119 k budget shown as "0.1 M" says nothing. */
+private fun triangleCount(n: Long): String =
+    if (n >= 1_000_000) String.format(java.util.Locale.ROOT, "%.1f M", n / 1_000_000.0) else "${(n + 500) / 1000} k"
+
+/** What Bake will produce, and which layers it will skip. */
+@Composable
+private fun BakeNote(texture: TextureToolMode) {
+    val baseFacets = texture.baseTriangles.toLong()
+    val baseK = (baseFacets + 500) / 1000
+    val baseCount = if (baseK > 0) orcaText(OrcaText("%1% k", listOf(baseK.toString()))) else baseFacets.toString()
+    val baseN = if (baseK > 0) baseK * 1000 else baseFacets
+    val budgetK = texture.mesh.budgetK
+    var note = when {
+        texture.options.pipelineV2 -> orcaText(
+            OrcaText(
+                "Model: %1% triangle - the bake refines to the resolution above, up to its budget",
+                listOf(baseCount),
+                msgidPlural = "Model: %1% triangles - the bake refines to the resolution above, up to its budget",
+                count = baseN,
+            ),
+        )
+        texture.options.pro -> orcaText(
+            OrcaText(
+                "Bake moves existing vertices - the model stays at %1% triangle",
+                listOf(baseCount),
+                msgidPlural = "Bake moves existing vertices - the model stays at %1% triangles",
+                count = baseN,
+            ),
+        )
+        else -> orcaText(
+            OrcaText(
+                "Bake result up to ~%1% k triangle",
+                listOf((baseK + budgetK).toString()),
+                msgidPlural = "Bake result up to ~%1% k triangles",
+                count = (baseK + budgetK) * 1000,
+            ),
+        )
+    }
+    if (texture.painted) {
+        val skipped = texture.layers.filterNot(TextureLayerState::painted).map { layerName(it.settings) }
+        if (skipped.size > 2) {
+            note += ", " + orcaText(
+                OrcaText(
+                    "%1% layer not painted, skipped",
+                    listOf(skipped.size.toString()),
+                    msgidPlural = "%1% layers not painted, skipped",
+                    count = skipped.size.toLong(),
+                ),
+            )
+        } else if (skipped.isNotEmpty()) {
+            note += ", " + orcaText(
+                OrcaText(
+                    "%1% not painted, skipped",
+                    listOf(skipped.joinToString(", ")),
+                    msgidPlural = "%1% not painted, skipped",
+                    count = skipped.size.toLong(),
+                ),
+            )
+        }
+    }
+    Dimmed(note)
 }
 
 /**
  * render_texture_library_popup(): the shipped textures and the user's own
  * ("My textures"), each by its picture, with "Import" for an image of one's
- * own and a long-press removing one of the user's.
+ * own and "Remove" under each of the user's.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -428,9 +831,66 @@ private fun TextureLibrarySheet(library: List<TextureLibraryEntry>, slot: Int, a
     }
 }
 
+/**
+ * TextureProjectorFrame: a see-through window over the 3D view showing the
+ * active layer's texture, dragged by its body and sized by its corner. Opened
+ * centred over the view at about half its size; its rectangle is in the
+ * view's pixels, which is where "Apply projection frame" projects through.
+ */
+@Composable
+internal fun BoxScope.TextureProjectionFrameOverlay(frame: TextureProjectionFrame, image: String?, onChange: (TextureProjectionFrame) -> Unit) {
+    val density = LocalDensity.current
+    val current by rememberUpdatedState(frame)
+    val change by rememberUpdatedState(onChange)
+    Box(
+        Modifier
+            .matchParentSize()
+            .onSizeChanged { size ->
+                if (current.rect == null && size.width > 0 && size.height > 0) {
+                    val width = max(160.0, size.width / 2.0)
+                    val height = max(160.0, size.height / 2.0)
+                    change(current.copy(rect = listOf((size.width - width) / 2.0, (size.height - height) / 2.0, width, height)))
+                }
+            },
+    ) {
+        val rect = frame.rect ?: return@Box
+        val (x, y, w, h) = rect
+        val handle = with(density) { 28.dp.toPx() }
+        Box(
+            Modifier
+                .offset { IntOffset(x.roundToInt(), y.roundToInt()) }
+                .size(with(density) { w.toFloat().toDp() }, with(density) { h.toFloat().toDp() })
+                .border(2.dp, OrcaTheme.colors.accent)
+                .pointerInput(Unit) {
+                    detectDragGestures { pointer, drag ->
+                        pointer.consume()
+                        val shown = current.rect ?: return@detectDragGestures
+                        change(current.copy(rect = listOf(shown[0] + drag.x, shown[1] + drag.y, shown[2], shown[3])))
+                    }
+                },
+        ) {
+            Thumbnail(image, Dp.Unspecified, Modifier.matchParentSize().alpha(frame.opacity / 255f), contentScale = ContentScale.FillBounds)
+            // The corner the frame is sized by.
+            Box(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .size(with(density) { handle.toDp() })
+                    .background(OrcaTheme.colors.accent)
+                    .pointerInput(Unit) {
+                        detectDragGestures { pointer, drag ->
+                            pointer.consume()
+                            val shown = current.rect ?: return@detectDragGestures
+                            change(current.copy(rect = listOf(shown[0], shown[1], max(handle * 2.0, shown[2] + drag.x), max(handle * 2.0, shown[3] + drag.y))))
+                        }
+                    },
+            )
+        }
+    }
+}
+
 /** A texture's picture, read in the background and scaled down to the thumbnail's size. */
 @Composable
-private fun Thumbnail(path: String?, size: Dp, modifier: Modifier = Modifier) {
+private fun Thumbnail(path: String?, size: Dp, modifier: Modifier = Modifier, contentScale: ContentScale = ContentScale.Crop) {
     val image by produceState<ImageBitmap?>(null, path) {
         value = path?.let { file ->
             withContext(Dispatchers.IO) {
@@ -444,12 +904,9 @@ private fun Thumbnail(path: String?, size: Dp, modifier: Modifier = Modifier) {
             }
         }
     }
-    Box(
-        modifier
-            .size(size)
-            .background(OrcaTheme.colors.border, OrcaTheme.shapes.control),
-    ) {
-        image?.let { Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(size)) }
+    val sized = if (size == Dp.Unspecified) modifier else modifier.size(size)
+    Box(sized.background(OrcaTheme.colors.border, OrcaTheme.shapes.control)) {
+        image?.let { Image(it, contentDescription = null, contentScale = contentScale, modifier = Modifier.fillMaxSize()) }
     }
 }
 

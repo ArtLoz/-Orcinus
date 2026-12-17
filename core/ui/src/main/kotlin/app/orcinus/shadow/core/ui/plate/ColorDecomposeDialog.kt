@@ -8,12 +8,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -127,7 +129,8 @@ fun ColorDecomposeDialog(
                 }
                 if (ColorDecomposeMode.CMYW in visible || ColorDecomposeMode.RYBW in visible) {
                     ModeColumn(orcaString("Standard Mode")) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        // The two cards side by side while they fit, the second under the first on a narrow screen.
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             ModeCard(current, ColorDecomposeMode.CMYW, "CMYW") { state = current.select(it) }
                             ModeCard(current, ColorDecomposeMode.RYBW, "RYBW") { state = current.select(it) }
                         }
@@ -227,6 +230,8 @@ private fun ModeCard(state: ColorDecomposeDialogState, mode: ColorDecomposeMode,
     Column(
         Modifier
             .widthIn(min = 128.dp)
+            // As wide as its swatches: the divider under the title fills the card, not the row.
+            .width(IntrinsicSize.Max)
             .background(colors.buttonBackground, shape)
             .border(if (selected) 2.dp else 1.dp, if (selected) colors.accent else colors.border, shape)
             .clickable(role = Role.RadioButton) { onSelect(mode) }

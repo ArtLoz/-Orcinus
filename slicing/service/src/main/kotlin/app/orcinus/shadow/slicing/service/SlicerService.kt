@@ -772,14 +772,15 @@ abstract class SlicerService<E> : Service()
             profiles: ProfilesParcel,
             prefix: String,
             progress: IModelLoadProgress?,
+            job: TextureJobParcel,
         ): TextureDisplacementPreviewParcel = runBlocking {
-            engine.previewTextureDisplacement(arrayOf(plateObject).toPlacedModels().first(), profiles.toProfiles(), ScenePath(prefix)) { percent ->
+            engine.previewTextureDisplacement(arrayOf(plateObject).toPlacedModels().first(), profiles.toProfiles(), ScenePath(prefix), { percent ->
                 try {
                     progress?.onProgress(percent, "")
                 } catch (_: RemoteException) {
                     // The app is gone, and its tool with it.
                 }
-            }
+            }, job.toJob())
         }.toParcel()
 
         override fun bakeTextureDisplacement(
@@ -788,14 +789,15 @@ abstract class SlicerService<E> : Service()
             profiles: ProfilesParcel,
             prefix: String,
             progress: IModelLoadProgress?,
+            job: TextureJobParcel,
         ): ModelLoadParcel = runBlocking {
-            engine.bakeTextureDisplacement(plate.toPlacedModels(), index, profiles.toProfiles(), ScenePath(prefix)) { percent ->
+            engine.bakeTextureDisplacement(plate.toPlacedModels(), index, profiles.toProfiles(), ScenePath(prefix), { percent ->
                 try {
                     progress?.onProgress(percent, "")
                 } catch (_: RemoteException) {
                     // The app is gone, and its tool with it.
                 }
-            }
+            }, job.toJob())
         }.toParcel()
 
         override fun cancelTextureDisplacement() = engine.cancelTextureDisplacement()

@@ -7,6 +7,7 @@ import app.orcinus.shadow.core.model.SlicingProfileSelection
 import app.orcinus.shadow.core.model.TextureDisplacementOutcome
 import app.orcinus.shadow.core.model.TextureDisplacementPreviewOutcome
 import app.orcinus.shadow.core.model.TextureImportOutcome
+import app.orcinus.shadow.core.model.TextureJob
 import app.orcinus.shadow.core.model.TextureLayerEdit
 import app.orcinus.shadow.core.model.TextureLibraryEntry
 
@@ -30,19 +31,23 @@ interface TextureDisplacementEditor {
 
     /**
      * The "Normal" view: every painted model part of [plateObject] displaced as
-     * Bake would; [progress] is told the percentage done, on any thread.
+     * Bake would; [progress] is told the percentage done, on any thread. A
+     * subdivision [job] previews the first model part subdivided as Subdivide
+     * would, an image adjustment the adjusted picture of its layer.
      */
     suspend fun previewTextureDisplacement(
         plateObject: PlacedModel,
         profiles: SlicingProfileSelection,
         prefix: ScenePath,
         progress: (percent: Int) -> Unit = {},
+        job: TextureJob = TextureJob.Bake(),
     ): TextureDisplacementPreviewOutcome
 
     /**
      * Bake: the painted parts of the object at [index] of [plate] displaced into
      * real geometry, written as a load writes objects; a cancelled bake answers
-     * ModelLoadOutcome.Cancelled.
+     * ModelLoadOutcome.Cancelled. Pro mode's Remesh, Subdivide and Smooth [job]s
+     * replace the parts' meshes as their buttons do, keeping the paint.
      */
     suspend fun bakeTextureDisplacement(
         plate: List<PlacedModel>,
@@ -50,6 +55,7 @@ interface TextureDisplacementEditor {
         profiles: SlicingProfileSelection,
         prefix: ScenePath,
         progress: (percent: Int) -> Unit = {},
+        job: TextureJob = TextureJob.Bake(),
     ): ModelLoadOutcome
 
     /** The preview or bake that runs stops at its next check; it returns at once, from any thread. */

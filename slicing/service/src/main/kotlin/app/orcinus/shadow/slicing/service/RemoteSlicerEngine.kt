@@ -144,6 +144,7 @@ import app.orcinus.shadow.core.model.TextureDisplacementOutcome
 import app.orcinus.shadow.core.model.TextureDisplacementPreviewOutcome
 import app.orcinus.shadow.core.model.TextureImportChoice
 import app.orcinus.shadow.core.model.TextureImportOutcome
+import app.orcinus.shadow.core.model.TextureJob
 import app.orcinus.shadow.core.model.TextureLayerEdit
 import app.orcinus.shadow.core.model.TextureLibraryEntry
 import app.orcinus.shadow.core.model.TexturePaintingOutcome
@@ -904,6 +905,7 @@ class RemoteSlicerEngine(
         profiles: SlicingProfileSelection,
         prefix: ScenePath,
         progress: (percent: Int) -> Unit,
+        job: TextureJob,
     ): TextureDisplacementPreviewOutcome {
         // One-way calls may arrive after the preview answered; those are dropped.
         val running = Any()
@@ -915,7 +917,7 @@ class RemoteSlicerEngine(
         }
         return try {
             remote({ TextureDisplacementPreviewOutcome.Failure(it) }) {
-                previewTextureDisplacement(listOf(plateObject).toParcels().first(), profiles.toParcel(), prefix.value, listener)
+                previewTextureDisplacement(listOf(plateObject).toParcels().first(), profiles.toParcel(), prefix.value, listener, job.toParcel())
                     .toTextureDisplacementPreviewOutcome()
             }
         } finally {
@@ -929,6 +931,7 @@ class RemoteSlicerEngine(
         profiles: SlicingProfileSelection,
         prefix: ScenePath,
         progress: (percent: Int) -> Unit,
+        job: TextureJob,
     ): ModelLoadOutcome {
         // One-way calls may arrive after the bake answered; those are dropped.
         val running = Any()
@@ -940,7 +943,7 @@ class RemoteSlicerEngine(
         }
         return try {
             remote({ ModelLoadOutcome.Failure(it) }) {
-                bakeTextureDisplacement(plate.toParcels(), index, profiles.toParcel(), prefix.value, listener).toModelLoadOutcome()
+                bakeTextureDisplacement(plate.toParcels(), index, profiles.toParcel(), prefix.value, listener, job.toParcel()).toModelLoadOutcome()
             }
         } finally {
             synchronized(running) { open = false }

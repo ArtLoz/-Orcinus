@@ -11,6 +11,7 @@ import app.orcinus.shadow.core.model.ScenePath
 import app.orcinus.shadow.core.model.TextureDisplacementOutcome
 import app.orcinus.shadow.core.model.TextureDisplacementPreviewOutcome
 import app.orcinus.shadow.core.model.TextureImportOutcome
+import app.orcinus.shadow.core.model.TextureJob
 import app.orcinus.shadow.core.model.TextureLayerEdit
 import app.orcinus.shadow.core.model.TextureLibraryEntry
 import app.orcinus.shadow.core.model.mesh
@@ -47,9 +48,11 @@ class TextureDisplacementUseCase(
 
     /**
      * The [edit] of the stack of the object [mesh] names: the object keeps the
-     * painted files it leaves (one step of Undo, as the gizmo's TakeSnapshot).
+     * painted files it leaves (one step of Undo, as the gizmo's TakeSnapshot,
+     * unless not [record]ed, as store_panel_state() writes the panel's place
+     * without one); what it told is shown.
      */
-    suspend fun edit(mesh: ScenePath, edit: TextureLayerEdit): TextureDisplacementOutcome {
+    suspend fun edit(mesh: ScenePath, edit: TextureLayerEdit, record: Boolean = true): TextureDisplacementOutcome {
         val state = repository.state.value
         val target = state.objects.firstOrNull { it.mesh == mesh } ?: return TextureDisplacementOutcome.Failure("The object is not on the plate")
         val profiles = state.profiles ?: return TextureDisplacementOutcome.Failure("No printer is set up")
@@ -59,35 +62,41 @@ class TextureDisplacementUseCase(
             val now = current.objects.firstOrNull { it.mesh == mesh } ?: return@update current
             val parts = now.parts.mapIndexed { index, part -> outcome.state.partFacets.getOrNull(index)?.let { part.copy(painted = it) } ?: part }
             val edited = now.withPainted(outcome.state.facets, now.paintedMeshes).withParts(parts)
-            if (edited == now) {
-                current
-            } else {
-                current.recorded(gizmoAction = true).copy(objects = current.objects.map { if (it.mesh == mesh) edited else it }, result = null)
+            val informed = current.copy(plateNotices = current.plateNotices + outcome.state.notices)
+            when {
+                edited == now -> informed
+                record -> informed.recorded(gizmoAction = true).copy(objects = current.objects.map { if (it.mesh == mesh) edited else it }, result = null)
+                else -> informed.copy(objects = current.objects.map { if (it.mesh == mesh) edited else it }, result = null)
             }
         }
         return outcome
     }
 
-    /** The "Normal" view of the object [mesh] names; [progress] is told the percentage done. */
-    suspend fun preview(mesh: ScenePath, progress: (Int) -> Unit = {}): TextureDisplacementPreviewOutcome {
+    /**
+     * The "Normal" view of the object [mesh] names, or what a subdivision
+     * [job] would make of it, or an image adjustment's picture; [progress] is
+     * told the percentage done.
+     */
+    suspend fun preview(mesh: ScenePath, progress: (Int) -> Unit = {}, job: TextureJob = TextureJob.Bake()): TextureDisplacementPreviewOutcome {
         val state = repository.state.value
         val target = state.objects.firstOrNull { it.mesh == mesh } ?: return TextureDisplacementPreviewOutcome.Failure("The object is not on the plate")
         val profiles = state.profiles ?: return TextureDisplacementPreviewOutcome.Failure("No printer is set up")
-        return editor.previewTextureDisplacement(target.placed(), profiles, sceneFiles.newPaintedMeshes(), progress)
+        return editor.previewTextureDisplacement(target.placed(), profiles, sceneFiles.newPaintedMeshes(), progress, job)
     }
 
     /**
      * Bake: the object [mesh] names takes the relief, as one step of Undo
      * ("Bake texture displacement"); answers the mesh of the object afterwards,
-     * null when nothing changed. The notices it left are shown.
+     * null when nothing changed. The notices it left are shown. Pro mode's
+     * Remesh, Subdivide and Smooth [job]s replace its meshes the same way.
      */
-    suspend fun bake(mesh: ScenePath, progress: (Int) -> Unit = {}): ScenePath? {
+    suspend fun bake(mesh: ScenePath, progress: (Int) -> Unit = {}, job: TextureJob = TextureJob.Bake()): ScenePath? {
         val state = repository.state.value
         val index = state.objects.indexOfFirst { it.mesh == mesh }
         val profiles = state.profiles ?: return null
         if (index < 0) return null
         val prefix = sceneFiles.newImportPrefix()
-        val outcome = editor.bakeTextureDisplacement(state.objects.map { it.placed() }, index, profiles, prefix, progress)
+        val outcome = editor.bakeTextureDisplacement(state.objects.map { it.placed() }, index, profiles, prefix, progress, job)
         if (outcome !is ModelLoadOutcome.Success || outcome.objects.isEmpty()) sceneFiles.deleteImport(prefix)
         var baked: ScenePath? = null
         repository.update { current ->

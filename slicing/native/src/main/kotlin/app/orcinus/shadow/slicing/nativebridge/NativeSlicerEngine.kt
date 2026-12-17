@@ -230,7 +230,9 @@ import app.orcinus.shadow.core.model.TextureFilamentEntry
 import app.orcinus.shadow.core.model.TextureFilamentKind
 import app.orcinus.shadow.core.model.TextureImportChoice
 import app.orcinus.shadow.core.model.TextureImportOutcome
+import app.orcinus.shadow.core.model.TextureImageAdjust
 import app.orcinus.shadow.core.model.TextureImportQuestion
+import app.orcinus.shadow.core.model.TextureJob
 import app.orcinus.shadow.core.model.TextureLayerEdit
 import app.orcinus.shadow.core.model.TextureLayerSettings
 import app.orcinus.shadow.core.model.TextureLayerState
@@ -238,6 +240,7 @@ import app.orcinus.shadow.core.model.TextureLibraryEntry
 import app.orcinus.shadow.core.model.TexturePaintingOutcome
 import app.orcinus.shadow.core.model.TexturePaintingRequest
 import app.orcinus.shadow.core.model.TextureProjection
+import app.orcinus.shadow.core.model.TextureStackOptions
 import app.orcinus.shadow.core.model.TextureTileMethod
 import app.orcinus.shadow.core.model.ThumbnailImage
 import app.orcinus.shadow.core.model.ThumbnailSize
@@ -1219,6 +1222,7 @@ class NativeSlicerEngine(context: Context) :
         profiles: SlicingProfileSelection,
         prefix: ScenePath,
         progress: (percent: Int) -> Unit,
+        job: TextureJob,
     ): TextureDisplacementPreviewOutcome = withContext(Dispatchers.IO) {
         val engineStatus = status()
         if (!engineStatus.ready) return@withContext TextureDisplacementPreviewOutcome.Failure(engineStatus.message ?: "OrcaSlicer engine is not ready")
@@ -1233,12 +1237,18 @@ class NativeSlicerEngine(context: Context) :
                 progress(percent)
                 true
             },
+            job = job.toNative(),
         )
         when {
             preview.status != NativeSceneStatus.SUCCESS ->
                 TextureDisplacementPreviewOutcome.Failure(preview.message.ifBlank { "OrcaSlicer could not preview the texture displacement" })
             preview.cancelled -> TextureDisplacementPreviewOutcome.Cancelled
-            else -> TextureDisplacementPreviewOutcome.Success(preview.meshes.map(::ScenePath), preview.volumes.toList())
+            else -> TextureDisplacementPreviewOutcome.Success(
+                meshes = preview.meshes.map(::ScenePath),
+                volumes = preview.volumes.toList(),
+                triangles = preview.triangles,
+                image = preview.image.takeIf(String::isNotEmpty)?.let(::ScenePath),
+            )
         }
     }
 
@@ -1248,6 +1258,7 @@ class NativeSlicerEngine(context: Context) :
         profiles: SlicingProfileSelection,
         prefix: ScenePath,
         progress: (percent: Int) -> Unit,
+        job: TextureJob,
     ): ModelLoadOutcome = withContext(Dispatchers.IO) {
         val engineStatus = status()
         if (!engineStatus.ready) return@withContext ModelLoadOutcome.Failure(engineStatus.message ?: "OrcaSlicer engine is not ready")
@@ -1263,6 +1274,7 @@ class NativeSlicerEngine(context: Context) :
                 progress(percent)
                 true
             },
+            job = job.toNative(),
         ).toOutcome()
     }
 
@@ -1307,6 +1319,11 @@ class NativeSlicerEngine(context: Context) :
                     baseTriangles = baseTriangles,
                     facets = PaintedFacets(facets),
                     partFacets = partFacets.map(::PaintedFacets),
+                    options = options.toOptions(),
+                    meanEdgeMm = meanEdgeMm,
+                    paintedAreaMm2 = paintedAreaMm2,
+                    hasModelUv = hasModelUv,
+                    notices = notices.map { it.toDialog() },
                 ),
             )
         }
@@ -1319,6 +1336,22 @@ class NativeSlicerEngine(context: Context) :
         is TextureLayerEdit.SetSettings ->
             NativeTextureLayerEdit(NativeTextureLayerEdit.SET_SETTINGS, slot = settings.slot, settings = settings.toNative())
         is TextureLayerEdit.SetQuality -> NativeTextureLayerEdit(NativeTextureLayerEdit.SET_QUALITY, refineMm = refineMm, budgetK = budgetK)
+        is TextureLayerEdit.SetOptions -> NativeTextureLayerEdit(NativeTextureLayerEdit.SET_OPTIONS, options = options.toNative())
+        is TextureLayerEdit.SelectWholeModel -> NativeTextureLayerEdit(NativeTextureLayerEdit.SELECT_WHOLE_MODEL, slot = slot)
+        is TextureLayerEdit.ProjectView -> NativeTextureLayerEdit(
+            NativeTextureLayerEdit.PROJECT_VIEW,
+            slot = slot,
+            settings = settings?.toNative(),
+            viewMatrix = camera.view.toDoubleArray(),
+            projectionMatrix = camera.projection.toDoubleArray(),
+            viewport = camera.viewport.toDoubleArray(),
+            frameRect = frameRect?.toDoubleArray() ?: DoubleArray(0),
+            capture = capture,
+            visibleOnly = visibleOnly,
+            frame = frameRect != null,
+            instance = instance,
+        )
+        is TextureLayerEdit.AdjustImage -> NativeTextureLayerEdit(NativeTextureLayerEdit.ADJUST_IMAGE, slot = slot, adjust = adjust.toNative())
     }
 
     private suspend fun layerEditing(call: () -> NativeLayerEditing): LayerEditingOutcome = withContext(Dispatchers.IO) {
@@ -4004,6 +4037,7 @@ private fun TextureLayerSettings.toNative() = NativeTextureLayerSettings(
     tileMethod = tileMethod.ordinal,
     projection = projection.ordinal,
     blend = blend.ordinal,
+    viewProjective = viewProjective,
 )
 
 private fun NativeTextureLayerSettings.toSettings() = TextureLayerSettings(
@@ -4021,7 +4055,51 @@ private fun NativeTextureLayerSettings.toSettings() = TextureLayerSettings(
     tileMethod = TextureTileMethod.entries.getOrElse(tileMethod) { TextureTileMethod.REPEAT },
     projection = TextureProjection.entries.getOrElse(projection) { TextureProjection.TRIPLANAR },
     blend = TextureBlend.entries.getOrElse(blend) { TextureBlend.ADD },
+    viewProjective = viewProjective,
 )
+
+private fun TextureStackOptions.toNative() = NativeTextureStackOptions(
+    displaceBorder = displaceBorder,
+    smoothEnabled = smoothEnabled,
+    smoothStrength = smoothStrength,
+    smoothIterations = smoothIterations,
+    smoothSkipBorder = smoothSkipBorder,
+    pipelineV2 = pipelineV2,
+    panelMode = panelMode,
+    activeSlot = activeSlot,
+)
+
+private fun NativeTextureStackOptions.toOptions() = TextureStackOptions(
+    displaceBorder = displaceBorder,
+    smoothEnabled = smoothEnabled,
+    smoothStrength = smoothStrength,
+    smoothIterations = smoothIterations,
+    smoothSkipBorder = smoothSkipBorder,
+    pipelineV2 = pipelineV2,
+    panelMode = panelMode,
+    activeSlot = activeSlot,
+)
+
+/** TextureImageAdjust as the bridge takes it: brightness, contrast, sharpness, blur, hue. */
+private fun TextureImageAdjust.toNative() = doubleArrayOf(brightness, contrast, sharpness, blur, hue)
+
+/** TextureJob as the bridge takes it (TextureJobKind). */
+private fun TextureJob.toNative(): NativeTextureJob = when (this) {
+    is TextureJob.Bake -> NativeTextureJob(NativeTextureJob.BAKE, adjustSlot = adjustSlot, adjust = adjust.toNative())
+    is TextureJob.Remesh -> NativeTextureJob(NativeTextureJob.REMESH, remeshEdgeMm = edgeMm, remeshSharpDeg = sharpDeg)
+    is TextureJob.Subdivide -> NativeTextureJob(NativeTextureJob.SUBDIVIDE, subdivideCount = count)
+    is TextureJob.SubdivideAdaptive -> NativeTextureJob(
+        NativeTextureJob.SUBDIVIDE_ADAPTIVE,
+        subdivTargetMm = targetMm,
+        subdivDetailMm = detailMm,
+        subdivMinEdgeMm = minEdgeMm,
+        subdivBorderMm = borderMm,
+        subdivFeature = feature,
+        subdivBudgetK = budgetK,
+    )
+    TextureJob.Smooth -> NativeTextureJob(NativeTextureJob.SMOOTH)
+    is TextureJob.AdjustImage -> NativeTextureJob(NativeTextureJob.ADJUST_IMAGE, adjustSlot = slot, adjust = adjust.toNative())
+}
 
 private fun NativeTextureLibraryEntry.toEntry() = TextureLibraryEntry(name, path, user)
 

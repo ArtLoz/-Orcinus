@@ -10304,6 +10304,98 @@ TEST_CASE("Texture displacement paints a layer onto the cube's top and bakes it 
     CHECK(orca::edit_texture_displacement(after, remove, profiles, output_path("texture-remove")).layers.empty());
 }
 
+TEST_CASE("Texture displacement's Pro mode subdivides the cube and a layer's image is adjusted into a copy", "[Adapter][TextureDisplacement]")
+{
+    require_engine();
+    const orca::ProfileSelection profiles = k2_plus_profiles();
+    const orca::ModelInspection cube = orca::inspect_model({}, profiles, output_path("texture-pro-cube.mesh"), {});
+    REQUIRE(cube.status == orca::SceneStatus::success);
+    std::vector<orca::PlateObject> plate = plate_of({}, matrix_of(cube));
+
+    orca::TextureLayerEdit add;
+    add.kind = orca::TextureLayerEditKind::add;
+    const orca::TextureDisplacementState added = orca::edit_texture_displacement(plate.front(), add, profiles, output_path("texture-pro-add"));
+    INFO(added.message);
+    REQUIRE(added.layers.size() == 1);
+    CHECK(added.base_triangles == 12);
+    CHECK(added.mean_edge_mm > 0.0);
+    CHECK(added.options.panel_mode == 0);
+    plate.front().painted = added.facets;
+
+    // store_panel_state(): Pro keeps its Result; Standard pins it (apply_standard_mode_presets()).
+    orca::TextureLayerEdit pro;
+    pro.kind = orca::TextureLayerEditKind::set_options;
+    pro.options.panel_mode = 1;
+    pro.options.displace_border = false;
+    pro.options.smooth_enabled = true;
+    const orca::TextureDisplacementState in_pro = orca::edit_texture_displacement(plate.front(), pro, profiles, output_path("texture-pro-mode"));
+    CHECK(in_pro.options.panel_mode == 1);
+    CHECK_FALSE(in_pro.options.displace_border);
+    CHECK(in_pro.options.smooth_enabled);
+    orca::TextureLayerEdit standard = pro;
+    standard.options.panel_mode = 0;
+    const orca::TextureDisplacementState in_standard = orca::edit_texture_displacement(plate.front(), standard, profiles, output_path("texture-pro-standard"));
+    CHECK(in_standard.options.panel_mode == 0);
+    CHECK(in_standard.options.displace_border);
+    CHECK_FALSE(in_standard.options.smooth_enabled);
+
+    // select_whole_model(): every face painted with the layer.
+    orca::TextureLayerEdit whole;
+    whole.kind = orca::TextureLayerEditKind::select_whole_model;
+    whole.slot = 0;
+    const orca::TextureDisplacementState selected = orca::edit_texture_displacement(plate.front(), whole, profiles, output_path("texture-pro-whole"));
+    REQUIRE(selected.layers.size() == 1);
+    CHECK(selected.layers.front().painted);
+    CHECK(selected.painted_area_mm2 > 0.0);
+    plate.front().painted = selected.facets;
+
+    // rebuild_subdivide_preview(): one uniform step splits each triangle into four.
+    orca::TextureJob step;
+    step.kind = orca::TextureJobKind::subdivide;
+    step.subdivide_count = 1;
+    const orca::TextureDisplacementPreview previewed = orca::preview_texture_displacement(plate.front(), profiles, output_path("texture-pro-preview"), nullptr, nullptr, step);
+    INFO(previewed.message);
+    REQUIRE(previewed.status == orca::SceneStatus::success);
+    REQUIRE(previewed.meshes.size() == 1);
+    CHECK(previewed.triangles == 48);
+
+    // subdivide_model(): the object takes the subdivided mesh; the texture paint, which has no remap, goes.
+    const orca::ImportedModels subdivided = orca::bake_texture_displacement(plate, 0, profiles, import_prefix("texture-pro-subdivided"), nullptr, nullptr, step);
+    INFO(subdivided.message);
+    REQUIRE(subdivided.status == orca::SceneStatus::success);
+    REQUIRE(subdivided.objects.size() == 1);
+    const orca::PlateObject finer = plate_object_of(subdivided.objects.front());
+    const orca::TextureDisplacementState after = orca::texture_displacement_state(finer, profiles, output_path("texture-pro-after"));
+    REQUIRE(after.layers.size() == 1);
+    CHECK(after.base_triangles == 48);
+    CHECK_FALSE(after.layers.front().painted);
+
+    // The image-adjustment panel's picture, then "Save as copy" (commit_image_adjust()).
+    orca::TextureJob picture;
+    picture.kind = orca::TextureJobKind::adjust_image;
+    picture.adjust_slot = 0;
+    picture.adjust.brightness = 0.5;
+    const orca::TextureDisplacementPreview adjusted_picture =
+        orca::preview_texture_displacement(finer, profiles, output_path("texture-pro-picture"), nullptr, nullptr, picture);
+    REQUIRE(adjusted_picture.status == orca::SceneStatus::success);
+    CHECK(read_file(adjusted_picture.image).compare(1, 3, "PNG") == 0);
+    orca::TextureLayerEdit save;
+    save.kind = orca::TextureLayerEditKind::adjust_image;
+    save.slot = 0;
+    save.adjust.brightness = 0.5;
+    const orca::TextureDisplacementState saved = orca::edit_texture_displacement(finer, save, profiles, output_path("texture-pro-saved"));
+    INFO(saved.message);
+    REQUIRE(saved.status == orca::SceneStatus::success);
+    REQUIRE(saved.layers.size() == 1);
+    const std::vector<orca::TextureLibraryEntry> library = orca::texture_library();
+    const auto copy = std::find_if(library.begin(), library.end(), [&saved](const auto& entry) {
+        return entry.user && entry.name == saved.layers.front().settings.name;
+    });
+    REQUIRE(copy != library.end());
+    std::string error;
+    CHECK(orca::remove_user_texture(copy->path, error));
+}
+
 // An IDEX printer of the Vivedino profiles: the modes its plates take
 // (imex_plate_mode_choices()), the zones a mode lays on the plate
 // (PartPlate::calc_imex_zones()), the placement check that refuses a slice

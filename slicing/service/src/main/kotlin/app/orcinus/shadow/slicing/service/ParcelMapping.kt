@@ -172,13 +172,17 @@ import app.orcinus.shadow.core.model.TextureBlend
 import app.orcinus.shadow.core.model.TextureDisplacementOutcome
 import app.orcinus.shadow.core.model.TextureDisplacementPreviewOutcome
 import app.orcinus.shadow.core.model.TextureDisplacementState
+import app.orcinus.shadow.core.model.TextureCamera
+import app.orcinus.shadow.core.model.TextureImageAdjust
 import app.orcinus.shadow.core.model.TextureImportOutcome
+import app.orcinus.shadow.core.model.TextureJob
 import app.orcinus.shadow.core.model.TextureLayerEdit
 import app.orcinus.shadow.core.model.TextureLayerSettings
 import app.orcinus.shadow.core.model.TextureLayerState
 import app.orcinus.shadow.core.model.TextureLibraryEntry
 import app.orcinus.shadow.core.model.TexturePaintingOutcome
 import app.orcinus.shadow.core.model.TextureProjection
+import app.orcinus.shadow.core.model.TextureStackOptions
 import app.orcinus.shadow.core.model.TextureTileMethod
 import app.orcinus.shadow.core.model.ThumbnailImage
 import app.orcinus.shadow.core.model.ThumbnailSize
@@ -615,6 +619,7 @@ internal fun TextureLayerSettings.toParcel() = TextureLayerSettingsParcel().also
     it.tileMethod = tileMethod.name
     it.projection = projection.name
     it.blend = blend.name
+    it.viewProjective = viewProjective
 }
 
 internal fun TextureLayerSettingsParcel.toSettings() = TextureLayerSettings(
@@ -632,7 +637,81 @@ internal fun TextureLayerSettingsParcel.toSettings() = TextureLayerSettings(
     tileMethod = TextureTileMethod.valueOf(tileMethod),
     projection = TextureProjection.valueOf(projection),
     blend = TextureBlend.valueOf(blend),
+    viewProjective = viewProjective,
 )
+
+internal fun TextureStackOptions.toParcel() = TextureStackOptionsParcel().also {
+    it.displaceBorder = displaceBorder
+    it.smoothEnabled = smoothEnabled
+    it.smoothStrength = smoothStrength
+    it.smoothIterations = smoothIterations
+    it.smoothSkipBorder = smoothSkipBorder
+    it.pipelineV2 = pipelineV2
+    it.panelMode = panelMode
+    it.activeSlot = activeSlot
+}
+
+internal fun TextureStackOptionsParcel.toOptions() = TextureStackOptions(
+    displaceBorder = displaceBorder,
+    smoothEnabled = smoothEnabled,
+    smoothStrength = smoothStrength,
+    smoothIterations = smoothIterations,
+    smoothSkipBorder = smoothSkipBorder,
+    pipelineV2 = pipelineV2,
+    panelMode = panelMode,
+    activeSlot = activeSlot,
+)
+
+/** TextureImageAdjust as its five values: brightness, contrast, sharpness, blur, hue. */
+internal fun TextureImageAdjust.toValues() = doubleArrayOf(brightness, contrast, sharpness, blur, hue)
+
+internal fun DoubleArray?.toTextureImageAdjust(): TextureImageAdjust {
+    val values = this ?: DoubleArray(0)
+    return TextureImageAdjust(values.getOrElse(0) { 0.0 }, values.getOrElse(1) { 0.0 }, values.getOrElse(2) { 0.0 }, values.getOrElse(3) { 0.0 }, values.getOrElse(4) { 0.0 })
+}
+
+internal fun TextureJob.toParcel() = TextureJobParcel().also {
+    when (this) {
+        is TextureJob.Bake -> {
+            it.kind = "BAKE"
+            it.adjustSlot = adjustSlot
+            it.adjust = adjust.toValues()
+        }
+        is TextureJob.Remesh -> {
+            it.kind = "REMESH"
+            it.remeshEdgeMm = edgeMm
+            it.remeshSharpDeg = sharpDeg
+        }
+        is TextureJob.Subdivide -> {
+            it.kind = "SUBDIVIDE"
+            it.subdivideCount = count
+        }
+        is TextureJob.SubdivideAdaptive -> {
+            it.kind = "SUBDIVIDE_ADAPTIVE"
+            it.subdivTargetMm = targetMm
+            it.subdivDetailMm = detailMm
+            it.subdivMinEdgeMm = minEdgeMm
+            it.subdivBorderMm = borderMm
+            it.subdivFeature = feature
+            it.subdivBudgetK = budgetK
+        }
+        TextureJob.Smooth -> it.kind = "SMOOTH"
+        is TextureJob.AdjustImage -> {
+            it.kind = "ADJUST_IMAGE"
+            it.adjustSlot = slot
+            it.adjust = adjust.toValues()
+        }
+    }
+}
+
+internal fun TextureJobParcel.toJob(): TextureJob = when (kind) {
+    "REMESH" -> TextureJob.Remesh(remeshEdgeMm, remeshSharpDeg)
+    "SUBDIVIDE" -> TextureJob.Subdivide(subdivideCount)
+    "SUBDIVIDE_ADAPTIVE" -> TextureJob.SubdivideAdaptive(subdivTargetMm, subdivDetailMm, subdivMinEdgeMm, subdivBorderMm, subdivFeature, subdivBudgetK)
+    "SMOOTH" -> TextureJob.Smooth
+    "ADJUST_IMAGE" -> TextureJob.AdjustImage(adjustSlot, adjust.toTextureImageAdjust())
+    else -> TextureJob.Bake(adjustSlot, adjust.toTextureImageAdjust())
+}
 
 internal fun TextureDisplacementOutcome.toParcel() = TextureDisplacementStateParcel().also {
     when (this) {
@@ -653,6 +732,11 @@ internal fun TextureDisplacementOutcome.toParcel() = TextureDisplacementStatePar
             it.baseTriangles = baseTriangles
             it.facets = facets.value
             it.partFacets = partFacets.map(PaintedFacets::value).toTypedArray()
+            it.options = options.toParcel()
+            it.meanEdgeMm = meanEdgeMm
+            it.paintedAreaMm2 = paintedAreaMm2
+            it.hasModelUv = hasModelUv
+            it.notices = notices.map { dialog -> dialog.toParcel() }.toTypedArray()
         }
     }
 }
@@ -676,6 +760,11 @@ internal fun TextureDisplacementStateParcel.toTextureDisplacementOutcome(): Text
                 baseTriangles = baseTriangles,
                 facets = PaintedFacets(facets.orEmpty()),
                 partFacets = partFacets?.map(::PaintedFacets).orEmpty(),
+                options = options?.toOptions() ?: TextureStackOptions(),
+                meanEdgeMm = meanEdgeMm,
+                paintedAreaMm2 = paintedAreaMm2,
+                hasModelUv = hasModelUv,
+                notices = notices.orEmpty().map { it.toDialog() },
             ),
         )
 
@@ -708,6 +797,31 @@ internal fun TextureLayerEdit.toParcel() = TextureLayerEditParcel().also {
             it.refineMm = refineMm
             it.budgetK = budgetK
         }
+        is TextureLayerEdit.SetOptions -> {
+            it.kind = "SET_OPTIONS"
+            it.options = options.toParcel()
+        }
+        is TextureLayerEdit.SelectWholeModel -> {
+            it.kind = "SELECT_WHOLE_MODEL"
+            it.slot = slot
+        }
+        is TextureLayerEdit.ProjectView -> {
+            it.kind = "PROJECT_VIEW"
+            it.slot = slot
+            it.settings = settings?.toParcel()
+            it.viewMatrix = camera.view.toDoubleArray()
+            it.projectionMatrix = camera.projection.toDoubleArray()
+            it.viewport = camera.viewport.toDoubleArray()
+            it.frameRect = frameRect?.toDoubleArray()
+            it.capture = capture
+            it.visibleOnly = visibleOnly
+            it.instance = instance
+        }
+        is TextureLayerEdit.AdjustImage -> {
+            it.kind = "ADJUST_IMAGE"
+            it.slot = slot
+            it.adjust = adjust.toValues()
+        }
     }
 }
 
@@ -718,6 +832,18 @@ internal fun TextureLayerEditParcel.toEdit(): TextureLayerEdit = when (kind) {
     "SET_TEXTURE" -> TextureLayerEdit.SetTexture(slot, texture.orEmpty())
     "SET_SETTINGS" -> TextureLayerEdit.SetSettings(requireNotNull(settings) { "A SET_SETTINGS edit carries its settings" }.toSettings())
     "SET_QUALITY" -> TextureLayerEdit.SetQuality(refineMm, budgetK)
+    "SET_OPTIONS" -> TextureLayerEdit.SetOptions(options?.toOptions() ?: TextureStackOptions())
+    "SELECT_WHOLE_MODEL" -> TextureLayerEdit.SelectWholeModel(slot)
+    "PROJECT_VIEW" -> TextureLayerEdit.ProjectView(
+        slot = slot,
+        camera = TextureCamera(viewMatrix?.toList().orEmpty(), projectionMatrix?.toList().orEmpty(), viewport?.toList().orEmpty()),
+        instance = instance,
+        settings = settings?.toSettings(),
+        capture = capture,
+        visibleOnly = visibleOnly,
+        frameRect = frameRect?.toList(),
+    )
+    "ADJUST_IMAGE" -> TextureLayerEdit.AdjustImage(slot, adjust.toTextureImageAdjust())
     else -> throw IllegalArgumentException("Unknown texture layer edit $kind")
 }
 
@@ -728,6 +854,8 @@ internal fun TextureDisplacementPreviewOutcome.toParcel() = TextureDisplacementP
         is TextureDisplacementPreviewOutcome.Success -> {
             it.meshes = meshes.map(ScenePath::value).toTypedArray()
             it.volumes = volumes.toIntArray()
+            it.triangles = triangles
+            it.image = image?.value
         }
     }
 }
@@ -735,7 +863,12 @@ internal fun TextureDisplacementPreviewOutcome.toParcel() = TextureDisplacementP
 internal fun TextureDisplacementPreviewParcel.toTextureDisplacementPreviewOutcome(): TextureDisplacementPreviewOutcome =
     error?.let(TextureDisplacementPreviewOutcome::Failure) ?: when {
         cancelled -> TextureDisplacementPreviewOutcome.Cancelled
-        else -> TextureDisplacementPreviewOutcome.Success(meshes?.map(::ScenePath).orEmpty(), volumes?.toList().orEmpty())
+        else -> TextureDisplacementPreviewOutcome.Success(
+            meshes?.map(::ScenePath).orEmpty(),
+            volumes?.toList().orEmpty(),
+            triangles,
+            image?.let(::ScenePath),
+        )
     }
 
 internal fun TextureLibraryEntry.toParcel() = TextureLibraryEntryParcel().also {

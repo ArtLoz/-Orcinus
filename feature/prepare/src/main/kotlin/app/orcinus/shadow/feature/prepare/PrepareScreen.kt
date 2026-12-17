@@ -770,6 +770,28 @@ internal fun PrepareRoute(
             togglePreview = viewModel::toggleTexturePreview,
             bake = viewModel::bakeTexture,
             stop = viewModel::stopTexture,
+            setPro = viewModel::setTexturePro,
+            selectWholeModel = viewModel::selectWholeTextureModel,
+            setOptions = viewModel::setTextureOptions,
+            commitOptions = viewModel::commitTextureOptions,
+            setMesh = viewModel::setTextureMesh,
+            commitMesh = viewModel::commitTextureMesh,
+            toggleSubdivision = viewModel::toggleSubdivisionPreview,
+            subdivide = viewModel::subdivideTexture,
+            remesh = viewModel::remeshTexture,
+            smooth = viewModel::smoothTextureMesh,
+            setMapping = viewModel::setTextureMapping,
+            captureView = viewModel::captureTextureView,
+            setProjectOnlyVisible = viewModel::setTextureProjectOnlyVisible,
+            toggleFrame = viewModel::toggleTextureFrame,
+            setFrame = viewModel::setTextureFrame,
+            applyFrame = viewModel::applyTextureFrame,
+            clearFrame = viewModel::clearTextureFrame,
+            openAdjust = viewModel::openTextureAdjust,
+            setAdjust = viewModel::setTextureAdjust,
+            commitAdjust = viewModel::commitTextureAdjust,
+            closeAdjust = viewModel::closeTextureAdjust,
+            saveAdjust = viewModel::saveTextureAdjust,
         ),
         brimEarsActions = BrimEarsActions(
             toggle = viewModel::toggleBrimEars,
@@ -1255,6 +1277,10 @@ internal fun PrepareScreen(
                 onPress = shortcutCanvas::requestFocus,
                 onToolWheel = { wheel -> toolWheel(wheel, state, shortcutActions) },
             )
+            // TextureProjectorFrame: the texture tool's projection frame, over the 3D view.
+            state.painting?.texture?.let { texture ->
+                texture.frame?.let { frame -> TextureProjectionFrameOverlay(frame, texture.active?.image?.value, textureActions.setFrame) }
+            }
             state.measure?.editingDistance?.let { distance ->
                 MeasureScaleDialog(distance, canvas.imperialUnits, measureActions.scale, measureActions.cancelScale)
             }
@@ -1623,7 +1649,8 @@ internal fun PrepareScreen(
                         state.painting?.kind == PaintKind.SUPPORTS -> SupportPaintingPanel(state.painting, paintingActions)
                         state.painting?.kind == PaintKind.SEAM -> SeamPaintingPanel(state.painting, paintingActions)
                         state.painting?.kind == PaintKind.FUZZY_SKIN -> FuzzySkinPaintingPanel(state.painting, paintingActions)
-                        state.painting?.kind == PaintKind.TEXTURE_DISPLACEMENT -> TextureDisplacementPanel(state.painting, textureActions, paintingActions)
+                        state.painting?.kind == PaintKind.TEXTURE_DISPLACEMENT ->
+                            TextureDisplacementPanel(state.painting, textureActions, paintingActions, camera = viewCamera::matrices)
                         state.text != null -> TextPanel(state.text, textFamilies, textActions, canvas.imperialUnits, eye = viewCamera::eye, modifiersOffered = state.modifiersOffered)
                         state.svg != null -> SvgPanel(state.svg, svgActions, canvas.imperialUnits, eye = viewCamera::eye, modifiersOffered = state.modifiersOffered)
                         state.measure?.assembly != null ->

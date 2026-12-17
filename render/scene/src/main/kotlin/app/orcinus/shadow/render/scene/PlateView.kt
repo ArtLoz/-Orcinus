@@ -101,6 +101,7 @@ import app.orcinus.shadow.core.model.PlateObject
 import app.orcinus.shadow.core.model.Point2
 import app.orcinus.shadow.core.model.ScenePath
 import app.orcinus.shadow.core.model.ShadowMode
+import app.orcinus.shadow.core.model.TextureCamera
 import app.orcinus.shadow.core.model.Transform3
 import app.orcinus.shadow.core.model.Vector3
 import app.orcinus.shadow.core.model.VolumeBox
@@ -573,8 +574,11 @@ fun PlateView(
             controller.setBeltPurgeTower(islands, filamentColors.firstOrNull() ?: ColorRgba(1f, 1f, 1f))
         }
         val paintedByTool = painting?.takeIf { it.kind != PaintKind.COLOR }?.mesh
+        // GLCanvas3D::toggle_model_objects_visibility() under GLGizmoTextureDisplacement: the object
+        // shows its model parts alone, its modifiers and other volumes hidden.
+        val modelPartsOnly = painting?.takeIf { it.kind == PaintKind.TEXTURE_DISPLACEMENT }?.mesh
         val hiddenCopies = assembly?.hidden.orEmpty()
-        LaunchedEffect(objects, color, filamentColors, wireframes, paintedByTool, smoothNormals, inAssembly, hiddenCopies) {
+        LaunchedEffect(objects, color, filamentColors, wireframes, paintedByTool, modelPartsOnly, smoothNormals, inAssembly, hiddenCopies) {
             val loaded = withContext(Dispatchers.IO) {
                 meshes.smoothNormals = smoothNormals
                 meshes.retain(
@@ -603,7 +607,8 @@ fun PlateView(
                         val copy = runCatching { SceneLoader.loadObject(copyIndex, plateObject, instance, objectColor, meshes) }.getOrNull()
                             ?.let { it.withWireframe(instance.inspection.mesh in wireframes) }
                             ?.let { if (byTool) it.paintedByTool(GizmoColors.NEUTRAL) else it }
-                        val parts = plateObject.parts.mapNotNull { part ->
+                        val shownParts = if (plateObject.mesh == modelPartsOnly) plateObject.parts.filter { it.type == VolumeType.PART } else plateObject.parts
+                        val parts = shownParts.mapNotNull { part ->
                             val extruder = part.settings.extruderNumber.takeIf { it > 0 } ?: plateObject.extruderNumber
                             val partColor = filamentColors.getOrNull(extruder - 1) ?: color
                             runCatching { SceneLoader.loadPart(copyIndex, part, instance, partColor, meshes) }.getOrNull()
@@ -1175,6 +1180,13 @@ class PlateViewCamera internal constructor(
 
     /** Where the camera stands, where it looks and whether in perspective (Camera::get_position(), get_dir_forward()). */
     fun eye(): CameraEye? = controller?.eye()
+
+    /**
+     * Camera::get_view_matrix(), get_projection_matrix() and get_viewport() as
+     * the view drew its last frame, the matrices column-major; the viewport's
+     * pixels are the view's own, from its top left.
+     */
+    fun matrices(): TextureCamera? = controller?.matrices()
 
     /** GLCanvas3D::_update_camera_zoom(1.0) of 'I', or (-1.0) of 'O'. */
     fun zoomStep(zoomIn: Boolean) {
@@ -1971,6 +1983,13 @@ internal class PlateViewController(private val surface: GLSurfaceView, private v
             invalidate()
         }
     }
+
+    /** The camera's matrices and viewport (GLGizmoTextureDisplacement's view projection). */
+    fun matrices(): TextureCamera = TextureCamera(
+        view = camera.viewMatrix.elements().toList(),
+        projection = camera.projectionMatrix.toList(),
+        viewport = listOf(0.0, 0.0, camera.viewportWidth.toDouble(), camera.viewportHeight.toDouble()),
+    )
 
     /** Where the camera stands and looks, for the text tool's "Set text to face camera". */
     fun eye(): CameraEye {

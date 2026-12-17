@@ -16,4 +16,5 @@ parcelable TextureLayerSettingsParcel {
     String tileMethod;
     String projection;
     String blend;
+    boolean viewProjective;
 }

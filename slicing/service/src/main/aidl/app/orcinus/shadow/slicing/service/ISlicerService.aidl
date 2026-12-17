@@ -34,6 +34,7 @@ import app.orcinus.shadow.slicing.service.StandardRecipeParcel;
 import app.orcinus.shadow.slicing.service.TextureDisplacementPreviewParcel;
 import app.orcinus.shadow.slicing.service.TextureDisplacementStateParcel;
 import app.orcinus.shadow.slicing.service.TextureImportParcel;
+import app.orcinus.shadow.slicing.service.TextureJobParcel;
 import app.orcinus.shadow.slicing.service.TextureLayerEditParcel;
 import app.orcinus.shadow.slicing.service.TextureLibraryEntryParcel;
 import app.orcinus.shadow.slicing.service.TexturePaintingParcel;
@@ -341,10 +342,12 @@ interface ISlicerService {
     TextureDisplacementStateParcel editTextureDisplacement(in PlacedModelParcel plateObject, in TextureLayerEditParcel edit, in ProfilesParcel profiles, String prefix);
     /**
      * The tool's "Normal" view and its Bake of the object at index, whose
-     * progress is told as the load's is; cancelling runs beside them.
+     * progress is told as the load's is; cancelling runs beside them. The job
+     * is what runs instead: Pro mode's mesh buttons, a subdivision's preview or
+     * the image adjustment's picture.
      */
-    TextureDisplacementPreviewParcel previewTextureDisplacement(in PlacedModelParcel plateObject, in ProfilesParcel profiles, String prefix, @nullable IModelLoadProgress progress);
-    ModelLoadParcel bakeTextureDisplacement(in PlacedModelParcel[] plate, int index, in ProfilesParcel profiles, String prefix, @nullable IModelLoadProgress progress);
+    TextureDisplacementPreviewParcel previewTextureDisplacement(in PlacedModelParcel plateObject, in ProfilesParcel profiles, String prefix, @nullable IModelLoadProgress progress, in TextureJobParcel job);
+    ModelLoadParcel bakeTextureDisplacement(in PlacedModelParcel[] plate, int index, in ProfilesParcel profiles, String prefix, @nullable IModelLoadProgress progress, in TextureJobParcel job);
     oneway void cancelTextureDisplacement();
     /** TextureLibrary, and the user's own textures added and removed; removing answers null once removed, else why not. */
     TextureLibraryEntryParcel[] textureLibrary();

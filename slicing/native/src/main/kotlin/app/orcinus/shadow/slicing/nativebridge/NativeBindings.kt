@@ -1362,7 +1362,49 @@ internal class NativeTextureLayerSettings(
     @JvmField val tileMethod: Int,
     @JvmField val projection: Int,
     @JvmField val blend: Int,
+    @JvmField val viewProjective: Boolean = false,
 )
+
+/** Constructed by the native bridge and read by it; see TextureStackOptions in orca_engine_adapter.hpp. */
+internal class NativeTextureStackOptions(
+    @JvmField val displaceBorder: Boolean = true,
+    @JvmField val smoothEnabled: Boolean = false,
+    @JvmField val smoothStrength: Double = 0.3,
+    @JvmField val smoothIterations: Int = 2,
+    @JvmField val smoothSkipBorder: Boolean = true,
+    @JvmField val pipelineV2: Boolean = true,
+    @JvmField val panelMode: Int = 0,
+    @JvmField val activeSlot: Int = 0,
+)
+
+/**
+ * Read by the native bridge; see TextureJob in orca_engine_adapter.hpp. [kind]
+ * is TextureJobKind; [adjust] the five values of TextureImageAdjust.
+ */
+internal class NativeTextureJob(
+    @JvmField val kind: Long = BAKE,
+    @JvmField val remeshEdgeMm: Double = 0.0,
+    @JvmField val remeshSharpDeg: Double = 0.0,
+    @JvmField val subdivideCount: Int = 1,
+    @JvmField val subdivTargetMm: Double = 0.0,
+    @JvmField val subdivDetailMm: Double = 0.0,
+    @JvmField val subdivMinEdgeMm: Double = 0.0,
+    @JvmField val subdivBorderMm: Double = 0.0,
+    @JvmField val subdivFeature: Boolean = false,
+    @JvmField val subdivBudgetK: Int = 750,
+    @JvmField val adjustSlot: Int = -1,
+    @JvmField val adjust: DoubleArray = DoubleArray(0),
+) {
+    /** TextureJobKind in orca_engine_adapter.hpp. */
+    companion object {
+        const val BAKE = 0L
+        const val REMESH = 1L
+        const val SUBDIVIDE = 2L
+        const val SUBDIVIDE_ADAPTIVE = 3L
+        const val SMOOTH = 4L
+        const val ADJUST_IMAGE = 5L
+    }
+}
 
 /** Constructed by the native bridge; see TextureLayerState in orca_engine_adapter.hpp. The image is empty for none. */
 internal class NativeTextureLayerState(
@@ -1384,6 +1426,11 @@ internal class NativeTextureDisplacementState(
     @JvmField val baseTriangles: Int,
     @JvmField val facets: String,
     @JvmField val partFacets: Array<String>,
+    @JvmField val options: NativeTextureStackOptions,
+    @JvmField val meanEdgeMm: Double,
+    @JvmField val paintedAreaMm2: Double,
+    @JvmField val hasModelUv: Boolean,
+    @JvmField val notices: Array<NativeSettingsDialog>,
 )
 
 /**
@@ -1398,6 +1445,18 @@ internal class NativeTextureLayerEdit(
     @JvmField val settings: NativeTextureLayerSettings? = null,
     @JvmField val refineMm: Double = 0.0,
     @JvmField val budgetK: Int = -1,
+    @JvmField val options: NativeTextureStackOptions? = null,
+    /** TextureViewProjection: the camera's matrices (column-major), its viewport and the frame's rectangle. */
+    @JvmField val viewMatrix: DoubleArray = DoubleArray(0),
+    @JvmField val projectionMatrix: DoubleArray = DoubleArray(0),
+    @JvmField val viewport: DoubleArray = DoubleArray(0),
+    @JvmField val frameRect: DoubleArray = DoubleArray(0),
+    @JvmField val capture: Boolean = false,
+    @JvmField val visibleOnly: Boolean = false,
+    @JvmField val frame: Boolean = false,
+    /** TextureImageAdjust: brightness, contrast, sharpness, blur, hue. */
+    @JvmField val adjust: DoubleArray = DoubleArray(0),
+    @JvmField val instance: Int = 0,
 ) {
     /** TextureLayerEditKind in orca_engine_adapter.hpp. */
     companion object {
@@ -1407,6 +1466,10 @@ internal class NativeTextureLayerEdit(
         const val SET_TEXTURE = 3L
         const val SET_SETTINGS = 4L
         const val SET_QUALITY = 5L
+        const val SET_OPTIONS = 6L
+        const val SELECT_WHOLE_MODEL = 7L
+        const val PROJECT_VIEW = 8L
+        const val ADJUST_IMAGE = 9L
     }
 }
 
@@ -1417,6 +1480,8 @@ internal class NativeTextureDisplacementPreview(
     @JvmField val cancelled: Boolean,
     @JvmField val meshes: Array<String>,
     @JvmField val volumes: IntArray,
+    @JvmField val triangles: Int,
+    @JvmField val image: String,
 )
 
 /** Constructed by the native bridge; see TextureLibraryEntry in orca_engine_adapter.hpp. */
@@ -2230,6 +2295,7 @@ internal object NativeBindings {
         processProfile: String,
         outputPrefix: String,
         progressListener: NativeLoadProgressListener,
+        job: NativeTextureJob,
     ): NativeTextureDisplacementPreview
 
     /**
@@ -2245,6 +2311,7 @@ internal object NativeBindings {
         processProfile: String,
         outputPrefix: String,
         progressListener: NativeLoadProgressListener,
+        job: NativeTextureJob,
     ): NativeImportedModels
 
     external fun cancelTextureDisplacement()

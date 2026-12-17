@@ -30,7 +30,48 @@ data class TextureLayerSettings(
     val tileMethod: TextureTileMethod = TextureTileMethod.REPEAT,
     val projection: TextureProjection = TextureProjection.TRIPLANAR,
     val blend: TextureBlend = TextureBlend.ADD,
+    /** view_project_projective: placed by the projection frame; false goes back to the view's axes ("Clear"). */
+    val viewProjective: Boolean = false,
 )
+
+/**
+ * TextureDisplacementOptions of the stack: Pro mode's "Result" (whether the
+ * relief runs to the border of the paint, the smoothing with its strength in
+ * 0..1, its passes and the outer ring), which pipeline bakes, and where the
+ * panel was left ([panelMode] 0 Standard, 1 Pro, and the [activeSlot]).
+ */
+data class TextureStackOptions(
+    val displaceBorder: Boolean = true,
+    val smoothEnabled: Boolean = false,
+    val smoothStrength: Double = 0.3,
+    val smoothIterations: Int = 2,
+    val smoothSkipBorder: Boolean = true,
+    val pipelineV2: Boolean = true,
+    val panelMode: Int = 0,
+    val activeSlot: Int = 0,
+) {
+    val pro: Boolean get() = panelMode != 0
+}
+
+/**
+ * TextureAdjustments of the image-adjustment panel: brightness and contrast
+ * in -1..1, sharpness and blur in 0..1, hue in degrees.
+ */
+data class TextureImageAdjust(
+    val brightness: Double = 0.0,
+    val contrast: Double = 0.0,
+    val sharpness: Double = 0.0,
+    val blur: Double = 0.0,
+    val hue: Double = 0.0,
+) {
+    val identity: Boolean get() = this == TextureImageAdjust()
+}
+
+/**
+ * The camera as the 3D view drew its last frame: its view and projection
+ * matrices, column-major, and its viewport (x, y, width, height in pixels).
+ */
+data class TextureCamera(val view: List<Double>, val projection: List<Double>, val viewport: List<Double>)
 
 /**
  * A texture layer as the tool shows it: its settings, its height map as a
@@ -61,6 +102,15 @@ data class TextureDisplacementState(
     val baseTriangles: Int = 0,
     val facets: PaintedFacets = PaintedFacets(),
     val partFacets: List<PaintedFacets> = emptyList(),
+    val options: TextureStackOptions = TextureStackOptions(),
+    /** The mean edge length of the first model part's mesh, which Remesh and Subdivide start from. */
+    val meanEdgeMm: Double = 0.0,
+    /** painted_area_mm2(): the area the refinement covers. */
+    val paintedAreaMm2: Double = 0.0,
+    /** The first model part carries a UV channel of its own (Model UV). */
+    val hasModelUv: Boolean = false,
+    /** What the edit told (show_error()). */
+    val notices: List<SettingsDialog> = emptyList(),
 )
 
 sealed interface TextureDisplacementOutcome {
@@ -88,11 +138,76 @@ sealed interface TextureLayerEdit {
 
     /** The default pipeline's resolution (0 for automatic) and budget (-1 for automatic). */
     data class SetQuality(val refineMm: Double, val budgetK: Int) : TextureLayerEdit
+
+    /** store_panel_state() and Pro mode's "Result"; Standard pins what it hides. */
+    data class SetOptions(val options: TextureStackOptions) : TextureLayerEdit
+
+    /** select_whole_model(): every face of every model part painted with the layer at [slot]. */
+    data class SelectWholeModel(val slot: Int) : TextureLayerEdit
+
+    /**
+     * The view projection of the layer at [slot], seen by [camera] from the
+     * copy at [instance]: [settings] of the layer first, when given; [capture]
+     * takes the view's axes (capture_view_projection()); [visibleOnly] paints
+     * the visible faces (select_visible_faces()); a [frameRect] (x, y, width,
+     * height in the viewport's pixels from its top left) is
+     * apply_projection_frame().
+     */
+    data class ProjectView(
+        val slot: Int,
+        val camera: TextureCamera,
+        val instance: Int,
+        val settings: TextureLayerSettings? = null,
+        val capture: Boolean = false,
+        val visibleOnly: Boolean = false,
+        val frameRect: List<Double>? = null,
+    ) : TextureLayerEdit
+
+    /** commit_image_adjust(): the adjusted image saved among the user's textures, the layer at [slot] on it. */
+    data class AdjustImage(val slot: Int, val adjust: TextureImageAdjust) : TextureLayerEdit
+}
+
+/**
+ * What the tool runs in the background: the bake, Pro mode's Remesh,
+ * Subdivide (uniform or adaptive) and "Smooth baked mesh now", or the
+ * image-adjustment panel's preview of its image. A bake's [adjustSlot], when
+ * not -1, is the layer the open image-adjustment panel shows [adjust] on.
+ */
+sealed interface TextureJob {
+    data class Bake(val adjustSlot: Int = -1, val adjust: TextureImageAdjust = TextureImageAdjust()) : TextureJob
+
+    /** remesh_model(): [sharpDeg] 0 keeps no edge. */
+    data class Remesh(val edgeMm: Double, val sharpDeg: Double) : TextureJob
+
+    /** subdivide_model() */
+    data class Subdivide(val count: Int) : TextureJob
+
+    /** subdivide_model_adaptive(), its budget in thousands of triangles added. */
+    data class SubdivideAdaptive(
+        val targetMm: Double,
+        val detailMm: Double,
+        val minEdgeMm: Double,
+        val borderMm: Double,
+        val feature: Boolean,
+        val budgetK: Int,
+    ) : TextureJob
+
+    /** smooth_model() */
+    data object Smooth : TextureJob
+
+    /** The image-adjustment panel's preview of the layer at [slot]. */
+    data class AdjustImage(val slot: Int, val adjust: TextureImageAdjust) : TextureJob
 }
 
 /** The "Normal" view: each painted model part displaced as Bake would, a mesh file per volume (ModelObject::volumes). */
 sealed interface TextureDisplacementPreviewOutcome {
-    data class Success(val meshes: List<ScenePath>, val volumes: List<Int>) : TextureDisplacementPreviewOutcome
+    /** [triangles]: of a subdivision's preview; [image]: the image-adjustment panel's picture. */
+    data class Success(
+        val meshes: List<ScenePath>,
+        val volumes: List<Int>,
+        val triangles: Int = -1,
+        val image: ScenePath? = null,
+    ) : TextureDisplacementPreviewOutcome
 
     data object Cancelled : TextureDisplacementPreviewOutcome
 

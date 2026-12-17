@@ -2498,6 +2498,24 @@ struct TextureLayerSettings {
     int tile_method{0};
     int projection{0};
     int blend{0};
+    // view_project_projective: placed by the projection frame; set false it
+    // goes back to the axes (the frame's "Clear").
+    bool view_projective{false};
+};
+
+// TextureDisplacementOptions of the stack, as the panel shows and edits
+// them: Pro mode's "Result" (displace_border, the smoothing and its strength,
+// passes and outer ring), which pipeline bakes (pipeline_v2), and where the
+// panel was left (panel_mode 0 Standard or 1 Pro, active_slot).
+struct TextureStackOptions {
+    bool displace_border{true};
+    bool smooth_enabled{false};
+    double smooth_strength{0.3};
+    int smooth_iterations{2};
+    bool smooth_skip_border{true};
+    bool pipeline_v2{true};
+    int panel_mode{0};
+    int active_slot{0};
 };
 
 // A texture layer as the tool shows it: its settings, its height map written
@@ -2517,6 +2535,11 @@ struct TextureLayerState {
 // suggests; and the triangles of the painted parts (or of every part while
 // nothing is painted). After an edit, facets and part_facets are the painted
 // files of the object's own mesh and of each part, as PaintingState's.
+// options are the stack's own; mean_edge_mm is the mean edge length of the
+// first model part's mesh, which Pro mode's Remesh and Subdivide start from;
+// painted_area_mm2 is painted_area_mm2() of that part, the area its
+// refinement covers; has_model_uv tells whether it carries a UV channel of
+// its own (Model UV). notices are what the edit told (show_error()).
 struct TextureDisplacementState {
     SceneStatus status{SceneStatus::engine_not_ready};
     std::string message;
@@ -2528,13 +2551,22 @@ struct TextureDisplacementState {
     int base_triangles{0};
     std::string facets;
     std::vector<std::string> part_facets;
+    TextureStackOptions options;
+    double mean_edge_mm{0.0};
+    double painted_area_mm2{0.0};
+    bool has_model_uv{false};
+    std::vector<SettingsDialog> notices;
 };
 
 // What an edit of the layer stack does, as the gizmo's controls do it:
 // add_texture_layer() with the texture at the path (the library's first
 // without one), remove_texture_layer() of the slot, swap_layer_slots() of
 // slot and other_slot (Move up / Move down), set_layer_texture() of the slot,
-// the settings of a layer, or the default pipeline's resolution and budget.
+// the settings of a layer, the default pipeline's resolution and budget, the
+// stack's options (store_panel_state() and Pro mode's "Result"; Standard
+// pins apply_standard_mode_presets()), select_whole_model() into the slot,
+// the view projection of the slot's layer (project_view) or
+// commit_image_adjust() of its image.
 enum class TextureLayerEditKind : std::int64_t {
     add = 0,
     remove = 1,
@@ -2542,6 +2574,38 @@ enum class TextureLayerEditKind : std::int64_t {
     set_texture = 3,
     set_settings = 4,
     set_quality = 5,
+    set_options = 6,
+    select_whole_model = 7,
+    project_view = 8,
+    adjust_image = 9,
+};
+
+// TextureAdjustments of the image-adjustment panel: brightness and contrast
+// in [-1, 1], sharpness and blur in [0, 1], hue_deg in [-180, 180].
+struct TextureImageAdjust {
+    double brightness{0.0};
+    double contrast{0.0};
+    double sharpness{0.0};
+    double blur{0.0};
+    double hue_deg{0.0};
+};
+
+// What a project_view edit captures: the camera's view and projection
+// matrices (column-major) and its viewport (x, y, width, height in pixels),
+// as the 3D view drew its last frame; with frame, the projection frame's
+// rectangle (x, y, width, height) in the viewport's pixels from its top left.
+// capture takes the view's axes (capture_view_projection()), visible_only
+// paints the visible faces (select_visible_faces()), and frame is
+// apply_projection_frame(). The edit's settings, when their slot is the
+// layer's, are applied first (choosing "From view" captures the view).
+struct TextureViewProjection {
+    std::vector<double> view;
+    std::vector<double> projection;
+    std::vector<double> viewport;
+    std::vector<double> frame_rect;
+    bool capture{false};
+    bool visible_only{false};
+    bool frame{false};
 };
 
 struct TextureLayerEdit {
@@ -2552,6 +2616,11 @@ struct TextureLayerEdit {
     TextureLayerSettings settings;
     double refine_mm{0.0};
     int budget_k{-1};
+    TextureStackOptions options;
+    TextureViewProjection view;
+    TextureImageAdjust adjust;
+    // The copy whose placement the camera looks at (project_view).
+    int instance{0};
 };
 
 // The texture displacement of the object, its layers' images written into
@@ -2567,16 +2636,54 @@ TextureDisplacementState edit_texture_displacement(
     const std::string& output_prefix
 );
 
+// What the tool runs in the background (GLGizmoTextureDisplacement's jobs):
+// the bake (and the "Normal" view of it), Pro mode's Remesh (remesh_model()),
+// uniform Subdivide (subdivide_model()), adaptive Subdivide
+// (subdivide_model_adaptive()) and "Smooth baked mesh now" (smooth_model()),
+// or the image-adjustment panel's preview of its image. The values are the
+// panel's m_remesh_* and m_subdivide_* (subdiv_budget_k: m_subdivide_budget_k,
+// thousands of triangles the refinement may add). adjust_slot, when not -1,
+// is the layer the image-adjustment panel shows adjust on (preview_adjust).
+enum class TextureJobKind : std::int64_t {
+    bake = 0,
+    remesh = 1,
+    subdivide = 2,
+    subdivide_adaptive = 3,
+    smooth = 4,
+    adjust_image = 5,
+};
+
+struct TextureJob {
+    TextureJobKind kind{TextureJobKind::bake};
+    double remesh_edge_mm{0.0};
+    double remesh_sharp_deg{0.0};
+    int subdivide_count{1};
+    double subdiv_target_mm{0.0};
+    double subdiv_detail_mm{0.0};
+    double subdiv_min_edge_mm{0.0};
+    double subdiv_border_mm{0.0};
+    bool subdiv_feature{false};
+    int subdiv_budget_k{750};
+    int adjust_slot{-1};
+    TextureImageAdjust adjust;
+};
+
 // The gizmo's "Normal" view: every painted model part displaced as Bake
 // would displace it (build_texture_displacement()), written as a mesh file
 // in the part's coordinates, with its volume (ModelObject::volumes).
-// progress is told the percentage done; cancel stops it (cancelled).
+// progress is told the percentage done; cancel stops it (cancelled). A
+// subdivide or subdivide_adaptive job is rebuild_subdivide_preview(): the
+// first model part subdivided as Subdivide would, its triangles counted; an
+// adjust_image job writes adjust_slot's image adjusted, at the panel's
+// preview size, as the PNG image.
 struct TextureDisplacementPreview {
     SceneStatus status{SceneStatus::engine_not_ready};
     std::string message;
     bool cancelled{false};
     std::vector<std::string> meshes;
     std::vector<int> volumes;
+    int triangles{-1};
+    std::string image;
 };
 
 TextureDisplacementPreview preview_texture_displacement(
@@ -2584,7 +2691,8 @@ TextureDisplacementPreview preview_texture_displacement(
     const ProfileSelection& profiles,
     const std::string& output_prefix,
     const std::function<void(int)>& progress = nullptr,
-    const std::function<bool()>& cancel = nullptr
+    const std::function<bool()>& cancel = nullptr,
+    const TextureJob& job = {}
 );
 
 struct ImportedModels;
@@ -2595,14 +2703,18 @@ struct ImportedModels;
 // baked layers' paint taken off, the object resting on the bed; written as
 // import_model() writes objects. A bake that moves nothing changes nothing
 // (notices say why), and a cancelled one is cancelled. The triangle budget's
-// notice tells when it limited the detail.
+// notice tells when it limited the detail. Another job than the bake runs
+// that job instead (queue_prepare() and TextureDisplacementPrepareJob, or
+// subdivide_model() and smooth_model()), which replaces the parts' meshes
+// keeping their paint; one with nothing to do changes nothing and says why.
 ImportedModels bake_texture_displacement(
     const std::vector<PlateObject>& plate,
     std::size_t object_index,
     const ProfileSelection& profiles,
     const std::string& output_prefix,
     const std::function<void(int)>& progress = nullptr,
-    const std::function<bool()>& cancel = nullptr
+    const std::function<bool()>& cancel = nullptr,
+    const TextureJob& job = {}
 );
 
 // The preview or bake that runs stops at its next check. It returns at once.

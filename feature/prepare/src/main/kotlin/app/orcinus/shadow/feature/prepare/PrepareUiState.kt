@@ -71,8 +71,11 @@ import app.orcinus.shadow.core.model.SliceMode
 import app.orcinus.shadow.core.model.SliceNotice
 import app.orcinus.shadow.core.model.SvgPreview
 import app.orcinus.shadow.core.model.TextStyle
+import app.orcinus.shadow.core.model.TextureImageAdjust
+import app.orcinus.shadow.core.model.TextureJob
 import app.orcinus.shadow.core.model.TextureLayerState
 import app.orcinus.shadow.core.model.TextureLibraryEntry
+import app.orcinus.shadow.core.model.TextureStackOptions
 import app.orcinus.shadow.core.model.Transform3
 import app.orcinus.shadow.core.model.Vector3
 import app.orcinus.shadow.core.model.VolumeDescription
@@ -662,7 +665,12 @@ data class PaintingMode(
  * shown). [progress] is the view's or the bake's percentage while one runs;
  * [busy] while an edit, the view or the bake has the painting closed.
  * [picking] is the slot whose texture the library sheet picks, -1 for a new
- * layer, null while it is closed.
+ * layer, null while it is closed. [options] are the stack's own (Standard or
+ * Pro, Pro's "Result"), [mesh] Pro mode's mesh preparation as the panel holds
+ * it, and [subdivision] the subdivision's preview while it is shown
+ * (m_subdivide_editing). [projectOnlyVisible] is the "From view" mapping's
+ * "Project only on visible", [frame] the projection frame while it is open,
+ * and [adjusting] the image-adjustment panel while it is open.
  */
 data class TextureToolMode(
     val layers: List<TextureLayerState> = emptyList(),
@@ -678,12 +686,82 @@ data class TextureToolMode(
     val baking: Boolean = false,
     val busy: Boolean = true,
     val picking: Int? = null,
+    val options: TextureStackOptions = TextureStackOptions(),
+    val meanEdgeMm: Double = 0.0,
+    val paintedAreaMm2: Double = 0.0,
+    val hasModelUv: Boolean = false,
+    val mesh: TextureMeshControls = TextureMeshControls.standard(),
+    val subdivision: TextureSubdivision? = null,
+    val projectOnlyVisible: Boolean = false,
+    val frame: TextureProjectionFrame? = null,
+    val adjusting: TextureImageAdjusting? = null,
 ) {
     val active: TextureLayerState? get() = layers.firstOrNull { it.settings.slot == activeSlot }
 
     /** any_part_painted(): Bake has something to bake. */
     val painted: Boolean get() = layers.any(TextureLayerState::painted)
 }
+
+/**
+ * Pro mode's mesh preparation as the panel holds it (GLGizmoTextureDisplacement's
+ * m_subdivide_* and m_remesh_*, not kept with the object): the subdivision of
+ * [count] uniform steps or, [adaptive], of the painted area down to [targetMm]
+ * - following the texture's detail ([feature]: [detailMm], [minEdgeMm]) - with
+ * the paint's outline at [borderMm] and at most [budgetK] thousand triangles
+ * added; and the remesh to [remeshEdgeMm], keeping edges sharper than
+ * [sharpAngleDeg] when [keepSharpEdges]. A length of 0 is not yet seeded.
+ */
+data class TextureMeshControls(
+    val adaptive: Boolean = false,
+    val feature: Boolean = false,
+    val targetMm: Double = 0.0,
+    val detailMm: Double = 0.05,
+    val minEdgeMm: Double = 0.1,
+    val borderMm: Double = 0.4,
+    val count: Int = 1,
+    val budgetK: Int = 750,
+    val remeshEdgeMm: Double = 0.0,
+    val keepSharpEdges: Boolean = true,
+    val sharpAngleDeg: Double = 40.0,
+) {
+    /** apply_standard_mode_presets(): Standard mode's fixed recipe (the STD_* values); the budget and the steps are the user's. */
+    fun pinned() = copy(
+        adaptive = true,
+        feature = true,
+        targetMm = 20.0,
+        detailMm = 0.02,
+        minEdgeMm = 0.1,
+        borderMm = 0.4,
+        remeshEdgeMm = 1.0,
+        keepSharpEdges = true,
+        sharpAngleDeg = 40.0,
+    )
+
+    /** The subdivision the controls ask for: subdivide_model_adaptive()'s or subdivide_model()'s. */
+    fun subdivisionJob(): TextureJob =
+        if (adaptive) TextureJob.SubdivideAdaptive(targetMm, detailMm, minEdgeMm, borderMm, feature, budgetK) else TextureJob.Subdivide(count)
+
+    companion object {
+        fun standard() = TextureMeshControls().pinned()
+    }
+}
+
+/** rebuild_subdivide_preview(): the subdivided first model part ([mesh] of its [volume]) and its [triangles], null while it is worked out. */
+data class TextureSubdivision(val volume: Int = -1, val mesh: ScenePath? = null, val triangles: Int = -1)
+
+/**
+ * The projection frame (TextureProjectorFrame): a window over the 3D view,
+ * [rect] its left, top, width and height in the view's pixels (null until the
+ * view placed it), [opacity] how solid it is (20 to 255).
+ */
+data class TextureProjectionFrame(val rect: List<Double>? = null, val opacity: Int = 140)
+
+/**
+ * The image-adjustment panel, open on the layer at [slot]: what its sliders
+ * say ([adjust]), and the picture of the image adjusted so ([image]; null
+ * until it is made).
+ */
+data class TextureImageAdjusting(val slot: Int, val adjust: TextureImageAdjust = TextureImageAdjust(), val image: ScenePath? = null)
 
 /**
  * The assembly view while it shows (AssembleView): its explosion ratio
@@ -1426,7 +1504,8 @@ internal fun PlateState.toPrepareUiState(view: PrepareViewState): PrepareUiState
             LayerRangeHint(range.bottom, range.top, layerRangeEditor, copies.indices.filterTo(mutableSetOf()) { copies[it].id.mesh == owner })
         },
         simplify = view.simplify?.takeIf { mode -> objects.any { it.mesh == mode.volume.mesh } },
-        wireframes = view.simplify?.takeIf { it.wireframe }?.preview?.let { setOf(it.mesh) }.orEmpty(),
+        wireframes = view.simplify?.takeIf { it.wireframe }?.preview?.let { setOf(it.mesh) }.orEmpty() +
+            view.painting?.texture?.subdivision?.mesh?.let { setOf(it) }.orEmpty(),
         overhangNormalZ = overhangNormalZ,
         currentPlateCopies = copies.indices.filterTo(mutableSetOf()) { plateOf(copies[it].instance) == currentPlate },
         printSequence = validation?.sequence.orEmpty(),
@@ -1681,8 +1760,25 @@ private fun List<PlateObject>.withSimplified(mode: SimplifyMode, selected: Plate
 /**
  * GLGizmoTextureDisplacement::render_preview_mesh(): the painted parts of the
  * object drawn as Bake would leave them, in every copy, without the paint.
+ * render_subdivide_preview(): while the subdivision's preview is shown, the
+ * first model part is drawn subdivided with its wireframe, the paint kept.
  */
 private fun List<PlateObject>.withTexturePreview(painting: PaintingMode?): List<PlateObject> {
+    painting?.texture?.subdivision?.let { subdivision ->
+        val mesh = subdivision.mesh ?: return this
+        return map { plateObject ->
+            if (plateObject.mesh != painting.mesh) return@map plateObject
+            if (subdivision.volume == 0) {
+                var shown = plateObject
+                plateObject.instances.indices.forEach { copy ->
+                    shown = shown.withInstance(copy, shown.instances[copy].let { it.copy(inspection = it.inspection.copy(mesh = mesh)) })
+                }
+                shown
+            } else {
+                plateObject.withParts(plateObject.parts.mapIndexed { index, part -> if (index + 1 == subdivision.volume) part.copy(mesh = mesh) else part })
+            }
+        }
+    }
     val preview = painting?.texture?.preview?.takeIf { it.isNotEmpty() } ?: return this
     return map { plateObject ->
         if (plateObject.mesh != painting.mesh) return@map plateObject
