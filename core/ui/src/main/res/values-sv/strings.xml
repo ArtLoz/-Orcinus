@@ -81,4 +81,7 @@
     <string name="plate_locked">Plattan är låst</string>
     <string name="post_process_skipped">Processens efterbearbetningsskript kördes inte: Android kan inte köra dem.</string>
     <string name="notification_minimize">Minimera</string>
+    <string name="obj_folder_title">Material- och texturfiler</string>
+    <string name="obj_folder_message">%1$s använder filer som ligger bredvid: %2$s. Android gav appen bara den valda filen. Välj mappen den ligger i för att läsa in dem också.</string>
+    <string name="obj_folder_choose">Välj mapp</string>
 </resources>

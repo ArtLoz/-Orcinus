@@ -1,5 +1,6 @@
 package app.orcinus.shadow.ui
 
+import android.net.Uri
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -80,6 +81,7 @@ import app.orcinus.shadow.core.ui.orca.orcaString
 import app.orcinus.shadow.core.ui.plate.ArchivePreviewSheet
 import app.orcinus.shadow.core.ui.plate.ImexWarningDialog
 import app.orcinus.shadow.core.ui.plate.LoadProgressDialog
+import app.orcinus.shadow.core.ui.plate.ObjFolderDialog
 import app.orcinus.shadow.core.ui.plate.PrimitiveSizeDialog
 import app.orcinus.shadow.core.ui.plate.ProfileUpdateDialog
 import app.orcinus.shadow.core.ui.plate.ProjectDropSheet
@@ -99,6 +101,7 @@ import app.orcinus.shadow.domain.plate.AnswerPlateQuestionUseCase
 import app.orcinus.shadow.domain.plate.AutoSliceUseCase
 import app.orcinus.shadow.domain.plate.DismissPlateNoticeUseCase
 import app.orcinus.shadow.domain.plate.ImexSliceWarnings
+import app.orcinus.shadow.domain.plate.ObjCompanionsPrompt
 import app.orcinus.shadow.domain.plate.ObservePlateUseCase
 import app.orcinus.shadow.domain.plate.OpenFilesUseCase
 import app.orcinus.shadow.domain.plate.PrimitiveSizePrompt
@@ -174,6 +177,8 @@ class AppShellViewModel(
     private val profileUpdates: ProfileUpdatesUseCase,
     /** The IDEX/IQEX parallel mode warning before the slice button slices, and its answer. */
     val imexSliceWarnings: ImexSliceWarnings? = null,
+    /** The folder of an OBJ file's MTL files and textures, which its load waits for. */
+    private val objCompanions: ObjCompanionsPrompt? = null,
 ) : ViewModel() {
     val plate: StateFlow<PlateState> = observePlate()
 
@@ -235,6 +240,9 @@ class AppShellViewModel(
     /** "Reload from disk": the file the user picked for one the app can no longer read; null for Cancel. */
     fun reloadPick(document: ExternalDocumentReference?) = reloadFromDisk.pick(document)
 
+    /** The folder the user picked for an OBJ file's MTL files and textures; null loads it without them. */
+    fun answerObjFolder(folder: ExternalDocumentReference?) = objCompanions?.answer(folder)
+
     /** "Do you want to replace it?" of "Reload from disk". */
     fun reloadReplace(yes: Boolean) = reloadFromDisk.replace(yes)
 
@@ -283,6 +291,7 @@ fun OrcinusApp(
             container.primitiveSizePrompt,
             container.profileUpdates,
             container.imexSliceWarnings,
+            container.objCompanions,
         )
     }
     val backStack = rememberNavBackStack(WorkspaceNavKey)
@@ -434,6 +443,7 @@ private fun Workspace(
     val reloadPrompt = plate.reloadPrompt
     val stepMesh = plate.stepMesh
     val textureImport = plate.textureImport
+    val objFolder = plate.objFolder
     val primitiveSize = shell.primitiveSizePrompt.question.collectAsStateWithLifecycle().value
     val imexWarning = shell.imexSliceWarnings?.question?.collectAsStateWithLifecycle()?.value
     val profileUpdates = plate.profileUpdates?.takeIf { it.confirming }
@@ -444,6 +454,12 @@ private fun Workspace(
         reloadPicking = false
         shell.reloadPick(uri?.let { ExternalDocumentReference(it.toString()) })
     }
+    // The system's folder picker for an OBJ file's MTL files and textures.
+    var objFolderPicking by remember { mutableStateOf(false) }
+    val objFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        objFolderPicking = false
+        shell.answerObjFolder(uri?.let { ExternalDocumentReference(it.toString()) })
+    }
     when {
         loadProgress != null -> LoadProgressDialog(loadProgress, onCancel = shell::cancelLoad)
         notice != null -> SettingsNoticeDialog(notice, onDismissChecked = shell::dismissNotice)
@@ -451,6 +467,14 @@ private fun Workspace(
         primitiveSize != null -> PrimitiveSizeDialog(primitiveSize, onAnswer = shell.primitiveSizePrompt::answer, onCancel = shell.primitiveSizePrompt::cancel)
         imexWarning != null -> ImexWarningDialog(imexWarning) { yes, dontShowAgain -> shell.imexSliceWarnings?.answer(yes, dontShowAgain) }
         stepMesh != null -> StepMeshDialog(stepMesh, countTriangles = shell::stepTriangleCount, onAnswer = shell::answerStepMesh)
+        objFolder != null && !objFolderPicking -> ObjFolderDialog(
+            objFolder,
+            onChoose = {
+                objFolderPicking = true
+                objFolderPicker.launch(objFolder.folder?.let { Uri.parse(it.value) })
+            },
+            onSkip = { shell.answerObjFolder(null) },
+        )
         textureImport != null -> TextureImportDialog(
             textureImport,
             TextureImportActions(
@@ -476,7 +500,9 @@ private fun Workspace(
         ) { dialog, resets, modifier ->
             // TexturePreviewCanvas: the original mesh, or the painting in its or the filaments' colours.
             TexturePreview(
-                original = dialog.question.originalMesh?.let { mesh -> dialog.question.originalColors?.let { ColoredMesh(mesh, it) } },
+                original = dialog.question.originalMesh?.let { mesh ->
+                    dialog.question.originalColors?.let { ColoredMesh(mesh, it, dialog.question.originalTexture) }
+                },
                 painted = dialog.paintedMesh?.let { mesh -> dialog.paintedColors?.let { ColoredMesh(mesh, it) } },
                 showPainted = dialog.view != TexturePreviewMode.ORIGINAL,
                 palette = dialog.previewPalette(),

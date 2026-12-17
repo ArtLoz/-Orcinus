@@ -1360,6 +1360,7 @@ internal class NativeTextureImportQuestion(
     @JvmField val defaultPreset: String,
     @JvmField val originalMesh: String,
     @JvmField val originalColors: String,
+    @JvmField val originalTexture: String,
 )
 
 /** Constructed by the native bridge; see TexturePainting in orca_engine_adapter.hpp. */

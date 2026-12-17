@@ -106,4 +106,7 @@
     <string name="post_process_skipped">Скрипты постобработки из настроек процесса не выполнены: на Android их нельзя запустить.</string>
     <!-- The minimize button of a notification shown whole (PopNotification::render_minimize_button()), as accessibility services read it. -->
     <string name="notification_minimize">Свернуть</string>
+    <string name="obj_folder_title">Файлы материалов и текстур</string>
+    <string name="obj_folder_message">%1$s ссылается на файлы рядом с ним: %2$s. Android разрешил приложению прочитать только выбранный файл. Выберите папку, в которой он лежит, чтобы загрузить и их.</string>
+    <string name="obj_folder_choose">Выбрать папку</string>
 </resources>

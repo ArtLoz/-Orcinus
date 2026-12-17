@@ -22,6 +22,8 @@ import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.FloatBuffer
+import java.nio.IntBuffer
 import java.nio.channels.FileChannel
 import java.util.concurrent.Executors
 import javax.microedition.khronos.egl.EGLConfig
@@ -29,12 +31,16 @@ import javax.microedition.khronos.opengles.GL10
 import kotlin.math.sqrt
 import kotlin.math.tan
 
-/** A mesh file of the engine and the colours file of its triangles. */
-data class ColoredMesh(val mesh: ScenePath, val colors: ScenePath)
+/**
+ * A mesh file of the engine and the colours file of its triangles, with the
+ * texture file of its images and UVs when it shows its textures.
+ */
+data class ColoredMesh(val mesh: ScenePath, val colors: ScenePath, val texture: ScenePath? = null)
 
 /**
  * TexturePreviewCanvas of TextureImportDialog: the textured mesh [original]
- * in its own colours, or the painted mesh [painted] when [showPainted], each
+ * in its own colours or with its textures (render_textured_original()), or
+ * the painted mesh [painted] when [showPainted], each
  * colour of its palette shown as [palette] gives it when set (the filament
  * map), else in its own. Drawn as the dialog's canvas draws it: one light, a
  * perspective camera at the original mesh's centre, turned by dragging,
@@ -84,6 +90,95 @@ internal object MeshColors {
         if (faceCount < 0 || data.remaining() < 4L * faceCount) throw IOException("Colours file is corrupt")
         val faces = IntArray(faceCount).also { data.asIntBuffer().get(it) }
         Data(palette, faces)
+    }
+}
+
+/**
+ * The texture file the engine writes beside the "Original" view's mesh
+ * (texture_file_magic of texture_import.cpp), as set_texture_render_data()
+ * takes it: the images as RGB rows, and every triangle's texture and the UVs
+ * of its three corners.
+ */
+internal object MeshTextures {
+    private val MAGIC = byteArrayOf('O'.code.toByte(), 'T'.code.toByte(), 'E'.code.toByte(), 'X'.code.toByte())
+    private const val VERSION = 1
+    private const val FACE_BYTES = 4 + 6 * 4
+    private const val FACES_PER_READ = 1 shl 14
+
+    /** An image of [width] x [height] RGB pixels, [pixels] null for one that did not decode. */
+    class Image(val width: Int, val height: Int, val pixels: ByteBuffer?)
+
+    /** The triangles of [texture] in one run of the corners in [Data.order]. */
+    class Group(val texture: Int, val firstCorner: Int, val cornerCount: Int)
+
+    /**
+     * The [images], the UVs of every corner ([uvs], u and v each), and the
+     * corners in the order [groups] draw them, the triangles of one texture
+     * together, as render_textured_original() groups them (by texture, -1 first).
+     */
+    class Data(val images: List<Image>, val faceCount: Int, val uvs: FloatBuffer, val order: IntBuffer, val groups: List<Group>)
+
+    fun read(file: File): Data = RandomAccessFile(file, "r").use { access ->
+        val data = access.channel.map(FileChannel.MapMode.READ_ONLY, 0, access.length()).order(ByteOrder.LITTLE_ENDIAN)
+        if (data.remaining() < 12) throw IOException("Texture file is truncated")
+        val magic = ByteArray(4).also { data.get(it) }
+        if (!magic.contentEquals(MAGIC)) throw IOException("Not a texture file")
+        if (data.int != VERSION) throw IOException("Unsupported texture file")
+        val imageCount = data.int
+        if (imageCount < 0) throw IOException("Texture file is corrupt")
+        val images = List(imageCount) {
+            if (data.remaining() < 8) throw IOException("Texture file is truncated")
+            val width = data.int
+            val height = data.int
+            val bytes = 3L * width * height
+            if (width < 0 || height < 0 || bytes > data.remaining()) throw IOException("Texture file is corrupt")
+            val pixels = if (bytes == 0L) {
+                null
+            } else {
+                // The mapped bytes themselves, which glTexImage2D() reads as they are.
+                (data.slice().limit(bytes.toInt()) as ByteBuffer).order(ByteOrder.nativeOrder())
+            }
+            data.position(data.position() + bytes.toInt())
+            Image(width, height, pixels)
+        }
+        if (data.remaining() < 4) throw IOException("Texture file is truncated")
+        val faceCount = data.int
+        if (faceCount < 0 || data.remaining().toLong() < FACE_BYTES.toLong() * faceCount) throw IOException("Texture file is corrupt")
+        val uvs = nativeBuffer(faceCount * 6 * Float.SIZE_BYTES).asFloatBuffer()
+        val textures = IntArray(faceCount)
+        val chunk = ByteArray(minOf(faceCount, FACES_PER_READ) * FACE_BYTES)
+        val corners = FloatArray(minOf(faceCount, FACES_PER_READ) * 6)
+        var first = 0
+        while (first < faceCount) {
+            val count = minOf(FACES_PER_READ, faceCount - first)
+            data.get(chunk, 0, count * FACE_BYTES)
+            val faces = ByteBuffer.wrap(chunk, 0, count * FACE_BYTES).order(ByteOrder.LITTLE_ENDIAN)
+            for (face in 0 until count) {
+                textures[first + face] = faces.int
+                for (k in 0 until 6) corners[face * 6 + k] = faces.float
+            }
+            uvs.put(corners, 0, count * 6)
+            first += count
+        }
+        uvs.flip()
+        // tex_groups: the faces of each texture in their order, the textures in theirs.
+        val counts = sortedMapOf<Int, Int>()
+        for (texture in textures) counts[texture] = (counts[texture] ?: 0) + 1
+        val groups = mutableListOf<Group>()
+        val next = HashMap<Int, Int>()
+        var corner = 0
+        for ((texture, count) in counts) {
+            groups += Group(texture, corner, count * 3)
+            next[texture] = corner
+            corner += count * 3
+        }
+        val order = nativeBuffer(faceCount * 3 * Int.SIZE_BYTES).asIntBuffer()
+        for (face in 0 until faceCount) {
+            val at = next.getValue(textures[face])
+            for (k in 0 until 3) order.put(at + k, face * 3 + k)
+            next[textures[face]] = at + 3
+        }
+        Data(images, faceCount, uvs, order, groups)
     }
 }
 
@@ -137,7 +232,9 @@ internal class TexturePreviewSurface(context: Context) : GLSurfaceView(context) 
         }
         loader.execute {
             val loaded = runCatching {
-                LoadedMesh(MeshFiles.read(File(mesh.mesh.value)), MeshColors.read(File(mesh.colors.value)))
+                // A texture file that cannot be read leaves the mesh in its colours.
+                val texture = mesh.texture?.let { runCatching { MeshTextures.read(File(it.value)) }.getOrNull() }
+                LoadedMesh(MeshFiles.read(File(mesh.mesh.value)), MeshColors.read(File(mesh.colors.value)), texture)
             }.getOrNull()
             queueEvent { set(loaded) }
             requestRender()
@@ -216,8 +313,14 @@ internal class TexturePreviewSurface(context: Context) : GLSurfaceView(context) 
     }
 }
 
-/** A mesh with the palette index of each triangle. */
-internal class LoadedMesh(val mesh: MeshData, val colors: MeshColors.Data)
+/**
+ * A mesh with the palette index of each triangle, and its textures when it
+ * shows them; a texture file of another count of triangles is left out, as
+ * render_textured_original() draws nothing of UVs that do not fit the mesh.
+ */
+internal class LoadedMesh(val mesh: MeshData, val colors: MeshColors.Data, texture: MeshTextures.Data? = null) {
+    val texture: MeshTextures.Data? = texture?.takeIf { it.faceCount * 3 == mesh.cornerCount }
+}
 
 internal class TexturePreviewRenderer : GLSurfaceView.Renderer {
     // Set on the GL thread only.
@@ -322,7 +425,8 @@ internal class TexturePreviewRenderer : GLSurfaceView.Renderer {
         GLES30.glUseProgram(program)
         GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(program, "projection_matrix"), 1, false, projection, 0)
         GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(program, "view_model_matrix"), 1, false, modelView, 0)
-        array.draw()
+        GLES30.glUniform1i(GLES30.glGetUniformLocation(program, "texture_sampler"), 0)
+        array.draw(GLES30.glGetUniformLocation(program, "use_texture"))
         GLES30.glUseProgram(0)
     }
 
@@ -344,16 +448,22 @@ internal class TexturePreviewRenderer : GLSurfaceView.Renderer {
         return array
     }
 
-    /** The positions and normals of a mesh in one buffer, the colours of its corners in another. */
+    /**
+     * The positions and normals of a mesh in one buffer, the colours of its
+     * corners in another, and with its textures the UVs of its corners in a
+     * third and the corners in the order of their textures in a fourth.
+     */
     private class ColoredArray(loaded: LoadedMesh, palette: IntArray?) {
         private val vertexArray = IntArray(1)
-        private val buffers = IntArray(2)
+        private val buffers = IntArray(4)
         private val cornerCount = loaded.mesh.cornerCount
+        private val groups = loaded.texture?.groups
+        private val textures = IntArray(loaded.texture?.images?.size ?: 0)
 
         init {
             GLES30.glGenVertexArrays(1, vertexArray, 0)
             GLES30.glBindVertexArray(vertexArray[0])
-            GLES30.glGenBuffers(2, buffers, 0)
+            GLES30.glGenBuffers(4, buffers, 0)
             GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, buffers[0])
             val vertices = loaded.mesh.vertices.duplicate().also { it.position(0) }
             GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, cornerCount * MeshFiles.FLOATS_PER_CORNER * Float.SIZE_BYTES, vertices, GLES30.GL_STATIC_DRAW)
@@ -366,8 +476,48 @@ internal class TexturePreviewRenderer : GLSurfaceView.Renderer {
             GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, cornerCount * 4, cornerColors(loaded, palette), GLES30.GL_DYNAMIC_DRAW)
             GLES30.glEnableVertexAttribArray(COLOR)
             GLES30.glVertexAttribPointer(COLOR, 4, GLES30.GL_UNSIGNED_BYTE, true, 4, 0)
+            loaded.texture?.let { texture ->
+                GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, buffers[2])
+                GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, cornerCount * 2 * Float.SIZE_BYTES, texture.uvs.duplicate().also { it.position(0) }, GLES30.GL_STATIC_DRAW)
+                GLES30.glEnableVertexAttribArray(TEX_COORD)
+                GLES30.glVertexAttribPointer(TEX_COORD, 2, GLES30.GL_FLOAT, false, 2 * Float.SIZE_BYTES, 0)
+                GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, buffers[3])
+                GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER, cornerCount * Int.SIZE_BYTES, texture.order.duplicate().also { it.position(0) }, GLES30.GL_STATIC_DRAW)
+            }
             GLES30.glBindVertexArray(0)
             GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
+            GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, 0)
+            loaded.texture?.let(::upload)
+        }
+
+        /**
+         * upload_textures(): every image that decoded becomes a texture that
+         * repeats and is filtered linearly; the rows are packed as the
+         * engine wrote them.
+         */
+        private fun upload(texture: MeshTextures.Data) {
+            if (textures.isEmpty()) return
+            GLES30.glGenTextures(textures.size, textures, 0)
+            GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 1)
+            texture.images.forEachIndexed { index, image ->
+                val pixels = image.pixels
+                if (pixels == null || image.width <= 0 || image.height <= 0) {
+                    GLES30.glDeleteTextures(1, textures, index)
+                    textures[index] = 0
+                    return@forEachIndexed
+                }
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures[index])
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_REPEAT)
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_REPEAT)
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+                GLES30.glTexImage2D(
+                    GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGB, image.width, image.height, 0, GLES30.GL_RGB, GLES30.GL_UNSIGNED_BYTE,
+                    pixels.duplicate().also { it.position(0) },
+                )
+            }
+            GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
         }
 
         fun recolor(loaded: LoadedMesh, palette: IntArray?) {
@@ -376,22 +526,49 @@ internal class TexturePreviewRenderer : GLSurfaceView.Renderer {
             GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
         }
 
-        /** Large arrays drawn a part at a time, as GlVertexArray draws them. */
-        fun draw() {
+        /**
+         * Large arrays drawn a part at a time, as GlVertexArray draws them;
+         * with textures, the triangles of each texture with it bound, those
+         * of a texture that did not load in their colours ([useTexture] is
+         * the shader's switch), as render_textured_original() draws them.
+         */
+        fun draw(useTexture: Int) {
             GLES30.glBindVertexArray(vertexArray[0])
-            var first = 0
-            while (first < cornerCount) {
-                if (first > 0) GLES30.glFlush()
-                val count = minOf(CORNERS_PER_PASS, cornerCount - first)
-                GLES30.glDrawArrays(GLES30.GL_TRIANGLES, first, count)
-                first += count
+            val groups = groups
+            if (groups == null) {
+                GLES30.glUniform1i(useTexture, 0)
+                var first = 0
+                while (first < cornerCount) {
+                    if (first > 0) GLES30.glFlush()
+                    val count = minOf(CORNERS_PER_PASS, cornerCount - first)
+                    GLES30.glDrawArrays(GLES30.GL_TRIANGLES, first, count)
+                    first += count
+                }
+            } else {
+                GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+                var drawn = 0
+                for (group in groups) {
+                    val texture = textures.getOrElse(group.texture) { 0 }
+                    GLES30.glUniform1i(useTexture, if (texture != 0) 1 else 0)
+                    GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture)
+                    var first = 0
+                    while (first < group.cornerCount) {
+                        if (drawn > 0) GLES30.glFlush()
+                        val count = minOf(CORNERS_PER_PASS, group.cornerCount - first)
+                        GLES30.glDrawElements(GLES30.GL_TRIANGLES, count, GLES30.GL_UNSIGNED_INT, (group.firstCorner + first) * Int.SIZE_BYTES)
+                        first += count
+                        drawn += count
+                    }
+                }
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
             }
             GLES30.glBindVertexArray(0)
         }
 
         fun release() {
-            GLES30.glDeleteBuffers(2, buffers, 0)
+            GLES30.glDeleteBuffers(4, buffers, 0)
             GLES30.glDeleteVertexArrays(1, vertexArray, 0)
+            if (textures.isNotEmpty()) GLES30.glDeleteTextures(textures.size, textures, 0)
         }
 
         /**
@@ -426,32 +603,44 @@ internal class TexturePreviewRenderer : GLSurfaceView.Renderer {
         const val POSITION = 0
         const val NORMAL = 1
         const val COLOR = 2
+        const val TEX_COORD = 3
         const val NO_COLOR = 0xB3B3B3
         const val CORNERS_PER_PASS = 3 * 262_144
 
         // TexturePreviewCanvas draws with the fixed pipeline: GL_COLOR_MATERIAL
         // takes the colour for ambient and diffuse, the scene's ambient is 0.2,
         // and LIGHT0 adds 0.3 ambient and 0.8 diffuse from (0.5, 1, 1) in eye space.
+        // A textured triangle is lit white (glColor3f(1, 1, 1)), and
+        // GL_MODULATE multiplies the texture's colour by that light.
         const val VERTEX_SHADER = """#version 300 es
 layout(location = 0) in vec3 v_position;
 layout(location = 1) in vec3 v_normal;
 layout(location = 2) in vec4 v_color;
+layout(location = 3) in vec2 v_tex_coord;
 uniform mat4 view_model_matrix;
 uniform mat4 projection_matrix;
 out vec4 color;
+out vec3 light;
+out vec2 tex_coord;
 void main() {
     vec3 normal = normalize(mat3(view_model_matrix) * v_normal);
     float diffuse = max(dot(normal, normalize(vec3(0.5, 1.0, 1.0))), 0.0);
     color = vec4(min(v_color.rgb * (0.5 + 0.8 * diffuse), vec3(1.0)), 1.0);
+    light = min(vec3(0.5 + 0.8 * diffuse), vec3(1.0));
+    tex_coord = v_tex_coord;
     gl_Position = projection_matrix * view_model_matrix * vec4(v_position, 1.0);
 }
 """
         const val FRAGMENT_SHADER = """#version 300 es
 precision mediump float;
+uniform bool use_texture;
+uniform sampler2D texture_sampler;
 in vec4 color;
+in vec3 light;
+in vec2 tex_coord;
 out vec4 out_color;
 void main() {
-    out_color = color;
+    out_color = use_texture ? vec4(light * texture(texture_sampler, tex_coord).rgb, 1.0) : color;
 }
 """
 

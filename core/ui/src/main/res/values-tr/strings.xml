@@ -81,4 +81,7 @@
     <string name="plate_locked">Plaka kilitli</string>
     <string name="post_process_skipped">İşlem ayarlarındaki işlem sonrası komut dosyaları çalıştırılmadı: Android bunları çalıştıramaz.</string>
     <string name="notification_minimize">Küçült</string>
+    <string name="obj_folder_title">Malzeme ve doku dosyaları</string>
+    <string name="obj_folder_message">%1$s yanındaki dosyaları kullanıyor: %2$s. Android uygulamaya yalnızca seçilen dosyayı verdi. Bunları da yüklemek için dosyanın bulunduğu klasörü seçin.</string>
+    <string name="obj_folder_choose">Klasör seç</string>
 </resources>

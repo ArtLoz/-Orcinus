@@ -8,4 +8,5 @@ parcelable TextureImportQuestionParcel {
     String defaultPreset;
     @nullable String originalMesh;
     @nullable String originalColors;
+    @nullable String originalTexture;
 }

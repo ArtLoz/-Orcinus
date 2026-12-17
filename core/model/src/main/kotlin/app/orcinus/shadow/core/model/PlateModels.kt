@@ -1370,6 +1370,8 @@ data class PlateState(
     val stepMesh: StepMeshQuestion? = null,
     /** TextureImportDialog, which a load of a file with a texture or colours waits for. */
     val textureImport: TextureImportDialogState? = null,
+    /** The folder an OBJ file's MTL files and textures are in, which a load waits for the user to grant. */
+    val objFolder: ObjFolderQuestion? = null,
     /** The project the plate is: its name and the document it is saved into. */
     val project: PlateProject = PlateProject(),
     /** A question of New Project or Open Project that waits for the user. */

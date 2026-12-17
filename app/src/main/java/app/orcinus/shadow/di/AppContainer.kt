@@ -114,6 +114,7 @@ import app.orcinus.shadow.domain.plate.MeasureUseCase
 import app.orcinus.shadow.domain.plate.MeshBooleanUseCase
 import app.orcinus.shadow.domain.plate.MovePlateToFrontUseCase
 import app.orcinus.shadow.domain.plate.MoveWipeTowerUseCase
+import app.orcinus.shadow.domain.plate.ObjCompanionsPrompt
 import app.orcinus.shadow.domain.plate.ObjectMeshRetention
 import app.orcinus.shadow.domain.plate.ObjectOrderUseCase
 import app.orcinus.shadow.domain.plate.ObjectTableUseCase
@@ -250,6 +251,7 @@ import app.orcinus.shadow.storage.android.AppDocumentExport
 import app.orcinus.shadow.storage.android.AppDocumentFolders
 import app.orcinus.shadow.storage.android.AppFileShare
 import app.orcinus.shadow.storage.android.AppGcodeOutputs
+import app.orcinus.shadow.storage.android.AppModelCompanions
 import app.orcinus.shadow.storage.android.AppModelSources
 import app.orcinus.shadow.storage.android.AppPlateCache
 import app.orcinus.shadow.storage.android.AppProjectBackupFiles
@@ -482,6 +484,9 @@ class AppContainer(context: Context) : AboutViewModelFactory {
         engine,
     )
 
+    /** The folder of an OBJ file's MTL files and textures, which a load of it asks for when it cannot read them. */
+    val objCompanions = ObjCompanionsPrompt(AppModelCompanions(applicationContext), plateRepository)
+
     private val editPlateObject = EditPlateObjectUseCase(engine, sceneFiles, plateRepository, applicationScope)
 
     // Plater::load_gcode() and load_gcode_files(): G-code files and exported files the preview shows on their own.
@@ -513,6 +518,7 @@ class AppContainer(context: Context) : AboutViewModelFactory {
         editPlateObject = editPlateObject,
         recentProjects = recentProjects,
         loadGcode = loadGcode,
+        objCompanions = objCompanions,
     )
 
     /** Files another app hands over, and "Import Zip Archive". */

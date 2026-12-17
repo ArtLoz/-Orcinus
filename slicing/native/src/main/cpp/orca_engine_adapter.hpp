@@ -2811,12 +2811,16 @@ struct TextureFilamentEntry {
 // the project's filaments, the preset a new physical filament takes
 // (resolve_default_virtual_filament_preset_name()), and the textured mesh in
 // its own colours for the "Original" view: original_mesh is a mesh file and
-// original_colors its colours file (see write_face_colors()).
+// original_colors its colours file (see write_face_colors()). A mesh with
+// textures and no colours of its own shows them (set_texture_render_data()):
+// original_texture is then a texture file with its images and the texture and
+// UVs of every face (see write_original_texture()), empty otherwise.
 struct TextureImportQuestion {
     std::vector<TextureFilamentEntry> filaments;
     std::string default_preset;
     std::string original_mesh;
     std::string original_colors;
+    std::string original_texture;
 };
 
 // TextureImportDialog's parameters for a computation (start_computation()):

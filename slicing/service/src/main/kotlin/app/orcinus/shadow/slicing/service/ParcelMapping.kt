@@ -567,6 +567,7 @@ internal fun TextureImportQuestion.toParcel() = TextureImportQuestionParcel().al
     it.defaultPreset = defaultPreset
     it.originalMesh = originalMesh?.value
     it.originalColors = originalColors?.value
+    it.originalTexture = originalTexture?.value
 }
 
 internal fun TextureImportQuestionParcel.toQuestion() = TextureImportQuestion(
@@ -585,6 +586,7 @@ internal fun TextureImportQuestionParcel.toQuestion() = TextureImportQuestion(
     defaultPreset = defaultPreset.orEmpty(),
     originalMesh = originalMesh?.let(::ScenePath),
     originalColors = originalColors?.let(::ScenePath),
+    originalTexture = originalTexture?.let(::ScenePath),
 )
 
 internal fun TexturePaintingOutcome.toParcel() = TexturePaintingParcel().also {

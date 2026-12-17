@@ -81,4 +81,7 @@
     <string name="plate_locked">プレートはロックされています</string>
     <string name="post_process_skipped">プロセスのポストプロセッシングスクリプトは実行されませんでした: Androidでは実行できません。</string>
     <string name="notification_minimize">最小化</string>
+    <string name="obj_folder_title">マテリアルとテクスチャのファイル</string>
+    <string name="obj_folder_message">%1$s は隣にあるファイルを使用しています: %2$s。Android がアプリに渡したのは選択したファイルだけです。これらも読み込むには、そのファイルがあるフォルダーを選択してください。</string>
+    <string name="obj_folder_choose">フォルダーを選択</string>
 </resources>

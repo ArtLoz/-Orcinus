@@ -81,4 +81,7 @@
     <string name="plate_locked">Placa bloquejada</string>
     <string name="post_process_skipped">Els scripts de postprocessament del procés no s\'han executat: Android no els pot executar.</string>
     <string name="notification_minimize">Minimitzar</string>
+    <string name="obj_folder_title">Fitxers de materials i textures</string>
+    <string name="obj_folder_message">%1$s fa servir fitxers que són al seu costat: %2$s. Android només ha donat a l\'aplicació el fitxer triat. Trieu la carpeta on és per carregar-los també.</string>
+    <string name="obj_folder_choose">Tria la carpeta</string>
 </resources>

@@ -81,4 +81,7 @@
     <string name="plate_locked">Plate đã khóa</string>
     <string name="post_process_skipped">Các script hậu xử lý của quy trình chưa được chạy: Android không thể chạy chúng.</string>
     <string name="notification_minimize">Thu nhỏ</string>
+    <string name="obj_folder_title">Tệp vật liệu và kết cấu</string>
+    <string name="obj_folder_message">%1$s dùng các tệp nằm cạnh nó: %2$s. Android chỉ cho ứng dụng đọc tệp bạn đã chọn. Hãy chọn thư mục chứa tệp đó để tải cả các tệp này.</string>
+    <string name="obj_folder_choose">Chọn thư mục</string>
 </resources>

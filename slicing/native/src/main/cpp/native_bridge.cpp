@@ -4661,7 +4661,7 @@ static jobject to_java(JNIEnv* env, const orcinus::orca::TextureImportQuestion& 
     const jmethodID constructor = env->GetMethodID(
         question_class,
         "<init>",
-        "([Lapp/orcinus/shadow/slicing/nativebridge/NativeTextureFilament;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"
+        "([Lapp/orcinus/shadow/slicing/nativebridge/NativeTextureFilament;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"
     );
     return env->NewObject(
         question_class,
@@ -4669,7 +4669,8 @@ static jobject to_java(JNIEnv* env, const orcinus::orca::TextureImportQuestion& 
         filaments,
         to_java(env, question.default_preset),
         to_java(env, question.original_mesh),
-        to_java(env, question.original_colors)
+        to_java(env, question.original_colors),
+        to_java(env, question.original_texture)
     );
 }
 

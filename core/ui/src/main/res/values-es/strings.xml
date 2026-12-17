@@ -81,4 +81,7 @@
     <string name="plate_locked">Cama bloqueada</string>
     <string name="post_process_skipped">Los scripts de posprocesado del proceso no se ejecutaron: Android no puede ejecutarlos.</string>
     <string name="notification_minimize">Minimizar</string>
+    <string name="obj_folder_title">Archivos de materiales y texturas</string>
+    <string name="obj_folder_message">%1$s usa archivos que están junto a él: %2$s. Android solo ha dado a la aplicación el archivo elegido. Elija la carpeta en la que está para cargarlos también.</string>
+    <string name="obj_folder_choose">Elegir carpeta</string>
 </resources>

@@ -136,6 +136,8 @@ fun FilamentPickerDialog(
                 horizontalArrangement = Arrangement.spacedBy(GRID_GAP),
                 verticalArrangement = Arrangement.spacedBy(GRID_GAP),
                 modifier = Modifier
+                    // On a short screen (a phone held sideways) the grid gives up rows, not the buttons under it.
+                    .weight(1f, fill = false)
                     .padding(vertical = 8.dp)
                     .heightIn(max = (CELL * MAX_VISIBLE_ROWS) + GRID_GAP * (MAX_VISIBLE_ROWS - 1)),
             ) {

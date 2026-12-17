@@ -81,4 +81,7 @@
     <string name="plate_locked">Пластину заблоковано</string>
     <string name="post_process_skipped">Скрипти постобробки з налаштувань процесу не виконано: Android не може їх запустити.</string>
     <string name="notification_minimize">Згорнути</string>
+    <string name="obj_folder_title">Файли матеріалів і текстур</string>
+    <string name="obj_folder_message">%1$s посилається на файли поруч із ним: %2$s. Android дозволив застосунку прочитати лише вибраний файл. Виберіть папку, у якій він лежить, щоб завантажити і їх.</string>
+    <string name="obj_folder_choose">Вибрати папку</string>
 </resources>

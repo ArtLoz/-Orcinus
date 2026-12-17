@@ -42,6 +42,19 @@ constexpr char colors_file_magic[4] = {'O', 'C', 'L', 'R'};
 constexpr std::uint32_t colors_file_version = 1;
 constexpr std::uint32_t none_color = 0xFFFFFFFFu;
 
+// The texture file :render:scene reads beside the "Original" view's mesh
+// (write_original_texture()): its images as RGB rows, and the texture and the
+// UVs of every triangle.
+constexpr char texture_file_magic[4] = {'O', 'T', 'E', 'X'};
+constexpr std::uint32_t texture_file_version = 1;
+
+// TexturePreviewCanvas::upload_textures() hands every image to OpenGL whole.
+// OpenGL ES 3.0 promises 2048 pixels a side (GL_MAX_TEXTURE_SIZE), and a
+// phone's memory takes several images of that size, not of 8192: a larger
+// image is shrunk by a whole factor first, each pixel the mean of those it
+// stands for. Orca shrinks none.
+constexpr int max_texture_side = 2048;
+
 // What the dialog keeps of a file between its requests: the textured mesh
 // (TextureImportDialog::m_textured_mesh) and its last painting (m_painted),
 // until the load that asked ends.
@@ -223,9 +236,152 @@ std::vector<TextureFilamentEntry> project_filaments(Slic3r::PresetBundle& bundle
     return entries;
 }
 
+// An image of width x height RGB pixels shrunk by the smallest whole factor
+// that brings both sides to max_texture_side or less.
+void shrink_texture(std::vector<unsigned char>& pixels, int& width, int& height)
+{
+    const int factor = (std::max(width, height) + max_texture_side - 1) / max_texture_side;
+    if (factor <= 1) {
+        return;
+    }
+    const int shrunk_width = std::max(1, width / factor);
+    const int shrunk_height = std::max(1, height / factor);
+    std::vector<unsigned char> shrunk(std::size_t(shrunk_width) * std::size_t(shrunk_height) * 3);
+    for (int y = 0; y < shrunk_height; ++y) {
+        for (int x = 0; x < shrunk_width; ++x) {
+            std::array<std::uint64_t, 3> sum{0, 0, 0};
+            std::uint64_t count = 0;
+            for (int sy = y * factor; sy < std::min(height, (y + 1) * factor); ++sy) {
+                for (int sx = x * factor; sx < std::min(width, (x + 1) * factor); ++sx) {
+                    const unsigned char* pixel = pixels.data() + (std::size_t(sy) * std::size_t(width) + std::size_t(sx)) * 3;
+                    sum[0] += pixel[0];
+                    sum[1] += pixel[1];
+                    sum[2] += pixel[2];
+                    ++count;
+                }
+            }
+            unsigned char* out = shrunk.data() + (std::size_t(y) * std::size_t(shrunk_width) + std::size_t(x)) * 3;
+            for (int channel = 0; channel < 3; ++channel) {
+                out[channel] = static_cast<unsigned char>((sum[std::size_t(channel)] + count / 2) / std::max<std::uint64_t>(count, 1));
+            }
+        }
+    }
+    pixels = std::move(shrunk);
+    width = shrunk_width;
+    height = shrunk_height;
+}
+
+// The TextureImportDialog constructor's texture data for the "Original" view
+// (set_texture_render_data()), written as a texture file: every texture
+// decoded and turned from BGR to RGB, nothing for one that does not decode;
+// the UVs of every face's corners, from the mesh's own UVs of every face or
+// of every vertex, (0, 0) without them; and the texture of every face, from
+// its material, or the first one without materials.
+bool write_original_texture(const Slic3r::TexturedMesh& mesh, const std::string& path)
+{
+    std::vector<std::vector<unsigned char>> tex_pixels_rgb;
+    std::vector<int> tex_widths;
+    std::vector<int> tex_heights;
+    tex_pixels_rgb.reserve(mesh.textures.size());
+    for (const Slic3r::TextureImage& ti : mesh.textures) {
+        std::vector<unsigned char> bgr_pixels;
+        int w = 0;
+        int h = 0;
+        if (Slic3r::decode_texture_to_pixels(ti, bgr_pixels, w, h) && !bgr_pixels.empty()) {
+            // Convert BGR to RGB for OpenGL
+            for (std::size_t p = 0; p + 2 < bgr_pixels.size(); p += 3) {
+                std::swap(bgr_pixels[p], bgr_pixels[p + 2]);
+            }
+            shrink_texture(bgr_pixels, w, h);
+            tex_pixels_rgb.push_back(std::move(bgr_pixels));
+        } else {
+            tex_pixels_rgb.emplace_back();
+            w = 0;
+            h = 0;
+        }
+        tex_widths.push_back(w);
+        tex_heights.push_back(h);
+    }
+
+    const std::size_t nf = mesh.indices.size();
+    const bool has_mapping = !mesh.material_texture_map.empty();
+
+    // Build per-face UV array
+    std::vector<std::array<std::array<float, 2>, 3>> face_uvs(nf);
+    for (std::size_t fi = 0; fi < nf; ++fi) {
+        for (int vi = 0; vi < 3; ++vi) {
+            face_uvs[fi][std::size_t(vi)] = {0.f, 0.f};
+        }
+        if (mesh.has_face_uvs()) {
+            if (fi >= mesh.uv_indices.size()) {
+                continue;
+            }
+            const auto& ui = mesh.uv_indices[fi];
+            for (int vi = 0; vi < 3; ++vi) {
+                const int idx = ui[std::size_t(vi)];
+                if (idx >= 0 && std::size_t(idx) < mesh.uv_coords.size()) {
+                    face_uvs[fi][std::size_t(vi)] = mesh.uv_coords[std::size_t(idx)];
+                }
+            }
+        } else if (!mesh.uvs.empty()) {
+            const auto& face = mesh.indices[fi];
+            for (int vi = 0; vi < 3; ++vi) {
+                const int idx = face[std::size_t(vi)];
+                if (idx >= 0 && std::size_t(idx) < mesh.uvs.size()) {
+                    face_uvs[fi][std::size_t(vi)] = mesh.uvs[std::size_t(idx)];
+                }
+            }
+        }
+    }
+
+    // Build per-face texture index
+    std::vector<int> face_tex_ids(nf, 0);
+    for (std::size_t fi = 0; fi < nf; ++fi) {
+        const int mat_idx = fi < mesh.material_ids.size() ? mesh.material_ids[fi] : -1;
+        if (has_mapping && mat_idx >= 0 && std::size_t(mat_idx) < mesh.material_texture_map.size()) {
+            face_tex_ids[fi] = mesh.material_texture_map[std::size_t(mat_idx)];
+        } else if (!tex_pixels_rgb.empty()) {
+            face_tex_ids[fi] = 0;
+        } else {
+            face_tex_ids[fi] = -1;
+        }
+    }
+
+    const std::string temporary_path = path + ".part";
+    {
+        std::ofstream out(temporary_path, std::ios::binary | std::ios::trunc);
+        const auto write_u32 = [&out](const std::uint32_t value) { out.write(reinterpret_cast<const char*>(&value), sizeof(value)); };
+        out.write(texture_file_magic, sizeof(texture_file_magic));
+        write_u32(texture_file_version);
+        write_u32(std::uint32_t(tex_pixels_rgb.size()));
+        for (std::size_t i = 0; i < tex_pixels_rgb.size(); ++i) {
+            write_u32(std::uint32_t(std::max(tex_widths[i], 0)));
+            write_u32(std::uint32_t(std::max(tex_heights[i], 0)));
+            out.write(reinterpret_cast<const char*>(tex_pixels_rgb[i].data()), std::streamsize(tex_pixels_rgb[i].size()));
+        }
+        write_u32(std::uint32_t(nf));
+        for (std::size_t fi = 0; fi < nf; ++fi) {
+            const std::int32_t texture = face_tex_ids[fi];
+            out.write(reinterpret_cast<const char*>(&texture), sizeof(texture));
+            for (const auto& uv : face_uvs[fi]) {
+                out.write(reinterpret_cast<const char*>(uv.data()), 2 * sizeof(float));
+            }
+        }
+        if (!out) {
+            out.close();
+            std::remove(temporary_path.c_str());
+            return false;
+        }
+    }
+    boost::system::error_code error;
+    boost::filesystem::rename(temporary_path, path, error);
+    return !error;
+}
+
 // The TextureImportDialog constructor's "Original" view: the textured mesh in
-// the colours the file gives its faces, or that its textures give them
-// (sample_original_face_colors()); the faces stay grey without either.
+// the colours the file gives its faces, or with its textures and, for the
+// faces without one, the colours they give them (sample_original_face_colors());
+// the faces stay grey without either.
 void write_original(const Slic3r::TexturedMesh& mesh, const std::string& output_prefix, TextureImportQuestion& question)
 {
     std::vector<std::array<std::size_t, 3>> colors = mesh.precomputed_face_colors;
@@ -238,6 +394,15 @@ void write_original(const Slic3r::TexturedMesh& mesh, const std::string& output_
         !write_face_colors(distinct_colors(colors), colors, question.original_colors)) {
         question.original_mesh.clear();
         question.original_colors.clear();
+        return;
+    }
+    // Pre-computed face colors (OBJ vertex colors / MTL face colors) are the
+    // Original preview by themselves; textures show only without them.
+    if (mesh.precomputed_face_colors.empty() && !mesh.textures.empty()) {
+        question.original_texture = output_prefix + "-texture-original.texture";
+        if (!write_original_texture(mesh, question.original_texture)) {
+            question.original_texture.clear();
+        }
     }
 }
 

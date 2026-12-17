@@ -81,4 +81,7 @@
     <string name="plate_locked">盘已锁定</string>
     <string name="post_process_skipped">未运行工艺中的后处理脚本：Android 无法运行这些脚本。</string>
     <string name="notification_minimize">最小化</string>
+    <string name="obj_folder_title">材质和纹理文件</string>
+    <string name="obj_folder_message">%1$s 使用了它旁边的文件：%2$s。Android 只向应用提供了所选的文件。请选择它所在的文件夹，以便一并加载这些文件。</string>
+    <string name="obj_folder_choose">选择文件夹</string>
 </resources>

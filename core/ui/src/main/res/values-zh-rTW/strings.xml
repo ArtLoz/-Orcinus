@@ -81,4 +81,7 @@
     <string name="plate_locked">列印板已鎖定</string>
     <string name="post_process_skipped">未執行列印參數中的後處理腳本：Android 無法執行這些腳本。</string>
     <string name="notification_minimize">最小化</string>
+    <string name="obj_folder_title">材質和紋理檔案</string>
+    <string name="obj_folder_message">%1$s 使用了它旁邊的檔案：%2$s。Android 只向應用程式提供了所選的檔案。請選擇它所在的資料夾，以便一併載入這些檔案。</string>
+    <string name="obj_folder_choose">選擇資料夾</string>
 </resources>

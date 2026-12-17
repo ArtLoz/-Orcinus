@@ -36,14 +36,24 @@ data class TextureFilamentEntry(
  * What TextureImportDialog opens on: the project's [filaments], the preset a
  * new physical filament takes, and the textured mesh in its own colours for
  * the "Original" view (a mesh file and its colours file; null when they could
- * not be written).
+ * not be written), with its textures when it has them and no colours of its
+ * own ([originalTexture], the texture file of set_texture_render_data()).
  */
 data class TextureImportQuestion(
     val filaments: List<TextureFilamentEntry>,
     val defaultPreset: String = "",
     val originalMesh: ScenePath? = null,
     val originalColors: ScenePath? = null,
+    val originalTexture: ScenePath? = null,
 )
+
+/**
+ * The question of an OBJ file whose MTL files or textures the app could not
+ * read (Android's document picker gives the app the picked file alone): the
+ * file's [name], the names of the [missing] files as it gives them, and the
+ * folder that holds it, for the folder picker to open in.
+ */
+data class ObjFolderQuestion(val name: String, val missing: List<String>, val folder: ExternalDocumentReference? = null)
 
 /** The mesh repair question's answer (TexturePaintingSettings::MeshRepairDecision). */
 enum class TextureMeshRepair { ASK, IMPORT_WITHOUT_REPAIR, REPAIR_AND_IMPORT }

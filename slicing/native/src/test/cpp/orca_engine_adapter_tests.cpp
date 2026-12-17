@@ -6090,6 +6090,168 @@ TEST_CASE("A GLB file with a texture asks TextureImportDialog, which finds its t
     CHECK_FALSE(loaded.objects.front().painted.empty());
 }
 
+namespace {
+
+// The texture file of the "Original" view (texture_file_magic of texture_import.cpp).
+struct OriginalTexture {
+    std::vector<std::array<std::uint32_t, 2>> sizes;
+    std::vector<std::vector<unsigned char>> pixels;
+    std::vector<std::int32_t> faces;
+    std::vector<std::array<float, 6>> uvs;
+};
+
+OriginalTexture read_original_texture(const std::string& path)
+{
+    std::ifstream in(path, std::ios::binary);
+    std::array<char, 4> magic{};
+    in.read(magic.data(), 4);
+    REQUIRE(std::string(magic.data(), 4) == "OTEX");
+    const auto read_u32 = [&in]() {
+        std::uint32_t value = 0;
+        in.read(reinterpret_cast<char*>(&value), sizeof(value));
+        return value;
+    };
+    REQUIRE(read_u32() == 1);
+    OriginalTexture texture;
+    const std::uint32_t images = read_u32();
+    for (std::uint32_t i = 0; i < images; ++i) {
+        const std::uint32_t width = read_u32();
+        const std::uint32_t height = read_u32();
+        texture.sizes.push_back({width, height});
+        std::vector<unsigned char> pixels(std::size_t(width) * height * 3);
+        in.read(reinterpret_cast<char*>(pixels.data()), std::streamsize(pixels.size()));
+        texture.pixels.push_back(std::move(pixels));
+    }
+    const std::uint32_t faces = read_u32();
+    for (std::uint32_t i = 0; i < faces; ++i) {
+        std::int32_t id = 0;
+        in.read(reinterpret_cast<char*>(&id), sizeof(id));
+        std::array<float, 6> uv{};
+        in.read(reinterpret_cast<char*>(uv.data()), sizeof(uv));
+        texture.faces.push_back(id);
+        texture.uvs.push_back(uv);
+    }
+    REQUIRE(in.good());
+    return texture;
+}
+
+// A 4 x 2 PNG image: its left half red, its right half blue.
+const std::vector<unsigned char> two_color_png = {
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x04, 0x00,
+    0x00, 0x00, 0x02, 0x08, 0x02, 0x00, 0x00, 0x00, 0xF0, 0xCA, 0xEA, 0x34, 0x00, 0x00, 0x00, 0x13, 0x49, 0x44, 0x41, 0x54, 0x78,
+    0xDA, 0x63, 0xF8, 0xCF, 0xC0, 0x00, 0x44, 0x60, 0xE2, 0x3F, 0x03, 0x32, 0x07, 0x00, 0x67, 0xB2, 0x07, 0xF9, 0xF7, 0x92, 0x56,
+    0x82, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82};
+
+// A 20 mm cube whose bottom, front and left faces take the red half of the
+// texture and the others the blue half, through one material whose map_Kd
+// names the image in another case than its file's.
+const char* const textured_cube_obj = R"(mtllib cube.mtl
+v 0 0 0
+v 20 0 0
+v 20 20 0
+v 0 20 0
+v 0 0 20
+v 20 0 20
+v 20 20 20
+v 0 20 20
+vt 0.25 0.5
+vt 0.75 0.5
+usemtl Painted
+f 1/1 3/1 2/1
+f 1/1 4/1 3/1
+f 1/1 2/1 6/1
+f 1/1 6/1 5/1
+f 1/1 5/1 8/1
+f 1/1 8/1 4/1
+f 5/2 6/2 7/2
+f 5/2 7/2 8/2
+f 4/2 8/2 7/2
+f 4/2 7/2 3/2
+f 2/2 3/2 7/2
+f 2/2 7/2 6/2
+)";
+
+}  // namespace
+
+TEST_CASE("An OBJ file with its MTL file and texture beside it shows the texture in TextureImportDialog", "[Adapter][Import][Texture]")
+{
+    require_engine();
+    // The files as they lie in a folder the user granted, or as the app unzips
+    // them from an archive: the MTL file beside the OBJ file, the image in a folder.
+    const std::string folder = device_dir + "/tmp/import/textured-cube";
+    fs::remove_all(folder);
+    const std::string obj = folder + "/cube.obj";
+    write_text(obj, textured_cube_obj);
+
+    SECTION("with its texture")
+    {
+        write_text(folder + "/cube.mtl", "newmtl Painted\nKd 1 1 1\nmap_Kd -s 1 1 1 Textures/Two_Colors.PNG\n");
+        write_text(folder + "/textures/two_colors.png", std::string(two_color_png.begin(), two_color_png.end()));
+        const orca::ImportedModels asked = orca::import_model(obj, k2_plus_profiles(), {}, import_prefix("textured-cube"), {});
+        INFO(asked.message);
+        REQUIRE(asked.status == orca::SceneStatus::success);
+        REQUIRE(asked.texture);
+        CHECK(fs::exists(asked.texture_question.original_mesh));
+        CHECK(fs::exists(asked.texture_question.original_colors));
+        REQUIRE_FALSE(asked.texture_question.original_texture.empty());
+        // set_texture_render_data(): the image in RGB, and every face on it
+        // with the UVs its corners name, V turned as obj_to_textured_mesh() turns it.
+        const OriginalTexture texture = read_original_texture(asked.texture_question.original_texture);
+        REQUIRE(texture.sizes.size() == 1);
+        CHECK(texture.sizes.front() == std::array<std::uint32_t, 2>{4, 2});
+        const std::vector<unsigned char>& pixels = texture.pixels.front();
+        CHECK(std::vector<unsigned char>(pixels.begin(), pixels.begin() + 3) == std::vector<unsigned char>{255, 0, 0});
+        CHECK(std::vector<unsigned char>(pixels.begin() + 9, pixels.begin() + 12) == std::vector<unsigned char>{0, 0, 255});
+        REQUIRE(texture.faces.size() == 12);
+        CHECK(std::all_of(texture.faces.begin(), texture.faces.end(), [](const std::int32_t id) { return id == 0; }));
+        CHECK(texture.uvs.front()[0] == Catch::Approx(0.25f));
+        CHECK(texture.uvs.front()[1] == Catch::Approx(0.5f));
+        CHECK(texture.uvs.back()[0] == Catch::Approx(0.75f));
+
+        // The texture's two colours are the painting's.
+        orca::TexturePaintingRequest request;
+        request.color_count = 2;
+        const orca::TexturePainting painting = orca::texture_painting(obj, request, output_path("textured-cube-painting"));
+        REQUIRE(painting.ok);
+        REQUIRE(painting.cluster_colors.size() == 2);
+        orca::TextureImportChoice skip;
+        skip.answer = orca::TextureImportAnswer::skipped;
+        const orca::ImportedModels loaded = orca::import_model(obj, k2_plus_profiles(), {}, import_prefix("textured-cube-skip"), {},
+                                                               orca::ModelLoad::geometry, false, {}, skip);
+        REQUIRE(loaded.objects.size() == 1);
+    }
+    SECTION("without its MTL file the geometry loads alone")
+    {
+        const orca::ImportedModels loaded = orca::import_model(obj, k2_plus_profiles(), {}, import_prefix("textured-cube-alone"), {});
+        INFO(loaded.message);
+        REQUIRE(loaded.status == orca::SceneStatus::success);
+        CHECK_FALSE(loaded.texture);
+        CHECK(loaded.objects.size() == 1);
+    }
+}
+
+TEST_CASE("Orca's textured sphere shows its JPEG texture from a folder beside it", "[Adapter][Import][Texture]")
+{
+    require_engine();
+    const std::string path = device_dir + "/data/texture_import/two_color_sphere/test_two_color_sphere_textured.obj";
+    const orca::ImportedModels asked = orca::import_model(path, k2_plus_profiles(), {}, import_prefix("textured-sphere"), {});
+    INFO(asked.message);
+    REQUIRE(asked.status == orca::SceneStatus::success);
+    REQUIRE(asked.texture);
+    REQUIRE_FALSE(asked.texture_question.original_texture.empty());
+    const OriginalTexture texture = read_original_texture(asked.texture_question.original_texture);
+    // Both materials name textures/two_color.jpg, which loads once.
+    REQUIRE(texture.sizes.size() == 1);
+    CHECK(texture.sizes.front() == std::array<std::uint32_t, 2>{8, 8});
+    CHECK_FALSE(texture.faces.empty());
+    CHECK(std::all_of(texture.faces.begin(), texture.faces.end(), [](const std::int32_t id) { return id == 0; }));
+    // The load ended, and its texture is let go.
+    orca::TextureImportChoice skip;
+    skip.answer = orca::TextureImportAnswer::skipped;
+    CHECK(orca::import_model(path, k2_plus_profiles(), {}, import_prefix("textured-sphere-skip"), {}, orca::ModelLoad::geometry, false, {}, skip)
+              .objects.size() == 1);
+}
+
 TEST_CASE("A model that looks like metres offers to be scaled to millimetres", "[Adapter][Import]")
 {
     require_engine();

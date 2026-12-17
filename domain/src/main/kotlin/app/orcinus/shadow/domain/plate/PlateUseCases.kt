@@ -1044,6 +1044,8 @@ class AddModelToPlateUseCase(
     private val texturePrompt: TextureImportPrompt? = null,
     /** Plater::load_gcode() of a G-code file Open Project picked, and the G-code of an exported file's plates. */
     private val loadGcode: LoadGcodeUseCase? = null,
+    /** The MTL files and textures of an OBJ file the user picked, which the document picker leaves out. */
+    private val objCompanions: ObjCompanionsPrompt? = null,
 ) {
     operator fun invoke(reference: ExternalDocumentReference) = invoke(listOf(reference))
 
@@ -1068,6 +1070,7 @@ class AddModelToPlateUseCase(
                     is ModelImportOutcome.Success -> picked += reference to imported.model
                 }
             }
+            picked.forEach { (reference, model) -> objCompanions?.complete(model.path, model.displayName, reference) }
             val projects = picked.filter { (_, model) -> model.path.value.endsWith(".3mf", ignoreCase = true) }
             val models = picked.filterNot { it in projects }
             // add_file(): with "Add STL/STEP files to recent files list" the models join the recent files once they load.
@@ -1179,6 +1182,7 @@ class AddModelToPlateUseCase(
             repository.update { it.copy(importing = false) }
             return
         }
+        picked.document?.let { objCompanions?.complete(path, picked.displayName ?: path.value.substringAfterLast('/'), it) }
         val batch = picked.copy(loadProject = true)
         when (preferences[AppConfigKeys.PROJECT_LOAD_BEHAVIOUR]) {
             AppConfigKeys.LOAD_GEOMETRY_ONLY -> replacePlate(path, batch.copy(load = ModelLoad.GEOMETRY))

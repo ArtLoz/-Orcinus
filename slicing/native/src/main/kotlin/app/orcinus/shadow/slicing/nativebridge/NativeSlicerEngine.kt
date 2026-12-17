@@ -3667,6 +3667,7 @@ class NativeSlicerEngine(context: Context) :
         defaultPreset = defaultPreset,
         originalMesh = originalMesh.takeIf(String::isNotEmpty)?.let(::ScenePath),
         originalColors = originalColors.takeIf(String::isNotEmpty)?.let(::ScenePath),
+        originalTexture = originalTexture.takeIf(String::isNotEmpty)?.let(::ScenePath),
     )
 
     /** ImportedModels in orca_engine_adapter.hpp. */
