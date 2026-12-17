@@ -1451,6 +1451,12 @@ data class PlateState(
      */
     val overhangNormalZ: Float? = null,
     /**
+     * GLCanvas3D::CenterOfMass::model_markers() of every object, by its mesh,
+     * in its own coordinates: what the canvas's center of mass markers weigh,
+     * worked out while "Center of mass" is on; empty otherwise.
+     */
+    val objectMasses: Map<ScenePath, ObjectMass> = emptyMap(),
+    /**
      * The plate applied to its print and validated after its last change
      * (Plater::priv::update_background_process()); null while there is
      * nothing to validate or the engine has not answered.

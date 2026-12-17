@@ -1548,6 +1548,9 @@ abstract class SlicerService<E> : Service()
         override fun overhangNormalZ(profiles: ProfilesParcel): Double =
             runBlocking { engine.overhangNormalZ(profiles.toProfiles()) }?.toDouble() ?: Double.NaN
 
+        override fun objectMasses(plate: Array<PlacedModelParcel>, profiles: ProfilesParcel): ObjectMassesParcel? =
+            runBlocking { engine.objectMasses(plate.toPlacedModels(), profiles.toProfiles()) }?.toObjectMassesParcel()
+
         override fun thumbnailSizes(profiles: ProfilesParcel): ThumbnailSizesParcel =
             runBlocking { engine.thumbnailSizes(profiles.toProfiles()) }.toParcel()
     }

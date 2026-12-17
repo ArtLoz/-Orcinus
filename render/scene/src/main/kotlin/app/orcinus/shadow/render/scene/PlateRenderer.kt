@@ -6,6 +6,7 @@ import android.opengl.GLSurfaceView
 import androidx.compose.ui.geometry.Rect
 import app.orcinus.shadow.core.model.BedLogoKind
 import app.orcinus.shadow.core.model.BuildVolumeShape
+import app.orcinus.shadow.core.model.CenterOfMassKind
 import app.orcinus.shadow.core.model.ColorRgba
 import app.orcinus.shadow.core.model.ImexMarkers
 import app.orcinus.shadow.core.model.ImexVizTheme
@@ -166,7 +167,22 @@ internal class SceneFrame(
     val bedType: String? = null,
     /** _render_platelist()'s render_cali: the 3D view shows the calibration lines, the preview does not. */
     val calibrationLogo: Boolean = false,
+    /**
+     * GLCanvas3D::_is_xray_view_active(): the canvas menu's "X-Ray" draws the
+     * volumes see-through in one pass instead of shaded, outside the preview
+     * and while neither a painting tool nor the variable layer height draws them.
+     */
+    val xray: Boolean = false,
+    /** CenterOfMass::render(): the center of mass markers, in the order they are drawn; none while they hide. */
+    val centerOfMass: List<SceneMassMarker> = emptyList(),
 )
+
+/**
+ * A center of mass marker as CenterOfMass::render() draws it: a sphere at
+ * [center] of [radius] in the world, as large on the screen whatever the
+ * zoom, in the colours of its [kind], [alpha] opaque.
+ */
+internal class SceneMassMarker(val center: Vec3, val kind: CenterOfMassKind, val radius: Double, val alpha: Float = 1f)
 
 /** Whether [sceneObject] is drawn selected: its copy is, and it is the selected volume when one is selected alone. */
 internal fun SceneFrame.selects(sceneObject: SceneObject): Boolean =
@@ -279,6 +295,8 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
     private var grabberCone: GlVertexArray? = null
     private var grabberCube: GlVertexArray? = null
     private var grabberSphere: GlVertexArray? = null
+    /** CenterOfMass::m_octants: the marker's two sets of alternating octants. */
+    private var massOctants: List<GlVertexArray>? = null
     /** The cut gizmo's connector shapes, by mesh file. */
     private val gizmoMeshes = HashMap<String, Pair<MeshData, GlVertexArray>>()
     /** The build volume of the current plate while the objects are drawn. */
@@ -419,6 +437,7 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
         grabberCone = null
         grabberCube = null
         grabberSphere = null
+        massOctants = null
         gizmoMeshes.clear()
         labelTextures.clear()
         offscreen = null
@@ -471,7 +490,10 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
         target?.bind()
         frame.layerEditing?.let(::updateLayerTexture)
         renderScene(programs, frame)
-        if (target == null) renderTranslucent(programs, frame)
+        if (target == null) {
+            renderTranslucent(programs, frame)
+            renderCenterOfMass(programs.gouraudLight, frame)
+        }
         if (target != null) {
             // GLCanvas3D::render(): the SSAO pass, then the FXAA pass.
             if (frame.ssao) {
@@ -480,6 +502,8 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
                 renderSsao(programs, frame, target)
             }
             renderTranslucent(programs, frame)
+            // After the occlusion pass, which would shade it as the surface behind it.
+            renderCenterOfMass(programs.gouraudLight, frame)
             target.resolve()
             if (fxaa) renderFxaa(programs.fxaa, target) else renderFrame(programs.flatTexture, target)
         }
@@ -501,6 +525,38 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
         layer.drawTranslucent(frame.view.toFloatArray(), frame.projection)
         renderToolMarker(programs.gouraudLight, frame)
         bindShadowMap(false)
+    }
+
+    /**
+     * GLCanvas3D::CenterOfMass::render(): every marker a sphere of alternating
+     * octants in its kind's two colours, seen through the object it lies in;
+     * culling keeps the sphere's far half behind its near one.
+     */
+    private fun renderCenterOfMass(light: GlProgram, frame: SceneFrame) {
+        if (frame.centerOfMass.isEmpty()) return
+        val octants = massOctants ?: CenterOfMass.octants().map(::meshArray).also { massOctants = it }
+        GLES30.glDisable(GLES30.GL_DEPTH_TEST)
+        GLES30.glEnable(GLES30.GL_CULL_FACE)
+        GLES30.glCullFace(GLES30.GL_BACK)
+        light.use()
+        light.setMatrix4("projection_matrix", frame.projection)
+        light.setMatrix3("view_normal_matrix", frame.view.linearToFloatArray())
+        light.setFloat("emission_factor", CenterOfMass.EMISSION)
+        // The preview's faded markers of the finished print blend over what is behind them.
+        GLES30.glEnable(GLES30.GL_BLEND)
+        GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+        for (marker in frame.centerOfMass) {
+            val world = Affine3.assemble(marker.center, Vec3.ZERO, Vec3(marker.radius, marker.radius, marker.radius))
+            light.setMatrix4("view_model_matrix", (frame.view * world).toFloatArray())
+            octants.forEachIndexed { index, octant ->
+                val color = CenterOfMass.COLORS[marker.kind.ordinal][index]
+                light.setVec4("uniform_color", color.red, color.green, color.blue, marker.alpha)
+                octant.draw()
+            }
+        }
+        light.setFloat("emission_factor", 0f)
+        GLES30.glDisable(GLES30.GL_BLEND)
+        GLES30.glDisable(GLES30.GL_CULL_FACE)
     }
 
     /** The frame drawn off screen at the view's size, made again when the view changes size. */
@@ -1588,6 +1644,22 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
         val (forcedContours, contours) = shown.filter { frame.sinkingContours && drawsSinkingContour(it) }
             .partition { frame.forceSinkingContours && frame.selects(it) }
         programs?.let { renderSinkingContours(it.flat, frame, contours, over = false) }
+        // Orca: X-Ray replaces both shaded passes with a single one; the collision volumes'
+        // intersections still follow it, and the IDEX/IQEX ghosts go through its shader.
+        if (frame.xray) {
+            programs?.let { all ->
+                renderXrayVolumes(all.xray, frame, shown)
+                if (!frame.assembly && !frame.platesHidden) renderExclusionVolumeIntersections(all.flat, frame)
+                if (!frame.assembly) {
+                    renderBeltPurgeTower(all.gouraudLight, frame)
+                    renderImexGhostsXray(all.xray, frame)
+                }
+                renderSinkingContours(all.flat, frame, forcedContours, over = true)
+            }
+            GLES30.glDisable(GLES30.GL_CULL_FACE)
+            GLES30.glDisable(GLES30.GL_DEPTH_TEST)
+            return
+        }
         program.use()
         // GLCanvas3D::_render_objects(): opengl_phong_ssao as it is, which the phong shader leaves to the SSAO pass.
         program.setBoolean("enable_ssao", frame.ssaoSetting)
@@ -1710,6 +1782,51 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
     }
 
     /**
+     * GLCanvas3D::_render_xray_volumes(): every volume through the "xray"
+     * shader, with the depth writes off so every surface along a view ray
+     * composites, not just the nearest one, and the back faces kept for the
+     * far wall of a hollow part. The low, near-uniform coverage the shader
+     * emits saturates towards the volume colour whatever the order, so the
+     * volumes are not sorted. The assembly view leaves out its modifiers and
+     * the wipe tower; no outline, which only the object shaders draw.
+     */
+    private fun renderXrayVolumes(xray: GlProgram, frame: SceneFrame, volumes: List<SceneObject>) {
+        GLES30.glDepthMask(false)
+        GLES30.glEnable(GLES30.GL_BLEND)
+        GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+        GLES30.glDisable(GLES30.GL_CULL_FACE)
+        xray.use()
+        xray.setMatrix4("projection_matrix", frame.projection)
+        xray.setVec2("z_range", -Float.MAX_VALUE, Float.MAX_VALUE)
+        val clippingPlane = frame.clippingPlane
+        if (clippingPlane != null) {
+            xray.setVec4("clipping_plane", clippingPlane[0], clippingPlane[1], clippingPlane[2], clippingPlane[3])
+        } else {
+            xray.setVec4("clipping_plane", 0f, 0f, 1f, Float.MAX_VALUE)
+        }
+        for (volume in volumes) {
+            if (frame.assembly && (volume.modifier || volume.index == WIPE_TOWER_INDEX)) continue
+            drawVolume(xray, frame, volume, outline = false)
+        }
+        GLES30.glEnable(GLES30.GL_CULL_FACE)
+        GLES30.glDisable(GLES30.GL_BLEND)
+        GLES30.glDepthMask(true)
+    }
+
+    /**
+     * GLCanvas3D::_render_imex_ghosts_xray(): the ghosts are no volumes of the
+     * scene, so the X-Ray pass does not reach them on its own; they go through
+     * its shader with its blend and depth state and two-sided, which makes a
+     * ghost read as one more see-through body.
+     */
+    private fun renderImexGhostsXray(xray: GlProgram, frame: SceneFrame) {
+        xray.use()
+        GLES30.glDisable(GLES30.GL_CULL_FACE)
+        renderImexGhosts(xray, frame, xrayPass = true)
+        GLES30.glEnable(GLES30.GL_CULL_FACE)
+    }
+
+    /**
      * GLCanvas3D::_render_imex_ghosts(): the ghosts of the current plate alone,
      * every model part of a copy on it through each secondary head's
      * transformation, the copy's live one followed during a drag
@@ -1717,7 +1834,7 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
      * stamps, blended without writing the depth; outside the build volume's
      * check and without the slope.
      */
-    private fun renderImexGhosts(program: GlProgram, frame: SceneFrame) {
+    private fun renderImexGhosts(program: GlProgram, frame: SceneFrame, xrayPass: Boolean = false) {
         val ghosts = imexGhosts ?: return
         if (ghosts.heads.isEmpty()) return
         val volumes = objects.filter(ghosts::ghosts)
@@ -1732,7 +1849,9 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
             val mesh = gpuObjects[volume.key]?.second ?: continue
             for (head in ghosts.heads) {
                 val world = head.world(origin, volume.world)
-                program.setVec4("uniform_color", head.color.red, head.color.green, head.color.blue, head.color.alpha)
+                // X-Ray derives its own coverage from the view angle and multiplies the colour's alpha into it,
+                // so a ghost carrying its translucency as well would composite fainter than the body it mirrors.
+                program.setVec4("uniform_color", head.color.red, head.color.green, head.color.blue, if (xrayPass) 1f else head.color.alpha)
                 program.setMatrix4("volume_world_matrix", world.toFloatArray())
                 program.setMatrix4("view_model_matrix", (frame.view * world).toFloatArray())
                 program.setMatrix3("view_normal_matrix", normalMatrix(frame.view, world))
@@ -1926,8 +2045,8 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
     }
 
-    /** GLVolume::render(): one volume with the shader's uniforms for it. */
-    private fun drawVolume(program: GlProgram, frame: SceneFrame, sceneObject: SceneObject) {
+    /** GLVolume::render(): one volume with the shader's uniforms for it, outlined by a shader that can ([outline]). */
+    private fun drawVolume(program: GlProgram, frame: SceneFrame, sceneObject: SceneObject, outline: Boolean = true) {
         val mesh = gpuObjects[sceneObject.key]?.second ?: return
         // GLGizmoPainterBase::render_triangles(): the plane clips the painted copy alone.
         frame.clippedIndex?.let { index ->
@@ -1973,7 +2092,7 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
         val leftHanded = sceneObject.world.isLeftHanded
         if (leftHanded) GLES30.glFrontFace(GLES30.GL_CW)
         // GLVolumeCollection::render(): a selected volume with "Outline" on.
-        val depth = if (frame.outline && frame.selects(sceneObject) && !sceneObject.paintedByTool) depthTarget() else null
+        val depth = if (outline && frame.outline && frame.selects(sceneObject) && !sceneObject.paintedByTool) depthTarget() else null
         if (depth != null) renderWithOutline(program, mesh, depth) else mesh.draw()
         if (leftHanded) GLES30.glFrontFace(GLES30.GL_CCW)
     }
@@ -2304,6 +2423,7 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
         val printbed = GlProgram(assets, "printbed")
         val printbedShadow = GlProgram(assets, "printbed_shadow")
         val variableLayerHeight = GlProgram(assets, "variable_layer_height")
+        val xray = GlProgram(assets, "xray")
     }
 
     /**

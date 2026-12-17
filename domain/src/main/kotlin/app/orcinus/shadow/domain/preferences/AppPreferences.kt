@@ -103,6 +103,7 @@ class AppPreferences(private val store: AppConfigStore) {
             // GCodeViewer::render_markers() and MainFrame's View menu compare with "false" alone.
             imexToolheadBoxes = values[AppConfigKeys.SHOW_IMEX_TOOLHEAD_BOXES] != "false",
             collisionVolumes = AppConfigKeys.bool(values[AppConfigKeys.SHOW_COLLISION_VOLUMES]),
+            centerOfMass = AppConfigKeys.bool(values[AppConfigKeys.SHOW_CENTER_OF_MASS]),
         )
     }
 }

@@ -89,6 +89,12 @@ data class CanvasPreferences(
      * all collision volumes"); off by default (AppConfig::set_defaults()).
      */
     val collisionVolumes: Boolean = false,
+    /**
+     * show_center_of_mass: the canvases mark the centers of mass of the
+     * plates, the objects and the parts of an assembly (the canvas menu's
+     * "Center of mass"); off by default (AppConfig::set_defaults()).
+     */
+    val centerOfMass: Boolean = false,
 )
 
 /**
@@ -163,6 +169,8 @@ object AppConfigKeys {
     const val SHOW_IMEX_TOOLHEAD_BOXES = "show_imex_toolhead_boxes"
     /** The View menu's "Show all collision volumes" (Plater::are_collision_volumes_shown()). */
     const val SHOW_COLLISION_VOLUMES = "show_collision_volumes"
+    /** The canvas menu's "Center of mass" (GUI_App::show_center_of_mass()). */
+    const val SHOW_CENTER_OF_MASS = "show_center_of_mass"
     const val SHOW_GCODE_WINDOW = "show_gcode_window"
     const val PREVIEW_DEFAULT_VIEW_TYPE = "preview_default_view_type"
     const val PREVIEW_LAST_VIEW_TYPE = "preview_last_view_type"
@@ -266,6 +274,7 @@ object AppConfigKeys {
         IMEX_PRE_SLICE_WARNINGS,
         SHOW_IMEX_TOOLHEAD_BOXES,
         SHOW_COLLISION_VOLUMES,
+        SHOW_CENTER_OF_MASS,
         ENABLE_HIGH_LOW_TEMP_MIXED_PRINTING,
         AUTO_SLICE_AFTER_CHANGE,
         AUTO_SLICE_CHANGE_DELAY_SECONDS,

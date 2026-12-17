@@ -7,6 +7,7 @@ import app.orcinus.shadow.core.model.BoundingSphere
 import app.orcinus.shadow.core.model.BrimEarsSetup
 import app.orcinus.shadow.core.model.BrimPoint
 import app.orcinus.shadow.core.model.BuildVolumeFit
+import app.orcinus.shadow.core.model.CenterOfMassView
 import app.orcinus.shadow.core.model.ClippingPlane
 import app.orcinus.shadow.core.model.ColorRgba
 import app.orcinus.shadow.core.model.CoordinateSystem
@@ -377,6 +378,15 @@ data class PrepareUiState(
     val exclusion: PlateExclusion = PlateExclusion(),
     /** The ghosts of the current plate's secondary IDEX/IQEX heads (PartPlate::get_imex_ghost_volumes()); null for none. */
     val imexGhosts: ImexGhosts? = null,
+    /**
+     * What the canvas's center of mass markers weigh (GLCanvas3D::CenterOfMass),
+     * once the engine worked it out while "Center of mass" is on; null while
+     * a tool but the move, rotate, scale and lay on face ones works on the
+     * surface a marker would cover, and in the assembly view.
+     */
+    val centerOfMass: CenterOfMassView? = null,
+    /** Plater::is_show_xray(): the canvas menu's "X-Ray". */
+    val xray: Boolean = false,
     /** What a tap on a ghost of each head shows (Plater::format_imex_ghost_tooltip(), on_imex_ghost_click()). */
     val imexGhostTooltips: Map<Int, ImexGhostTooltip> = emptyMap(),
     /** PlateSettingsDialog opens with the filament sequences alone (PlateState.layerSequencePrompt). */
@@ -773,6 +783,8 @@ internal data class PrepareViewState(
     /** The canvas section view the Prepare and Preview pages share, and the cut faces the engine made of the plate's objects. */
     val canvasSection: SectionView = SectionView(),
     val canvasSectionCut: ScenePath? = null,
+    /** Plater::priv::show_xray as the store the Prepare and Preview pages share has it. */
+    val xray: Boolean = false,
     /**
      * The assembly view's "Selection Mode": "Part" locks its selection to
      * volumes (Selection::lock_volume_selection_mode()), so a tap picks the
@@ -1466,6 +1478,13 @@ internal fun PlateState.toPrepareUiState(view: PrepareViewState): PrepareUiState
             intersections = validation?.exclusionIntersections.orEmpty(),
         ),
         imexGhosts = imexGhosts(),
+        // CenterOfMass::render(): not in the assembly view, nor under a tool but the move, rotate,
+        // scale and lay on face ones; the variable layer height is no tool there.
+        centerOfMass = objectMasses.takeIf {
+            it.isNotEmpty() && !view.assemblyView && view.painting == null && view.cut == null && view.simplify == null &&
+                view.text == null && view.svg == null && view.measure == null && view.brimEars == null && view.meshBoolean == null
+        }?.let { masses -> CenterOfMassView(masses, copies.mapNotNull { copy -> plateOf(copy.instance)?.let { copy.id to it } }.toMap()) },
+        xray = view.xray,
         imexGhostTooltips = imexGhosts()?.heads.orEmpty().associate { ghost ->
             ghost.head to imexGhostTooltip(
                 ghost.head,

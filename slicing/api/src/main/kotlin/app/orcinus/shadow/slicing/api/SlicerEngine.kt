@@ -52,6 +52,7 @@ import app.orcinus.shadow.core.model.ModelSettingsRequest
 import app.orcinus.shadow.core.model.ModelSource
 import app.orcinus.shadow.core.model.ObjectCut
 import app.orcinus.shadow.core.model.ObjectEdit
+import app.orcinus.shadow.core.model.ObjectMass
 import app.orcinus.shadow.core.model.OrcaText
 import app.orcinus.shadow.core.model.OutputPath
 import app.orcinus.shadow.core.model.PaintKind
@@ -170,6 +171,14 @@ interface PlateInspector {
      * edited presets of [profiles]; null when they cannot be selected.
      */
     suspend fun overhangNormalZ(profiles: SlicingProfileSelection): Float? = null
+
+    /**
+     * GLCanvas3D::CenterOfMass::model_markers(): what the canvas's center of
+     * mass markers weigh of every object of [plate], in its order and in its
+     * own coordinates, with the filament densities of [profiles]; null when
+     * they cannot be read.
+     */
+    suspend fun objectMasses(plate: List<PlacedModel>, profiles: SlicingProfileSelection): List<ObjectMass>? = null
 
     /**
      * Plater::priv::update_background_process(): [plate] applied to its print

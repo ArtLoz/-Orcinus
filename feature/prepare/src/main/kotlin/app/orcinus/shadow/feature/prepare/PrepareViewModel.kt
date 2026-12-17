@@ -165,6 +165,7 @@ import app.orcinus.shadow.domain.plate.RequestEmbossUseCase
 import app.orcinus.shadow.domain.plate.CanvasRequestsUseCase
 import app.orcinus.shadow.domain.plate.SectionViewCutUseCase
 import app.orcinus.shadow.domain.plate.SectionViewStore
+import app.orcinus.shadow.domain.plate.XrayViewStore
 import app.orcinus.shadow.domain.plate.SelectLayerRangeUseCase
 import app.orcinus.shadow.domain.plate.SelectObjectPartUseCase
 import app.orcinus.shadow.domain.plate.SelectPlateObjectUseCase
@@ -345,12 +346,17 @@ class PrepareViewModel(
     private val plateImexMode: SetPlateImexModeUseCase? = null,
     /** The filament picker of a ghost of the current plate (Plater::on_imex_ghost_click()). */
     private val imexHeadFilament: SetImexHeadFilamentUseCase? = null,
+    /** The canvas menu's "X-Ray", which the Preview page's menu shows. */
+    xrayView: XrayViewStore? = null,
 ) : ViewModel() {
     private val plate = observePlate()
 
     /** The canvas section view shared with Preview, and the assembly view canvas's own. */
     private val sectionViews = sectionView ?: SectionViewStore()
     private val assemblySectionViews = SectionViewStore()
+
+    /** Plater::priv::show_xray, shared with Preview. */
+    private val xrayViews = xrayView ?: XrayViewStore()
 
     /** What the Preferences change on the canvas and the clone dialog. */
     val canvas: StateFlow<CanvasPreferences> = preferences.canvas
@@ -617,6 +623,7 @@ class PrepareViewModel(
         // objects at the plane the section view puts over them.
         viewModelScope.launch { sectionViews.section.collect { section -> view.update { it.copy(canvasSection = section) } } }
         viewModelScope.launch { assemblySectionViews.section.collect { section -> view.update { it.copy(assemblySectionView = section) } } }
+        viewModelScope.launch { xrayViews.shown.collect { shown -> view.update { it.copy(xray = shown) } } }
         viewModelScope.launch {
             combine(state.map { it.canvasSection?.takeIf { section -> !section.assembly }?.plane }, plate.map { it.objects }) { plane, _ -> plane }
                 .distinctUntilChanged()
@@ -1208,6 +1215,9 @@ class PrepareViewModel(
     fun sectionAimed(normal: Vector3) {
         if (view.value.assemblyView) assemblySectionViews.aimed(normal) else sectionViews.aimed(normal)
     }
+
+    /** The canvas menu's "X-Ray" (Plater::toggle_show_xray()). */
+    fun toggleXray() = xrayViews.toggle()
 
     /**
      * The 3D view placed the section's plane: strokes keep to its near side

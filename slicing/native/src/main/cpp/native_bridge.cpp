@@ -3645,6 +3645,36 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_overhangNormalZ(
 }
 
 extern "C" JNIEXPORT jobject JNICALL
+Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_describeObjectMasses(
+    JNIEnv* env,
+    jobject /* this */,
+    jobject plate,
+    jstring printer_profile,
+    jstring filament_profile,
+    jobjectArray filament_profiles,
+    jstring process_profile
+)
+{
+    const orcinus::orca::ObjectMasses result = orcinus::orca::describe_object_masses(
+        to_plate(env, plate),
+        to_profiles(env, printer_profile, filament_profile, process_profile, filament_profiles)
+    );
+    const jclass result_class = env->FindClass("app/orcinus/shadow/slicing/nativebridge/NativeObjectMasses");
+    const jmethodID constructor = env->GetMethodID(result_class, "<init>", "(Z[I[I[D[I[D[D)V");
+    return env->NewObject(
+        result_class,
+        constructor,
+        result.read ? JNI_TRUE : JNI_FALSE,
+        to_java_ints(env, std::vector<int>(result.assembly.begin(), result.assembly.end())),
+        to_java_ints(env, std::vector<int>(result.solid_counts.begin(), result.solid_counts.end())),
+        to_java(env, result.solids.data(), result.solids.size()),
+        to_java_ints(env, std::vector<int>(result.hull_counts.begin(), result.hull_counts.end())),
+        to_java(env, result.hulls.data(), result.hulls.size()),
+        to_java(env, result.z_ranges.data(), result.z_ranges.size())
+    );
+}
+
+extern "C" JNIEXPORT jobject JNICALL
 Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_describeGcodePlaceholders(JNIEnv* env, jobject /* this */, jlong kind, jstring key)
 {
     const orcinus::orca::GcodePlaceholders result =

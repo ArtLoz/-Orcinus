@@ -165,6 +165,7 @@ import app.orcinus.shadow.domain.plate.PickListItemUseCase
 import app.orcinus.shadow.domain.plate.SaveProjectUseCase
 import app.orcinus.shadow.domain.plate.SectionViewCutUseCase
 import app.orcinus.shadow.domain.plate.SectionViewStore
+import app.orcinus.shadow.domain.plate.XrayViewStore
 import app.orcinus.shadow.domain.plate.SelectLayerRangeUseCase
 import app.orcinus.shadow.domain.plate.SelectObjectPartUseCase
 import app.orcinus.shadow.domain.plate.SelectPlateObjectUseCase
@@ -205,6 +206,7 @@ import app.orcinus.shadow.domain.plate.UndoRedoPlateUseCase
 import app.orcinus.shadow.domain.plate.UndoStackMemoryLimit
 import app.orcinus.shadow.domain.plate.UpdateFlushVolumesUseCase
 import app.orcinus.shadow.domain.plate.OverhangUpdates
+import app.orcinus.shadow.domain.plate.CenterOfMassUpdates
 import app.orcinus.shadow.domain.plate.PlateValidationUpdates
 import app.orcinus.shadow.domain.plate.VolumeMenuUseCase
 import app.orcinus.shadow.domain.plate.WipeTowerUpdates
@@ -378,6 +380,8 @@ class AppContainer(context: Context) : AboutViewModelFactory {
         wipeTowerUpdates.start()
         // The overhangs' angle follows the support settings of the edited presets.
         OverhangUpdates(engine, plateRepository, applicationScope).start()
+        // The center of mass markers weigh the objects while "Center of mass" is on.
+        CenterOfMassUpdates(engine, plateRepository, appPreferences, applicationScope).start()
         // The colours painted on the objects, which the 3D view draws over them.
         PaintedColorUpdates(engine, sceneFiles, plateRepository, applicationScope).start()
         // Sidebar::set_flushing_volume_warning(): the flushing button's mark.
@@ -823,6 +827,7 @@ class AppContainer(context: Context) : AboutViewModelFactory {
             primitiveSize = primitiveSizePrompt,
             plateImexMode = SetPlateImexModeUseCase(plateRepository),
             imexHeadFilament = SetImexHeadFilamentUseCase(plateRepository),
+            xrayView = xrayViewStore,
             replaceObjectVolume = replaceObjectVolume,
             openSimplify = openSimplify,
             previewSimplify = PreviewSimplifyUseCase(engine, sceneFiles, plateRepository),
@@ -887,10 +892,14 @@ class AppContainer(context: Context) : AboutViewModelFactory {
         findValidationSetting = FindValidationSettingUseCase(settingsTabs),
         saveProject = saveProject,
         sectionView = sectionViewStore,
+        xrayView = xrayViewStore,
     )
 
     /** The canvas section view the Prepare and Preview pages share while the app runs. */
     private val sectionViewStore by lazy { SectionViewStore() }
+
+    /** The canvas menu's "X-Ray" the Prepare and Preview pages share while the app runs. */
+    private val xrayViewStore by lazy { XrayViewStore() }
 
     fun deviceViewModel() = DeviceViewModel(observePlate, devicePage, appPreferences)
 

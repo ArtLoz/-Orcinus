@@ -19,6 +19,9 @@ internal object NativeToolpaths {
     /** The belt view of data that was read and not yet loaded; null unless it is belt G-code (GCodeViewer::is_belt_view()). */
     external fun belt(data: Long): NativeToolpathsBelt?
 
+    /** The masses of the center of mass markers of data that was read and not yet loaded; null for a file of none. */
+    external fun masses(data: Long): NativeToolpathsMasses?
+
     external fun destroyData(data: Long)
 
     /** On the GL thread: a viewer for the current context, or 0 when libvgcode cannot run in it. */
@@ -142,6 +145,19 @@ internal class NativeToolpathsBelt(
     @JvmField val nozzleAxis: FloatArray,
     /** m_belt_layer_zs: the print Z of every layer. */
     @JvmField val layerZs: FloatArray,
+)
+
+/** Constructed by the native bridge; see Mass in toolpaths_file.hpp. */
+internal class NativeToolpathsMasses(
+    /** CenterOfMass::MarkerKind of every mass: the plate, an object, its supports or a body. */
+    @JvmField val kinds: IntArray,
+    @JvmField val assembly: BooleanArray,
+    /** Whether it has a box, and the box's min x, y, z then max x, y, z. */
+    @JvmField val boxDefined: BooleanArray,
+    @JvmField val boxes: DoubleArray,
+    /** The layers of every mass, then of every layer the mass, volume, moment, second and cross sums. */
+    @JvmField val layerCounts: IntArray,
+    @JvmField val sums: DoubleArray,
 )
 
 /** Constructed by the native bridge: what the viewer shows after the commands so far. */

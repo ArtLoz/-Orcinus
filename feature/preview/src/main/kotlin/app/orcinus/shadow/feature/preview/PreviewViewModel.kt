@@ -70,6 +70,7 @@ import app.orcinus.shadow.domain.plate.FindValidationSettingUseCase
 import app.orcinus.shadow.domain.plate.PlateSlice
 import app.orcinus.shadow.domain.plate.SaveProjectUseCase
 import app.orcinus.shadow.domain.plate.SectionViewStore
+import app.orcinus.shadow.domain.plate.XrayViewStore
 import app.orcinus.shadow.domain.plate.plateSlices
 import app.orcinus.shadow.domain.preferences.AppPreferences
 import app.orcinus.shadow.domain.preferences.RecentSendChoicesUseCase
@@ -244,8 +245,13 @@ class PreviewViewModel(
     private val saveProject: SaveProjectUseCase? = null,
     /** The canvas section view, shared with the Prepare page. */
     private val sectionView: SectionViewStore? = null,
+    /** The canvas menu's "X-Ray", which the Prepare page's views draw with. */
+    xrayView: XrayViewStore? = null,
 ) : ViewModel() {
     private val plate = observePlate()
+
+    /** Plater::is_show_xray(), which the menu shows here disabled. */
+    val xray: StateFlow<Boolean> = xrayView?.shown ?: MutableStateFlow(false)
 
     /** What the Preferences change on the canvas. */
     val canvas: StateFlow<CanvasPreferences> = preferences.canvas

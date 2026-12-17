@@ -98,6 +98,7 @@ import app.orcinus.shadow.core.model.ImexZoneKind
 import app.orcinus.shadow.core.model.ModelSettings
 import app.orcinus.shadow.core.model.ModelSource
 import app.orcinus.shadow.core.model.ObjectCut
+import app.orcinus.shadow.core.model.ObjectMass
 import app.orcinus.shadow.core.model.ObjectPart
 import app.orcinus.shadow.core.model.ObjectVolume
 import app.orcinus.shadow.core.model.OutputPath
@@ -143,6 +144,7 @@ import app.orcinus.shadow.core.model.SliceOutputNaming
 import app.orcinus.shadow.core.model.SliceRequest
 import app.orcinus.shadow.core.model.SliceStatistics
 import app.orcinus.shadow.core.model.SlicingProfileSelection
+import app.orcinus.shadow.core.model.SolidMass
 import app.orcinus.shadow.core.model.StepMeshOptions
 import app.orcinus.shadow.core.model.StoredTextStyles
 import app.orcinus.shadow.core.model.SvgPreview
@@ -1983,6 +1985,43 @@ internal fun PlateValidation.toParcel() = PlateValidationParcel().also { parcel 
     parcel.exclusionCollidingObjects = exclusionColliding.map(CopyIndex::objectIndex).toIntArray()
     parcel.exclusionCollidingInstances = exclusionColliding.map(CopyIndex::instanceIndex).toIntArray()
     parcel.exclusionColors = exclusionColors.toComponents()
+}
+
+internal fun List<ObjectMass>.toObjectMassesParcel() = ObjectMassesParcel().also { parcel ->
+    val solids = flatMap(ObjectMass::solids)
+    parcel.assembly = map { if (it.assembly) 1 else 0 }.toIntArray()
+    parcel.solidCounts = map { it.solids.size }.toIntArray()
+    parcel.solids = solids.flatMap { solid -> listOf(solid.mass, solid.volume, solid.center.x, solid.center.y, solid.center.z) + solid.spread }.toDoubleArray()
+    parcel.hullCounts = solids.map { it.hull.size }.toIntArray()
+    parcel.hulls = solids.flatMap { solid -> solid.hull.flatMap { listOf(it.x, it.y) } }.toDoubleArray()
+    parcel.zRanges = solids.flatMap { listOf(it.zMin, it.zMax) }.toDoubleArray()
+}
+
+internal fun ObjectMassesParcel.toObjectMasses(): List<ObjectMass> {
+    val values = solids ?: DoubleArray(0)
+    val points = hulls ?: DoubleArray(0)
+    val ranges = zRanges ?: DoubleArray(0)
+    var solid = 0
+    var point = 0
+    return (solidCounts ?: IntArray(0)).mapIndexed { index, count ->
+        ObjectMass(
+            assembly = assembly?.getOrNull(index) == 1,
+            solids = List(count) {
+                val at = solid * 14
+                val hull = List(hullCounts?.getOrNull(solid) ?: 0) { Point2(points[(point + it) * 2], points[(point + it) * 2 + 1]) }
+                point += hull.size
+                SolidMass(
+                    mass = values[at],
+                    volume = values[at + 1],
+                    center = Vector3(values[at + 2], values[at + 3], values[at + 4]),
+                    spread = List(9) { values[at + 5 + it] },
+                    hull = hull,
+                    zMin = ranges[solid * 2],
+                    zMax = ranges[solid * 2 + 1],
+                ).also { solid++ }
+            },
+        )
+    }
 }
 
 internal fun List<List<String>>.toImexWarningsParcel() = ImexWarningsParcel().also {

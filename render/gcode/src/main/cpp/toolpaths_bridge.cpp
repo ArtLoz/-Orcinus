@@ -38,7 +38,57 @@ struct ToolpathsData {
     libvgcode::GCodeInputData input;
     orcinus::toolpaths::Statistics statistics;
     orcinus::toolpaths::Belt belt;
+    std::vector<orcinus::toolpaths::Mass> masses;
 };
+
+// GCodeProcessorResult::ObjectMass::transform(): a mass into the model's frame by a
+// belt print's G-code back-transform [m], column-major; mass and volume stay as
+// printed, and the box is the moves' box under the transform's linear part
+// (belt_box), moved by its translation.
+void transform(orcinus::toolpaths::Mass& mass, const std::array<double, 16>& m)
+{
+    const auto linear = [&m](std::size_t row, std::size_t column) { return m[column * 4 + row]; };
+    const std::array<double, 3> translation{m[12], m[13], m[14]};
+    for (std::array<double, 11>& sum : mass.printed_up_to_layer) {
+        const double weight = sum[0];
+        // The sum of m x x^T, from the second moments and the cross ones (xy, xz, yz).
+        const double second[3][3] = {{sum[5], sum[8], sum[9]}, {sum[8], sum[6], sum[10]}, {sum[9], sum[10], sum[7]}};
+        std::array<double, 3> moment{};
+        for (std::size_t row = 0; row < 3; ++row) {
+            for (std::size_t k = 0; k < 3; ++k) {
+                moment[row] += linear(row, k) * sum[2 + k];
+            }
+        }
+        double sums[3][3] = {};
+        for (std::size_t row = 0; row < 3; ++row) {
+            for (std::size_t column = 0; column < 3; ++column) {
+                double value = 0.0;
+                for (std::size_t i = 0; i < 3; ++i) {
+                    for (std::size_t j = 0; j < 3; ++j) {
+                        value += linear(row, i) * second[i][j] * linear(column, j);
+                    }
+                }
+                sums[row][column] = value + moment[row] * translation[column] + translation[row] * moment[column] +
+                    weight * translation[row] * translation[column];
+            }
+        }
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            sum[2 + axis] = moment[axis] + weight * translation[axis];
+            sum[5 + axis] = sums[axis][axis];
+        }
+        sum[8] = sums[0][1];
+        sum[9] = sums[0][2];
+        sum[10] = sums[1][2];
+    }
+    mass.box_defined = mass.belt_box_defined;
+    mass.box = mass.belt_box;
+    if (mass.box_defined) {
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            mass.box[axis] += translation[axis];
+            mass.box[axis + 3] += translation[axis];
+        }
+    }
+}
 
 libvgcode::Viewer& viewer_of(jlong viewer)
 {
@@ -139,7 +189,7 @@ Java_app_orcinus_shadow_render_gcode_NativeToolpaths_read(JNIEnv* env, jobject, 
 {
     auto data = std::make_unique<ToolpathsData>();
     try {
-        if (!orcinus::toolpaths::read_file(to_string(env, path), data->input, data->statistics, data->belt)) {
+        if (!orcinus::toolpaths::read_file(to_string(env, path), data->input, data->statistics, data->belt, data->masses)) {
             return 0;
         }
     } catch (const std::exception& error) {
@@ -158,6 +208,10 @@ Java_app_orcinus_shadow_render_gcode_NativeToolpaths_read(JNIEnv* env, jobject, 
             for (std::size_t row = 0; row < 3; ++row) {
                 vertex.position[row] = static_cast<float>(m[row] * x + m[4 + row] * y + m[8 + row] * z + m[12 + row]);
             }
+        }
+        // GCodeViewer::load(): the masses into the toolpaths' frame.
+        for (orcinus::toolpaths::Mass& mass : data->masses) {
+            transform(mass, m);
         }
     }
     // Every move but no-ops, as Viewer::get_bounding_box() takes them.
@@ -257,6 +311,44 @@ Java_app_orcinus_shadow_render_gcode_NativeToolpaths_belt(JNIEnv* env, jobject, 
         belt.designed ? JNI_TRUE : JNI_FALSE,
         float_array(env, std::vector<float>(belt.nozzle_axis.begin(), belt.nozzle_axis.end())),
         float_array(env, belt.layer_zs)
+    );
+}
+
+JNIEXPORT jobject JNICALL
+Java_app_orcinus_shadow_render_gcode_NativeToolpaths_masses(JNIEnv* env, jobject, jlong data)
+{
+    // The masses of the center of mass markers; null for a file of none.
+    const std::vector<orcinus::toolpaths::Mass>& masses = reinterpret_cast<ToolpathsData*>(data)->masses;
+    if (masses.empty()) {
+        return nullptr;
+    }
+    std::vector<jint> kinds;
+    std::vector<jboolean> assembly;
+    std::vector<jboolean> box_defined;
+    std::vector<jdouble> boxes;
+    std::vector<jint> layer_counts;
+    std::vector<jdouble> sums;
+    for (const orcinus::toolpaths::Mass& mass : masses) {
+        kinds.push_back(mass.kind);
+        assembly.push_back(mass.assembly ? JNI_TRUE : JNI_FALSE);
+        box_defined.push_back(mass.box_defined ? JNI_TRUE : JNI_FALSE);
+        boxes.insert(boxes.end(), mass.box.begin(), mass.box.end());
+        layer_counts.push_back(static_cast<jint>(mass.printed_up_to_layer.size()));
+        for (const std::array<double, 11>& sum : mass.printed_up_to_layer) {
+            sums.insert(sums.end(), sum.begin(), sum.end());
+        }
+    }
+    const jclass type = env->FindClass("app/orcinus/shadow/render/gcode/NativeToolpathsMasses");
+    const jmethodID constructor = env->GetMethodID(type, "<init>", "([I[Z[Z[D[I[D)V");
+    return env->NewObject(
+        type,
+        constructor,
+        int_array(env, kinds),
+        boolean_array(env, assembly),
+        boolean_array(env, box_defined),
+        double_array(env, boxes),
+        int_array(env, layer_counts),
+        double_array(env, sums)
     );
 }
 

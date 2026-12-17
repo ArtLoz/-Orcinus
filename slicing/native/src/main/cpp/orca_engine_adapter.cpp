@@ -1377,6 +1377,47 @@ orcinus::toolpaths::Statistics toolpaths_statistics(const Slic3r::GCodeProcessor
     return statistics;
 }
 
+// GCodeViewer::load()'s masses of the preview's center of mass markers: the
+// plate's, then every object instance's, its supports' and every connected
+// body's, as the G-code processor summed them (GCodeProcessorResult::ObjectMass),
+// in the frame of the moves; a belt print's designed view maps them as it maps
+// the moves (ObjectMass::transform()).
+std::vector<orcinus::toolpaths::Mass> toolpaths_masses(const Slic3r::GCodeProcessorResult& gcode_result)
+{
+    std::vector<orcinus::toolpaths::Mass> masses;
+    const auto box_of = [](const Slic3r::BoundingBoxf3& box) {
+        return std::array<double, 6>{box.min.x(), box.min.y(), box.min.z(), box.max.x(), box.max.y(), box.max.z()};
+    };
+    const auto add = [&masses, &box_of](const Slic3r::GCodeProcessorResult::ObjectMass& mass, const std::uint8_t kind) {
+        orcinus::toolpaths::Mass& added = masses.emplace_back();
+        added.kind = kind;
+        added.assembly = mass.assembly;
+        added.box_defined = mass.box.defined;
+        if (mass.box.defined) {
+            added.box = box_of(mass.box);
+        }
+        added.belt_box_defined = mass.belt_box.defined;
+        if (mass.belt_box.defined) {
+            added.belt_box = box_of(mass.belt_box);
+        }
+        for (const Slic3r::GCodeProcessorResult::ObjectMass::Sum& sum : mass.printed_up_to_layer) {
+            added.printed_up_to_layer.push_back({sum.mass, sum.volume, sum.moment.x(), sum.moment.y(), sum.moment.z(), sum.second.x(),
+                                                 sum.second.y(), sum.second.z(), sum.cross.x(), sum.cross.y(), sum.cross.z()});
+        }
+    };
+    add(gcode_result.plate_mass, 0);
+    for (const Slic3r::GCodeProcessorResult::ObjectMass& object : gcode_result.object_masses) {
+        add(object, 1);
+    }
+    for (const Slic3r::GCodeProcessorResult::ObjectMass& support : gcode_result.support_masses) {
+        add(support, 2);
+    }
+    for (const Slic3r::GCodeProcessorResult::ObjectMass& body : gcode_result.body_masses) {
+        add(body, 3);
+    }
+    return masses;
+}
+
 // GLCanvas3D::load_gcode_preview() for the plate: libvgcode's input converted
 // from the G-code processor's moves, with the filament colours as the tool
 // colours and as the colour print colours, which Plater::get_colors_for_color_print()
@@ -1409,7 +1450,8 @@ bool write_toolpaths(
     }
     belt.layer_zs = belt_view.layer_zs;
     const std::string temporary_path = path + ".part";
-    if (!orcinus::toolpaths::write_file(temporary_path, data, toolpaths_statistics(gcode_result, print.print_statistics()), belt)) {
+    if (!orcinus::toolpaths::write_file(temporary_path, data, toolpaths_statistics(gcode_result, print.print_statistics()), belt,
+                                        toolpaths_masses(gcode_result))) {
         remove_file(temporary_path);
         return false;
     }

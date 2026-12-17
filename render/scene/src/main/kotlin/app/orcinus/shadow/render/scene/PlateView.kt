@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.PixelFormat
 import android.opengl.GLSurfaceView
 import android.os.SystemClock
+import android.view.WindowManager
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -53,6 +54,7 @@ import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -62,8 +64,15 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -71,6 +80,10 @@ import app.orcinus.shadow.core.designsystem.theme.OrcaTheme
 import app.orcinus.shadow.core.model.ClippingPlane
 import app.orcinus.shadow.core.model.BoundingSphere
 import app.orcinus.shadow.core.model.CameraView
+import app.orcinus.shadow.core.model.CenterOfMassDetails
+import app.orcinus.shadow.core.model.CenterOfMassKind
+import app.orcinus.shadow.core.model.CenterOfMassView
+import app.orcinus.shadow.core.model.GcodeCenterOfMass
 import app.orcinus.shadow.core.model.ColorRgba
 import app.orcinus.shadow.core.model.ImexGhosts
 import app.orcinus.shadow.core.model.ImexMarkers
@@ -333,6 +346,20 @@ fun PlateView(
     exclusion: PlateExclusion? = null,
     /** A tap on a ghost (Plater::on_imex_ghost_click()): the physical head it is of. */
     onImexGhostTap: (head: Int) -> Unit = {},
+    /**
+     * The canvas's center of mass markers (GLCanvas3D::CenterOfMass) while
+     * "Center of mass" shows them; null while they hide. A tap on a marker
+     * shows its details, a tap elsewhere hides them.
+     */
+    centerOfMass: CenterOfMassView? = null,
+    /**
+     * The preview's center of mass markers, of the G-code's masses: of the
+     * finished print and of what is printed up to the top layer shown; null
+     * while they hide.
+     */
+    gcodeCenterOfMass: GcodeCenterOfMass? = null,
+    /** CenterOfMass::render_details(): the window of the picked marker's details, which [onClose] closes. */
+    centerOfMassDetails: @Composable (details: CenterOfMassDetails, onClose: () -> Unit) -> Unit = { _, _ -> },
     /**
      * The variable layer height while it is on: the object it edits is drawn
      * in the colours of its layers, and the bar the page placed with
@@ -755,8 +782,27 @@ fun PlateView(
             }
         }
 
+        // The copies the center of mass markers weigh, numbered as the scene numbers the copies:
+        // the object's own mesh, which stands at the copy's transformation, and its model parts.
+        val sceneMasses = remember(centerOfMass, objects) {
+            centerOfMass?.let { view ->
+                var index = 0
+                objects.flatMap { plateObject ->
+                    val parts = plateObject.parts.filter { it.type == VolumeType.PART }.map { it.mesh.value }
+                    plateObject.instances.mapIndexedNotNull { instanceIndex, instance ->
+                        val copyIndex = index++
+                        view.objects[plateObject.mesh]?.let { mass ->
+                            val own = instance.inspection.mesh.value
+                            SceneCopyMass(copyIndex, own, setOf(own) + parts, mass, view.plates[PlateInstanceId(plateObject.mesh, instanceIndex)])
+                        }
+                    }
+                }
+            }
+        }
+
         val haptics = LocalHapticFeedback.current
         SideEffect {
+            controller.setCenterOfMass(sceneMasses, gcodeCenterOfMass)
             controller.setImexGhosts(sceneGhosts)
             controller.setExclusion(exclusion)
             controller.onImexGhostTap = onImexGhostTap
@@ -881,6 +927,7 @@ fun PlateView(
             PaintCursorOverlay(controller)
             if (navigatorSlot != null && navigatorSquare != null) NavigatorCube(controller, navigatorInput, navigatorSquare, navigatorSlot.faceLabels)
             if (shownLabels.isNotEmpty()) ObjectLabels(labelPlacements, shownLabels, Modifier.fillMaxSize())
+            CenterOfMassDetailsWindow(controller, centerOfMassDetails)
             GizmoHintLabel(controller)
             measureDimensions?.let { dimensions ->
                 MeasureDimensionsOverlay(
@@ -928,6 +975,46 @@ private fun SelectionRectangle(controller: PlateViewController, color: Color) {
 
 private val SELECTION_DASH = 6.dp
 private val SELECTION_LINE = 1.5.dp
+
+/**
+ * CenterOfMass::render_details(): the picked marker's details in a window
+ * beside it, its left edge two marker radii right of the marker and centred
+ * on it, kept on the view. ImGui draws it over everything the canvas shows,
+ * so it stands in a window of its own over the screen's controls (the layer
+ * slider and the buttons the screen lays over the view). That window takes
+ * no touch: a finger on it reaches the view, which turns as over empty space,
+ * as a drag on the desktop's window moves the view, and a tap on it closes it.
+ */
+@Composable
+private fun CenterOfMassDetailsWindow(controller: PlateViewController, content: @Composable (CenterOfMassDetails, () -> Unit) -> Unit) {
+    val shown by controller.centerOfMassShown.collectAsState()
+    val details = shown ?: return
+    // The view's bounds the window keeps to, filling the view as the Box of the view does.
+    Box(Modifier.fillMaxSize()) {
+        val position = remember(controller, details) {
+            object : PopupPositionProvider {
+                override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
+                    val x = details.x.roundToInt().coerceIn(0, (anchorBounds.width - popupContentSize.width).coerceAtLeast(0))
+                    val y = (details.y - popupContentSize.height / 2f).roundToInt()
+                        .coerceIn(0, (anchorBounds.height - popupContentSize.height).coerceAtLeast(0))
+                    controller.centerOfMassDetailsBounds =
+                        Rect(x.toFloat(), y.toFloat(), (x + popupContentSize.width).toFloat(), (y + popupContentSize.height).toFloat())
+                    return IntOffset(anchorBounds.left + x, anchorBounds.top + y)
+                }
+            }
+        }
+        Popup(
+            popupPositionProvider = position,
+            properties = PopupProperties(
+                flags = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                dismissOnBackPress = false,
+                dismissOnClickOutside = false,
+            ),
+        ) {
+            content(details.details) { controller.hideCenterOfMass() }
+        }
+    }
+}
 
 /** A gizmo's value as a finger drags its grabber, and the finger's place in the view's pixels. */
 internal data class GizmoHint(val text: String, val position: Offset)
@@ -995,6 +1082,8 @@ data class PlateViewOptions(
     val ssao: Boolean = false,
     /** opengl_realistic_gloss: the realistic view's glossy toolpaths. */
     val gloss: Boolean = true,
+    /** Plater::is_show_xray(): the canvas menu's "X-Ray", which draws the volumes see-through. */
+    val xray: Boolean = false,
 )
 
 /**
@@ -1174,7 +1263,17 @@ private suspend fun PointerInputScope.detectPlateGestures(
         onPress()
         if (with(navigator) { handle(down) }) return@awaitEachGesture
         down.consume()
-        val pressedObject = controller.press(down.position.x, down.position.y, touchSlop * GRABBER_TOUCH_SLOPS)
+        // CenterOfMass::on_left_down() after the gizmos: a press on a marker shows its details instead of
+        // selecting, and one on their window is no press on the canvas (details_contain()); either lets the
+        // finger turn the view, as the 2.5.1 window lets a drag on it.
+        val onMassDetails = controller.inCenterOfMassDetails(down.position.x, down.position.y)
+        val massMarker = if (onMassDetails) {
+            null
+        } else {
+            controller.centerOfMassAt(down.position.x, down.position.y, touchSlop)
+                ?.takeUnless { controller.gizmoAt(down.position.x, down.position.y, touchSlop * GRABBER_TOUCH_SLOPS) }
+        }
+        val pressedObject = !onMassDetails && massMarker == null && controller.press(down.position.x, down.position.y, touchSlop * GRABBER_TOUCH_SLOPS)
         var positions = mapOf(down.id to down.position)
         var dragging = false
         var multiTouch = false
@@ -1186,7 +1285,7 @@ private suspend fun PointerInputScope.detectPlateGestures(
         var twisting = false
         while (true) {
             // A finger held still on an object, or on empty space, asks for a menu.
-            val holding = (controller.holdsObject || !pressedObject) && !dragging && !multiTouch && !longPressed
+            val holding = (controller.holdsObject || !pressedObject) && !dragging && !multiTouch && !longPressed && !onMassDetails
             val event = if (holding) {
                 val remaining = down.uptimeMillis + longPressTimeoutMillis - SystemClock.uptimeMillis()
                 withTimeoutOrNull(remaining.coerceAtLeast(0L)) { awaitPointerEvent() }
@@ -1195,10 +1294,12 @@ private suspend fun PointerInputScope.detectPlateGestures(
             }
             if (event == null) {
                 longPressed = true
+                // A right click off the details hides them (CenterOfMass::hide_details()).
+                controller.hideCenterOfMass()
                 // GLCanvas3D::on_mouse() for a right click: the object's context
                 // menu, and the finger no longer moves it; over empty space the
-                // canvas's own menu.
-                menuOpened = if (pressedObject) {
+                // canvas's own menu. Over a marker, the object under it is pressed first.
+                menuOpened = if (pressedObject || (massMarker != null && controller.press(down.position.x, down.position.y, touchSlop * GRABBER_TOUCH_SLOPS))) {
                     controller.openObjectMenu(down.position.x, down.position.y)
                 } else {
                     controller.openPlateMenu(down.position.x, down.position.y)
@@ -1266,6 +1367,19 @@ private suspend fun PointerInputScope.detectPlateGestures(
         controller.endMove()
         if (rectangle) controller.finishRectangle()
 
+        // CenterOfMass::on_left_down(): a tap on a marker shows its details; a tap elsewhere hides
+        // them before it does what it does there. The window takes no touch of its own (it stands
+        // over the screen's controls), so a tap on it is its close button's.
+        if (!dragging && !multiTouch && !menuOpened) {
+            if (onMassDetails || massMarker != null) {
+                if (onMassDetails) controller.hideCenterOfMass()
+                massMarker?.let(controller::showCenterOfMass)
+                lastTapUptime = 0L
+                lastObjectTapUptime = 0L
+                return@awaitEachGesture
+            }
+            controller.hideCenterOfMass()
+        }
         if (!dragging && !multiTouch && !pressedObject && !menuOpened) {
             // The connectors' window: a touch on the section places a connector, elsewhere unselects them.
             if (controller.isCutting) controller.tapCut(down.position.x, down.position.y)
@@ -1344,6 +1458,9 @@ private suspend fun AwaitPointerEventScope.mouseGesture(
         // The middle and right buttons pan the view (is_camera_pan()); the right one, let go unmoved, asks for the menu.
         down.consume()
         val right = buttons.isSecondaryPressed
+        // A right click off the center of mass details hides them; on them it is the window's.
+        val onMassDetails = controller.inCenterOfMassDetails(down.position.x, down.position.y)
+        if (right && !onMassDetails) controller.hideCenterOfMass()
         var last = down.position
         var travelled = 0f
         var panned = false
@@ -1362,15 +1479,25 @@ private suspend fun AwaitPointerEventScope.mouseGesture(
         }
         controller.setPanning(false)
         // m_mouse.ignore_right_up after a pan.
-        if (right && !panned) controller.contextClick(down.position.x, down.position.y, slop)
+        if (right && !panned && !onMassDetails) controller.contextClick(down.position.x, down.position.y, slop)
         return
     }
     if (with(navigator) { handle(down) }) return
     down.consume()
     val ctrl = modifiers.isCtrlPressed
+    // CenterOfMass::on_left_down() after the gizmos: a click on a marker shows its details instead of
+    // selecting, one elsewhere hides them; one on their window is the window's (details_contain()).
+    // Either leaves a drag to turn the view.
+    val onMassDetails = controller.inCenterOfMassDetails(down.position.x, down.position.y)
+    val massMarker = if (onMassDetails) {
+        null
+    } else {
+        controller.centerOfMassAt(down.position.x, down.position.y, 0f)?.takeUnless { controller.gizmoAt(down.position.x, down.position.y, slop) }
+    }
+    if (massMarker != null) controller.showCenterOfMass(massMarker) else if (!onMassDetails) controller.hideCenterOfMass()
     // GLSelectionRectangle::start_dragging() of a left press with Shift, over an object too.
-    val rectangleOnly = modifiers.isShiftPressed && controller.drawsRectangle(shift = true)
-    val pressedObject = !rectangleOnly && controller.pressWithKeys(down.position.x, down.position.y, slop, additive = ctrl)
+    val rectangleOnly = !onMassDetails && massMarker == null && modifiers.isShiftPressed && controller.drawsRectangle(shift = true)
+    val pressedObject = !onMassDetails && massMarker == null && !rectangleOnly && controller.pressWithKeys(down.position.x, down.position.y, slop, additive = ctrl)
     var last = down.position
     var travelled = 0f
     var dragging = false
@@ -1398,7 +1525,10 @@ private suspend fun AwaitPointerEventScope.mouseGesture(
     controller.endMove()
     // _update_selection_from_hover(): the rectangle with Shift alone takes the place of the selection.
     if (rectangle) controller.finishRectangle(replace = !ctrl)
-    if (dragging || rectangleOnly) return
+    // A click on the details window, which takes no click of its own, is its close button's.
+    if (onMassDetails && !dragging) controller.hideCenterOfMass()
+    // m_mouse.ignore_left_up of a click on a marker.
+    if (dragging || rectangleOnly || onMassDetails || massMarker != null) return
     val now = down.uptimeMillis
     if (!pressedObject) {
         if (controller.isCutting) controller.tapCut(down.position.x, down.position.y)
@@ -2087,6 +2217,143 @@ internal class PlateViewController(private val surface: GLSurfaceView, private v
         }
         return false
     }
+
+    /** The copies the center of mass markers weigh (GLCanvas3D::CenterOfMass); null while they hide. */
+    private var centerOfMassCopies: List<SceneCopyMass>? = null
+
+    /** The preview's: the G-code's masses and the top layer shown; null while they hide. */
+    private var gcodeCenterOfMass: GcodeCenterOfMass? = null
+
+    /** The markers as they stood the last time, and what they were worked out from. */
+    private var massMarkers: List<CenterOfMassMarkers> = emptyList()
+    private var massMarkersOf: List<Any>? = null
+
+    /**
+     * CenterOfMass::m_drawn: the markers drawn last, which a tap picks from, of
+     * the finished print and, in the preview, of what is printed up to the top
+     * layer shown; and m_picked, the one whose details show.
+     */
+    private var drawnMarkers: List<CenterOfMassMarkers> = emptyList()
+    private var massPick: CenterOfMassPick? = null
+
+    private val centerOfMassState = MutableStateFlow<CenterOfMassShown?>(null)
+
+    /** The details of the picked marker and where their window stands beside it, while they show. */
+    val centerOfMassShown: StateFlow<CenterOfMassShown?> = centerOfMassState.asStateFlow()
+
+    /** Where the details' window stands on the view, which takes no tap but lets a finger turn the view (details_contain()). */
+    var centerOfMassDetailsBounds: Rect? = null
+
+    fun setCenterOfMass(copies: List<SceneCopyMass>?, gcode: GcodeCenterOfMass?) {
+        if (copies === centerOfMassCopies && gcode == gcodeCenterOfMass) return
+        centerOfMassCopies = copies
+        gcodeCenterOfMass = gcode
+        invalidate()
+    }
+
+    /**
+     * CenterOfMass::render(): the markers of the copies as they stand now,
+     * none while a tool but the move, rotate, scale and lay on face ones works
+     * on the surface a marker would cover, nor in the assembly view; the
+     * section view cuts them away by their centers, as it does the toolpaths'
+     * option markers.
+     */
+    private fun drawnCenterOfMass(): List<CenterOfMassMarkers> {
+        val gcode = gcodeCenterOfMass
+        val copies = centerOfMassCopies?.takeIf {
+            assembly == null && !painting && cut == null && measure == null && brimEars == null && meshBoolean == null && textDrag == null
+        }
+        val sets = when {
+            gcode != null -> {
+                if (massMarkersOf?.singleOrNull() != gcode) {
+                    massMarkers = CenterOfMass.gcodeMarkers(gcode)
+                    massMarkersOf = listOf(gcode)
+                }
+                massMarkers
+            }
+            copies != null -> {
+                val of = massMarkersOf
+                if (of == null || of.size != 2 || of[0] !== objects || of[1] !== copies) {
+                    massMarkers = listOf(CenterOfMass.modelMarkers(copies, objects))
+                    massMarkersOf = listOf(objects, copies)
+                }
+                massMarkers
+            }
+            else -> emptyList()
+        }
+        val plane = canvasClippingPlane()
+        drawnMarkers = if (plane == null) {
+            sets
+        } else {
+            sets.map { markers ->
+                markers.map { ofKind -> ofKind.filterNot { marker -> marker.center.let { plane[0] * it.x + plane[1] * it.y + plane[2] * it.z + plane[3] < 0.0 } } }
+            }
+        }
+        return drawnMarkers
+    }
+
+    /**
+     * CenterOfMass::render_details(): the picked marker's details beside it,
+     * gone with the markers or with what it stood for.
+     */
+    private fun placeCenterOfMassDetails() {
+        val pick = massPick
+        val ofKind = pick?.let { drawnMarkers.getOrNull(it.set)?.getOrNull(it.kind.ordinal) }
+        if (pick == null || ofKind == null || ofKind.size != pick.count) {
+            massPick = null
+            centerOfMassState.value = null
+            return
+        }
+        val marker = ofKind[pick.index]
+        centerOfMassState.value = camera.project(marker.center)?.let { (x, y) ->
+            CenterOfMassShown(
+                CenterOfMass.details(pick, marker, gcodeCenterOfMass),
+                (x + 2.0 * CenterOfMass.MARKER_RADII[pick.kind.ordinal] * density).toFloat(),
+                y.toFloat(),
+            )
+        }
+    }
+
+    /**
+     * CenterOfMass::on_left_down(): the marker at the point of the view, in
+     * the order they cover each other; a finger takes one [slop] pixels off
+     * its disc when none holds the point. Null for none.
+     */
+    fun centerOfMassAt(x: Float, y: Float, slop: Float): CenterOfMassPick? {
+        if (drawnMarkers.all { set -> set.all(List<CenterOfMassMarker>::isEmpty) }) return null
+        val right = camera.dirRight()
+        return CenterOfMass.pick(drawnMarkers, x.toDouble(), y.toDouble(), slop.toDouble(), right, { CenterOfMass.MARKER_RADII[it.ordinal] * pixel() }, camera::project)
+    }
+
+    /**
+     * GLGizmosManager::on_mouse() takes a press before the canvas: a grabber of
+     * the open move, rotate or scale gizmo, or a face of the lay on face tool,
+     * under the point.
+     */
+    fun gizmoAt(x: Float, y: Float, grabberRadius: Float): Boolean {
+        if (grabberAt(x.toDouble(), y.toDouble(), grabberRadius.toDouble()) != null) return true
+        if (gizmo != PlateGizmo.LAY_ON_FACE || !editable) return false
+        val target = objects.firstOrNull { it.index == selectedIndex } ?: return false
+        val ray = camera.mouseRay(x.toDouble(), y.toDouble()) ?: return false
+        return layOnFace.faceAt(target.world, ray) != null
+    }
+
+    /** The details of the marker a click picked show (m_picked). */
+    fun showCenterOfMass(pick: CenterOfMassPick) {
+        massPick = pick
+        invalidate()
+    }
+
+    /** CenterOfMass::hide_details(): whether they showed. */
+    fun hideCenterOfMass(): Boolean {
+        if (massPick == null) return false
+        massPick = null
+        invalidate()
+        return true
+    }
+
+    /** details_contain(): the details' window covers the point. */
+    fun inCenterOfMassDetails(x: Float, y: Float): Boolean = massPick != null && centerOfMassDetailsBounds?.contains(Offset(x, y)) == true
 
     /** A finger or a mouse button down on the view, which [layer] is told of. */
     private var held = false
@@ -4502,6 +4769,10 @@ internal class PlateViewController(private val surface: GLSurfaceView, private v
         camera.applyProjection(box)
         placeLabels()
         measureDimensionsState.value = measure?.let { open -> measureDimensions(open, camera::project, density, pixel()) }
+        // CenterOfMass::render() and render_details().
+        val drawnMasses = drawnCenterOfMass()
+        val printing = gcodeCenterOfMass?.let { it.topLayer + 1 < it.layerCount } == true
+        placeCenterOfMassDetails()
         renderer.setFrame(
             SceneFrame(
                 view = camera.viewMatrix,
@@ -4575,6 +4846,15 @@ internal class PlateViewController(private val surface: GLSurfaceView, private v
                 heightLimits = sequentialPrint,
                 bedType = bedType,
                 calibrationLogo = calibrationLogo,
+                // _is_xray_view_active(): a painting tool and the variable layer height draw the objects themselves.
+                xray = options.xray && !painting && layerEditing == null,
+                // Preview fades the finished parts' markers under those of what is printed so far.
+                centerOfMass = drawnMasses.flatMapIndexed { set, markers ->
+                    val alpha = if (set == 0 && printing) 0.4f else 1f
+                    markers.flatMapIndexed { kind, ofKind ->
+                        ofKind.map { SceneMassMarker(it.center, CenterOfMassKind.entries[kind], CenterOfMass.MARKER_RADII[kind] * pixel(), alpha) }
+                    }
+                },
             ),
         )
         surface.requestRender()

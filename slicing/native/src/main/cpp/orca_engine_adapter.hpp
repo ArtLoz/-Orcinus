@@ -569,6 +569,37 @@ void set_translations(const std::string& po);
 // NaN when the presets cannot be selected.
 double overhang_normal_z(const ProfileSelection& profiles);
 
+// GLCanvas3D::CenterOfMass::model_markers(): what the canvas's center of mass
+// markers weigh, for every object in its own coordinates (the transformations
+// of its volumes applied, not of its copies), which the scene carries to every
+// copy by the copy's transformation as it stands, also while a finger drags it.
+// A solid is a MassProperties (TriangleMesh.hpp) weighed with its filament's
+// density (filament_density of the filament presets, DEFAULT_FILAMENT_DENSITY
+// for none): mass in mg, volume in mm³, the center, and the spread, the mean
+// over the mass of (x - center)(x - center)^T. An object of one model part and
+// no negative volume counts its part's mesh (its_mass_properties()); an
+// assembly, of several model parts or with negative volumes, its connected
+// bodies (solid_bodies() of ConnectedBodies.hpp, 500 slabs), each with the
+// outline seen from above as a convex hull and the height it spans, by which
+// SolidBody::bounding_box() boxes a body of a copy.
+struct ObjectMasses {
+    // False when the objects or the presets cannot be read.
+    bool read{false};
+    // Per object, in their order: whether it is an assembly, and its solid count.
+    std::vector<std::int32_t> assembly;
+    std::vector<std::int32_t> solid_counts;
+    // Per solid, one object's after another: mass, volume, center x, y, z and
+    // the spread row by row, 14 values each.
+    std::vector<double> solids;
+    // Per solid: its hull's point count (none for a part's mesh), its points
+    // x, y one after another, and z_min, z_max.
+    std::vector<std::int32_t> hull_counts;
+    std::vector<double> hulls;
+    std::vector<double> z_ranges;
+};
+
+ObjectMasses describe_object_masses(const std::vector<PlateObject>& objects, const ProfileSelection& profiles);
+
 // What a picture PartPlate::render_logo() lays on a Bambu Lab plate shows.
 enum class BedLogoKind : std::int32_t {
     // A part of the plate type's picture (PartPlateList::bed_texture_info).

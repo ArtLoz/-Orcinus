@@ -94,6 +94,10 @@ fun CanvasViewButtons(
     beltRawGcode: Boolean? = null,
     /** GCodeViewer::toggle_belt_show_designed() and Preview::refresh_belt_view(). */
     onToggleBeltRawGcode: () -> Unit = {},
+    /** Plater::is_show_xray(): the canvas menu's "X-Ray", which the Prepare page's views draw with. */
+    xray: Boolean = false,
+    /** Plater::toggle_show_xray(). */
+    onToggleXray: () -> Unit = {},
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
     // SectionView::panel_open; Esc closing it is the Back gesture here.
@@ -137,6 +141,8 @@ fun CanvasViewButtons(
             imex = imex,
             beltRawGcode = beltRawGcode,
             onToggleBeltRawGcode = onToggleBeltRawGcode,
+            xray = xray,
+            onToggleXray = onToggleXray,
             onView = { view ->
                 open = false
                 onView(view)
@@ -229,6 +235,8 @@ private fun CanvasViewSheet(
     imex: Boolean,
     beltRawGcode: Boolean?,
     onToggleBeltRawGcode: () -> Unit,
+    xray: Boolean,
+    onToggleXray: () -> Unit,
     onView: (CameraView?) -> Unit,
     onSet: (key: String, value: String) -> Unit,
     onDismiss: () -> Unit,
@@ -278,6 +286,9 @@ private fun CanvasViewSheet(
                 onSet(AppConfigKeys.SHOW_OVERHANG, it.toString())
             }
             SwitchRow(orcaString("Outline"), null, canvas.outline, enabled = !preview) { onSet(AppConfigKeys.SHOW_OUTLINE, it.toString()) }
+            // TRN View toggle that draws models see-through, so hidden parts show. Not on the preview;
+            // the Plater keeps it while the app runs (Plater::toggle_show_xray()).
+            SwitchRow(orcaString("X-Ray"), null, xray, enabled = !preview) { onToggleXray() }
             SwitchRow(orcaString("Realistic View"), null, canvas.realistic) { onSet(AppConfigKeys.OPENGL_REALISTIC_MODE, it.toString()) }
             HorizontalDivider(color = colors.separator)
             SwitchRow(orcaString("Axes"), null, canvas.axes, enabled = !assembly) { onSet(AppConfigKeys.SHOW_AXES, it.toString()) }
@@ -296,6 +307,11 @@ private fun CanvasViewSheet(
             // Plater::priv::are_view3D_labels_shown(): off while the preview or the assembly view is shown.
             SwitchRow(orcaString("Labels"), null, canvas.labels && !preview && !assembly, enabled = !preview && !assembly) {
                 onSet(AppConfigKeys.SHOW_LABELS, it.toString())
+            }
+            // GUI_App::toggle_show_center_of_mass(): the markers of the Prepare page's 3D view and of the
+            // preview, there of the G-code's masses; not in the assembly view.
+            SwitchRow(orcaString("Center of mass"), null, canvas.centerOfMass, enabled = !assembly) {
+                onSet(AppConfigKeys.SHOW_CENTER_OF_MASS, it.toString())
             }
             // MainFrame's View menu: Plater::show_collision_volumes(), while the 3D view is shown.
             SwitchRow(

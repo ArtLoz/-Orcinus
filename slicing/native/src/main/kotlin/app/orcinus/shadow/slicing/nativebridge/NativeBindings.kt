@@ -792,6 +792,20 @@ internal class NativePlateValidation(
     @JvmField val exclusionExtruderColors: FloatArray,
 )
 
+/** Constructed by the native bridge; see ObjectMasses in orca_engine_adapter.hpp. */
+internal class NativeObjectMasses(
+    @JvmField val read: Boolean,
+    /** Per object: 1 for an assembly, and its solid count. */
+    @JvmField val assembly: IntArray,
+    @JvmField val solidCounts: IntArray,
+    /** Per solid: mass, volume, center x, y, z and the spread row by row. */
+    @JvmField val solids: DoubleArray,
+    /** Per solid: its hull's point count, the points' x and y, and its z range. */
+    @JvmField val hullCounts: IntArray,
+    @JvmField val hulls: DoubleArray,
+    @JvmField val zRanges: DoubleArray,
+)
+
 internal class NativeThumbnailSizes(
     @JvmField val status: Long,
     @JvmField val message: String,
@@ -1623,6 +1637,15 @@ internal object NativeBindings {
         filamentProfiles: Array<String>,
         processProfile: String,
     ): Double
+
+    /** GLCanvas3D::CenterOfMass::model_markers() of every object; see describe_object_masses in orca_engine_adapter.hpp. */
+    external fun describeObjectMasses(
+        plate: NativePlate,
+        printerProfile: String,
+        filamentProfile: String,
+        filamentProfiles: Array<String>,
+        processProfile: String,
+    ): NativeObjectMasses
 
     /** The wipe tower of the plate, as the desktop canvas draws it. */
     external fun describeWipeTower(

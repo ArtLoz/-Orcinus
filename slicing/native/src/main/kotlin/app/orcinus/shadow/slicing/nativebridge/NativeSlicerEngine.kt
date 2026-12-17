@@ -123,6 +123,7 @@ import app.orcinus.shadow.core.model.ModelSettingsRequest
 import app.orcinus.shadow.core.model.ModelSource
 import app.orcinus.shadow.core.model.ObjectCut
 import app.orcinus.shadow.core.model.ObjectEdit
+import app.orcinus.shadow.core.model.ObjectMass
 import app.orcinus.shadow.core.model.ObjectPart
 import app.orcinus.shadow.core.model.ObjectVolume
 import app.orcinus.shadow.core.model.OrcaText
@@ -198,6 +199,7 @@ import app.orcinus.shadow.core.model.SliceStage
 import app.orcinus.shadow.core.model.SliceStatistics
 import app.orcinus.shadow.core.model.SlicedPlates
 import app.orcinus.shadow.core.model.SlicingProfileSelection
+import app.orcinus.shadow.core.model.SolidMass
 import app.orcinus.shadow.core.model.StepMeshOptions
 import app.orcinus.shadow.core.model.StoredTextStyles
 import app.orcinus.shadow.core.model.SvgFileEdit
@@ -3083,6 +3085,41 @@ class NativeSlicerEngine(context: Context) :
         ).takeUnless(Double::isNaN)?.toFloat()
     }
 
+    override suspend fun objectMasses(plate: List<PlacedModel>, profiles: SlicingProfileSelection): List<ObjectMass>? = withContext(Dispatchers.IO) {
+        if (!status().ready) return@withContext null
+        val result = NativeBindings.describeObjectMasses(
+            plate = nativePlate(plate),
+            printerProfile = profiles.printer.value,
+            filamentProfile = profiles.filament.value,
+            filamentProfiles = profiles.allFilaments.map(ProfileId::value).toTypedArray(),
+            processProfile = profiles.process.value,
+        )
+        if (!result.read) return@withContext null
+        var solid = 0
+        var hullPoint = 0
+        result.solidCounts.mapIndexed { index, count ->
+            ObjectMass(
+                assembly = result.assembly[index] != 0,
+                solids = List(count) {
+                    val at = solid * OBJECT_MASS_VALUES
+                    val hull = List(result.hullCounts[solid]) { point ->
+                        Point2(result.hulls[(hullPoint + point) * 2], result.hulls[(hullPoint + point) * 2 + 1])
+                    }
+                    hullPoint += hull.size
+                    SolidMass(
+                        mass = result.solids[at],
+                        volume = result.solids[at + 1],
+                        center = Vector3(result.solids[at + 2], result.solids[at + 3], result.solids[at + 4]),
+                        spread = List(9) { result.solids[at + 5 + it] },
+                        hull = hull,
+                        zMin = result.zRanges[solid * 2],
+                        zMax = result.zRanges[solid * 2 + 1],
+                    ).also { solid++ }
+                },
+            )
+        }
+    }
+
     override suspend fun thumbnailSizes(profiles: SlicingProfileSelection): ThumbnailSizesOutcome =
         whenReady(ThumbnailSizesOutcome::Failure) {
             val result = NativeBindings.thumbnailSizes(
@@ -3879,3 +3916,6 @@ private const val ENGLISH_CATALOG = "en"
 
 /** The values NativeBindings.profileUpdates() gives each update. */
 private const val PROFILE_UPDATE_FIELDS = 4
+
+/** The values NativeBindings.describeObjectMasses() gives each solid: mass, volume, center and spread. */
+private const val OBJECT_MASS_VALUES = 14

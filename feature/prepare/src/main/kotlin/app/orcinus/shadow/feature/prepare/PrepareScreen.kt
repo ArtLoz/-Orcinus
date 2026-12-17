@@ -181,6 +181,7 @@ import app.orcinus.shadow.core.ui.orca.orcaString
 import app.orcinus.shadow.core.ui.orca.orcaText
 import app.orcinus.shadow.core.ui.plate.AddObjectItems
 import app.orcinus.shadow.core.ui.plate.CanvasViewButtons
+import app.orcinus.shadow.core.ui.plate.CenterOfMassDetailsPanel
 import app.orcinus.shadow.core.ui.plate.CloneDialog
 import app.orcinus.shadow.core.ui.plate.DailyTipsPanel
 import app.orcinus.shadow.core.ui.plate.ExportFinishedNotification
@@ -618,6 +619,7 @@ internal fun PrepareRoute(
             alignToCamera = viewModel::alignSectionToCamera,
         ),
         onSectionAim = viewModel::sectionAimed,
+        onToggleXray = viewModel::toggleXray,
         cutActions = CutActions(
             toggle = viewModel::toggleCut,
             setPlane = viewModel::setCutPlane,
@@ -906,6 +908,8 @@ internal fun PrepareScreen(
     /** The canvas section view's button and window, and the direction the 3D view aimed it along. */
     sectionActions: SectionViewActions = SectionViewActions.NONE,
     onSectionAim: (Vector3) -> Unit = {},
+    /** The canvas menu's "X-Ray" (Plater::toggle_show_xray()). */
+    onToggleXray: () -> Unit = {},
     /** The move window's coordinates, and its "Translate(Relative)" in object coordinates. */
     onSetMoveObjectCoordinates: (Boolean) -> Unit = {},
     onTranslateInObject: (axis: Int, value: Double) -> Unit = { _, _ -> },
@@ -1149,6 +1153,9 @@ internal fun PrepareScreen(
                 // GLCanvas3D::_render_imex_ghosts() of the current plate, whose tap is the ghost's click.
                 imexGhosts = state.imexGhosts?.takeIf { state.assemblyView == null },
                 onImexGhostTap = { head -> tappedGhost = head },
+                // GLCanvas3D::CenterOfMass while "Center of mass" is on; a tap on a marker shows its details.
+                centerOfMass = state.centerOfMass?.takeIf { canvas.centerOfMass },
+                centerOfMassDetails = { details, close -> CenterOfMassDetailsPanel(details, close) },
                 // PartPlate::render_exclusion_volume_previews(), whole with Plater::are_collision_volumes_shown().
                 exclusion = state.exclusion.copy(showAll = canvas.collisionVolumes),
                 orbitSpeed = canvas.orbitSpeed,
@@ -1175,6 +1182,7 @@ internal fun PrepareScreen(
                     shadows = canvas.shadows,
                     ssao = canvas.ssao,
                     gloss = canvas.realisticGloss,
+                    xray = state.xray,
                 ),
                 onPerspectiveChange = { onSetCanvas(AppConfigKeys.USE_PERSPECTIVE_CAMERA, it.toString()) },
                 camera = viewCamera,
@@ -1472,6 +1480,8 @@ internal fun PrepareScreen(
                     assembly = state.assemblyView != null,
                     section = state.section,
                     sectionActions = sectionActions,
+                    xray = state.xray,
+                    onToggleXray = onToggleXray,
                 )
             }
             val navigatorModifier = Modifier

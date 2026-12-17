@@ -2,7 +2,10 @@ package app.orcinus.shadow.render.gcode
 
 import android.os.Handler
 import android.os.Looper
+import app.orcinus.shadow.core.model.CenterOfMassKind
 import app.orcinus.shadow.core.model.ClippingPlane
+import app.orcinus.shadow.core.model.MassSum
+import app.orcinus.shadow.core.model.PrintedMass
 import app.orcinus.shadow.core.model.ScenePath
 import app.orcinus.shadow.core.model.Vector3
 import app.orcinus.shadow.render.scene.LayerBounds
@@ -45,6 +48,12 @@ class ToolpathsLayer private constructor(
     private val designed: Boolean,
     /** GCodeViewer::is_belt_view(): the belt view of a belt G-code; null for any other. */
     val belt: ToolpathsBelt?,
+    /**
+     * GCodeViewer's masses of the center of mass markers (m_plate_mass,
+     * m_object_masses, m_support_masses, m_body_masses), in the toolpaths'
+     * frame; the plate's alone for a G-code file the app opened.
+     */
+    val masses: List<PrintedMass> = emptyList(),
 ) : PlateLayer {
     private var viewer = 0L
 
@@ -531,6 +540,7 @@ class ToolpathsLayer private constructor(
                                 layerZs = belt.layerZs.toList(),
                             )
                         },
+                        masses = NativeToolpaths.masses(data)?.toMasses().orEmpty(),
                     )
                 }
             }
@@ -543,6 +553,29 @@ class ToolpathsLayer private constructor(
             if (layer != null) synchronized(memory) { memory.beltView = layer.belt != null }
             return layer
         }
+    }
+}
+
+private fun NativeToolpathsMasses.toMasses(): List<PrintedMass> {
+    var layer = 0
+    return kinds.indices.map { index ->
+        val box = index * 6
+        PrintedMass(
+            kind = CenterOfMassKind.entries[kinds[index]],
+            printedUpToLayer = List(layerCounts[index]) {
+                val at = (layer + it) * 11
+                MassSum(
+                    mass = sums[at],
+                    volume = sums[at + 1],
+                    moment = Vector3(sums[at + 2], sums[at + 3], sums[at + 4]),
+                    second = Vector3(sums[at + 5], sums[at + 6], sums[at + 7]),
+                    cross = Vector3(sums[at + 8], sums[at + 9], sums[at + 10]),
+                )
+            }.also { layer += layerCounts[index] },
+            boxMin = Vector3(boxes[box], boxes[box + 1], boxes[box + 2]).takeIf { boxDefined[index] },
+            boxMax = Vector3(boxes[box + 3], boxes[box + 4], boxes[box + 5]).takeIf { boxDefined[index] },
+            assembly = assembly[index],
+        )
     }
 }
 

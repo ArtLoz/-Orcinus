@@ -56,7 +56,7 @@ val orcaShaders = rootProject.layout.projectDirectory.dir("upstream/OrcaSlicer/r
 // Shaders the plate view and the G-code thumbnails use, named as in OrcaSlicer.
 val orcaShaderNames = listOf(
     "flat", "flat_clip", "flat_texture", "fxaa", "gouraud", "gouraud_light", "hotbed", "phong", "printbed", "printbed_shadow", "ssao", "thumbnail",
-    "variable_layer_height",
+    "variable_layer_height", "xray",
 )
 
 val convertOrcaShaders = tasks.register<ConvertOrcaShaders>("convertOrcaShaders") {

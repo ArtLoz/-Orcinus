@@ -49,6 +49,7 @@ import app.orcinus.shadow.slicing.service.ModelLoadParcel;
 import app.orcinus.shadow.slicing.service.ModelSettingsOutcomeParcel;
 import app.orcinus.shadow.slicing.service.ModelSettingsParcel;
 import app.orcinus.shadow.slicing.service.ModelSourceParcel;
+import app.orcinus.shadow.slicing.service.ObjectMassesParcel;
 import app.orcinus.shadow.slicing.service.OrcaTextParcel;
 import app.orcinus.shadow.slicing.service.PaintingParcel;
 import app.orcinus.shadow.slicing.service.PlacedModelParcel;
@@ -720,6 +721,8 @@ interface ISlicerService {
     ImexWarningsParcel imexPreSliceWarnings(in PlacedModelParcel[] plate, in ProfilesParcel profiles, in ModelSettingsParcel[] plateSettings, in int[] plates);
     /** GLVolumeCollection::get_selection_support_normal_z(); NaN without presets. */
     double overhangNormalZ(in ProfilesParcel profiles);
+    /** GLCanvas3D::CenterOfMass::model_markers() of every object; null when they cannot be read. */
+    @nullable ObjectMassesParcel objectMasses(in PlacedModelParcel[] plate, in ProfilesParcel profiles);
     /** select_plate(): the plate the next requests are for, among count plates. */
     void selectPlate(int index, int count);
 

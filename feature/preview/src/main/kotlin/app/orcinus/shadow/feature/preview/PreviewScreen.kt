@@ -75,6 +75,7 @@ import app.orcinus.shadow.core.model.CanvasPreferences
 import app.orcinus.shadow.core.model.ClippingPlane
 import app.orcinus.shadow.core.model.DialogIcon
 import app.orcinus.shadow.core.model.ExternalDocumentReference
+import app.orcinus.shadow.core.model.GcodeCenterOfMass
 import app.orcinus.shadow.core.model.HostStorageOutcome
 import app.orcinus.shadow.core.model.ImexMarkers
 import app.orcinus.shadow.core.model.imexMarkerColors
@@ -116,6 +117,7 @@ import app.orcinus.shadow.core.ui.network.rememberLocalNetworkAccess
 import app.orcinus.shadow.core.ui.orca.orcaString
 import app.orcinus.shadow.core.ui.orca.orcaText
 import app.orcinus.shadow.core.ui.plate.CanvasViewButtons
+import app.orcinus.shadow.core.ui.plate.CenterOfMassDetailsPanel
 import app.orcinus.shadow.core.ui.plate.DailyTipsPanel
 import app.orcinus.shadow.core.ui.plate.ExportFinishedNotification
 import app.orcinus.shadow.core.ui.plate.NameErrorDialog
@@ -183,12 +185,14 @@ internal fun PreviewRoute(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val canvas by viewModel.canvas.collectAsStateWithLifecycle()
+    val xray by viewModel.xray.collectAsStateWithLifecycle()
     LaunchedEffect(viewModel) { viewModel.settingToOpen.collect(onOpenSetting) }
     PreviewScreen(
         state = state,
         layout = currentOrcaWindowLayout(),
         tall = currentOrcaWindowTall(),
         canvas = canvas,
+        xray = xray,
         onSetCanvas = viewModel::setCanvasOption,
         onSelectPlate = viewModel::selectPlate,
         onJumpTo = { mesh, instance ->
@@ -379,6 +383,8 @@ internal fun PreviewScreen(
     onSliceModeChange: (SliceMode) -> Unit = {},
     onShowAllPlates: () -> Unit = {},
     canvas: CanvasPreferences = CanvasPreferences(),
+    /** Plater::is_show_xray(): the canvas menu's "X-Ray", which the preview's menu shows but does not draw with. */
+    xray: Boolean = false,
     /** An item of the canvas's View menu, which OrcaSlicer.conf keeps. */
     onSetCanvas: (key: String, value: String) -> Unit = { _, _ -> },
     notifications: PreviewNotificationActions = PreviewNotificationActions.NONE,
@@ -665,6 +671,12 @@ internal fun PreviewScreen(
                     // Preview::load_print_as_fff(): the shells, more see-through once the G-code shows.
                     shells = PlateShells(state.shells, if (view != null) SHELL_ALPHA_GCODE else SHELL_ALPHA),
                     toolMarker = view?.marker,
+                    // GLCanvas3D::CenterOfMass::render() of the preview while "Center of mass" is on: the G-code's
+                    // masses, of the finished print and of what is printed up to the slider's top layer.
+                    gcodeCenterOfMass = view?.takeIf { canvas.centerOfMass }?.let { toolpaths ->
+                        shown?.masses?.takeIf { it.isNotEmpty() }?.let { GcodeCenterOfMass(it, toolpaths.upperLayer, toolpaths.layerZs.size) }
+                    },
+                    centerOfMassDetails = { details, close -> CenterOfMassDetailsPanel(details, close) },
                     // ORCA Tilt the marker to the layer normal of the designed belt view.
                     toolMarkerAxis = shown?.belt?.takeIf { it.designedShown }?.nozzleAxis,
                     // GCodeViewer::render_markers(): the secondary carriages of the plate's parallel mode, coloured by
@@ -741,6 +753,7 @@ internal fun PreviewScreen(
                         // Belt printers: the raw machine-frame G-code instead of the designed view.
                         beltRawGcode = shown?.belt?.let { !beltShowDesigned },
                         onToggleBeltRawGcode = toggleBeltRawGcode,
+                        xray = xray,
                     )
                 }
                 if (legendBeside) {

@@ -10840,3 +10840,117 @@ TEST_CASE("Precise Seam modifiers join a cube, keep their types in a project and
         CHECK(extrusion_bounds((fs::path(device_dir) / "tmp" / "precise-seam-center.gcode").string()).max_x < cx + 10.5);
     }
 }
+
+TEST_CASE("The center of mass markers weigh a cube, and an object of two parts body by body", "[Adapter][CenterOfMass]")
+{
+    require_engine();
+    orca::select_plate(0, 1);
+    const orca::ModelInspection cube = orca::inspect_model({}, k2_plus_profiles(), output_path("center-of-mass.mesh"), {});
+    REQUIRE(cube.status == orca::SceneStatus::success);
+    const std::vector<double> placement = matrix_of(cube);
+    const std::vector<orca::PlateObject> alone = plate_of({}, placement);
+    // The instance's transformation, column-major, carries a point of the object to the plate.
+    const auto placed = [&placement](const double x, const double y, const double z) {
+        return std::array<double, 3>{placement[0] * x + placement[4] * y + placement[8] * z + placement[12],
+                                     placement[1] * x + placement[5] * y + placement[9] * z + placement[13],
+                                     placement[2] * x + placement[6] * y + placement[10] * z + placement[14]};
+    };
+
+    SECTION("the 20 mm cube weighs its volume times its filament's density, about its box's center")
+    {
+        const orca::ObjectMasses masses = orca::describe_object_masses(alone, k2_plus_profiles());
+        REQUIRE(masses.read);
+        REQUIRE(masses.assembly == std::vector<std::int32_t>{0});
+        REQUIRE(masses.solid_counts == std::vector<std::int32_t>{1});
+        REQUIRE(masses.solids.size() == 14);
+        CHECK(masses.hull_counts == std::vector<std::int32_t>{0});
+        const double volume = masses.solids[1];
+        CHECK(volume == Catch::Approx(8000.0).epsilon(0.001));
+        // filament_density of the filament preset, or DEFAULT_FILAMENT_DENSITY.
+        const double density = masses.solids[0] / volume;
+        CHECK(density > 0.5);
+        CHECK(density < 3.0);
+        const std::array<double, 3> center = placed(masses.solids[2], masses.solids[3], masses.solids[4]);
+        CHECK(center[0] == Catch::Approx(cube.box_center[0]).margin(0.01));
+        CHECK(center[1] == Catch::Approx(cube.box_center[1]).margin(0.01));
+        CHECK(center[2] == Catch::Approx(cube.box_center[2]).margin(0.01));
+        // A cube's mass spreads a^2 / 12 along each axis, and not across them.
+        for (int row = 0; row < 3; ++row) {
+            for (int column = 0; column < 3; ++column) {
+                CHECK(masses.solids[5 + row * 3 + column] == Catch::Approx(row == column ? 400.0 / 12.0 : 0.0).margin(0.01));
+            }
+        }
+    }
+
+    SECTION("a part beside the cube makes an assembly of two bodies, which together weigh what the parts do")
+    {
+        std::vector<orca::PlateObject> plate = alone;
+        orca::ObjectPart part;
+        part.shape = "Cube";
+        part.size = {4.0, 4.0, 20.0};
+        part.type = orca::VolumeType::part;
+        part.name = "Generic-Cube";
+        // 30 mm right of the cube's center, clear of it, standing as high as the cube.
+        part.matrix = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 30, 0, 0, 1};
+        plate.front().parts.push_back(part);
+        const orca::ObjectMasses masses = orca::describe_object_masses(plate, k2_plus_profiles());
+        REQUIRE(masses.read);
+        REQUIRE(masses.assembly == std::vector<std::int32_t>{1});
+        REQUIRE(masses.solid_counts == std::vector<std::int32_t>{2});
+        REQUIRE(masses.z_ranges.size() == 4);
+        std::vector<double> volumes = {masses.solids[1], masses.solids[14 + 1]};
+        std::sort(volumes.begin(), volumes.end());
+        CHECK(volumes[0] == Catch::Approx(320.0).epsilon(0.02));
+        CHECK(volumes[1] == Catch::Approx(8000.0).epsilon(0.02));
+        for (std::size_t body = 0; body < 2; ++body) {
+            const double* solid = masses.solids.data() + body * 14;
+            CHECK(masses.hull_counts[body] >= 4);
+            // The part's body stands about x = 30, the cube's about the object's origin.
+            CHECK(solid[2] == Catch::Approx(solid[1] < 1000.0 ? 30.0 : 0.0).margin(0.1));
+            CHECK(solid[3] == Catch::Approx(0.0).margin(0.1));
+        }
+
+        // A negative volume makes an assembly of the cube alone, which then weighs less.
+        orca::ObjectPart hole = part;
+        hole.type = orca::VolumeType::negative;
+        hole.matrix[12] = 0.0;
+        std::vector<orca::PlateObject> hollow = alone;
+        hollow.front().parts.push_back(hole);
+        const orca::ObjectMasses cut = orca::describe_object_masses(hollow, k2_plus_profiles());
+        REQUIRE(cut.read);
+        CHECK(cut.assembly == std::vector<std::int32_t>{1});
+        REQUIRE(cut.solid_counts == std::vector<std::int32_t>{1});
+        CHECK(cut.solids[1] == Catch::Approx(8000.0 - 320.0).epsilon(0.02));
+    }
+
+    SECTION("the toolpaths carry the G-code's masses, the plate's and the cube's, about the cube's center")
+    {
+        const std::string toolpaths = output_path("center-of-mass.toolpaths");
+        const orca::SliceResult result =
+            orca::slice("center-of-mass", alone, output_path("center-of-mass.gcode"), toolpaths, k2_plus_profiles(), {}, [](int, const std::string&) {});
+        INFO(result.message);
+        REQUIRE(result.status == orca::SliceStatus::success);
+        REQUIRE(result.toolpaths_written);
+        libvgcode::GCodeInputData data;
+        orcinus::toolpaths::Statistics statistics;
+        orcinus::toolpaths::Belt belt;
+        std::vector<orcinus::toolpaths::Mass> masses;
+        REQUIRE(orcinus::toolpaths::read_file(toolpaths, data, statistics, belt, masses));
+        REQUIRE(!masses.empty());
+        CHECK(masses.front().kind == 0);
+        const auto object = std::find_if(masses.begin(), masses.end(), [](const orcinus::toolpaths::Mass& mass) { return mass.kind == 1; });
+        REQUIRE(object != masses.end());
+        // Everything printed up to each layer, the last the finished print, about the cube's center.
+        REQUIRE(object->printed_up_to_layer.size() > 1);
+        CHECK(object->printed_up_to_layer.size() == std::size_t(result.layer_count));
+        const std::array<double, 11>& total = object->printed_up_to_layer.back();
+        REQUIRE(total[0] > 0.0);
+        CHECK(object->printed_up_to_layer.front()[0] < total[0]);
+        CHECK(total[2] / total[0] == Catch::Approx(cube.box_center[0]).margin(0.5));
+        CHECK(total[3] / total[0] == Catch::Approx(cube.box_center[1]).margin(0.5));
+        CHECK(total[4] / total[0] == Catch::Approx(cube.box_center[2]).margin(1.0));
+        CHECK(object->box_defined);
+        // The plate's also holds the brim and the supports, so it never weighs less than the cube.
+        CHECK(masses.front().printed_up_to_layer.back()[0] >= total[0]);
+    }
+}
