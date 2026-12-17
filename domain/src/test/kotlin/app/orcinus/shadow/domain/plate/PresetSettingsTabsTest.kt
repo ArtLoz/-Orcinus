@@ -14,12 +14,14 @@ import app.orcinus.shadow.core.model.CustomFilamentsOutcome
 import app.orcinus.shadow.core.model.DialogIcon
 import app.orcinus.shadow.core.model.EngineAvailability
 import app.orcinus.shadow.core.model.EngineState
+import app.orcinus.shadow.core.model.ExtruderCopy
 import app.orcinus.shadow.core.model.FilamentPresetsOutcome
 import app.orcinus.shadow.core.model.ModelDimensions
 import app.orcinus.shadow.core.model.ModelInspection
 import app.orcinus.shadow.core.model.ObjectPart
 import app.orcinus.shadow.core.model.ObjectPartId
 import app.orcinus.shadow.core.model.PresetBundlesOutcome
+import app.orcinus.shadow.core.model.PresetChangeAnswer
 import app.orcinus.shadow.core.model.PresetCreationOutcome
 import app.orcinus.shadow.core.model.PresetSave
 import app.orcinus.shadow.core.model.VolumeType
@@ -703,6 +705,23 @@ class PresetSettingsTabsTest {
     }
 
     @Test
+    fun `the copy button's Yes and the unsaved-changes Save reach the engine with the boxes they had ticked`() {
+        val repository = FakeRepository(READY)
+        val editor = FakeEditor()
+        val tabs = PresetSettingsTabs(editor, FakePresetManager(), NO_FLUSH_UPDATES, repository, scope)
+
+        // Tab::sync_excluder() after Yes: the ticked copies, on the page the tab shows.
+        val copies = listOf(ExtruderCopy("retraction_length", 2), ExtruderCopy("max_layer_height", 1))
+        tabs.request(PresetKind.PRINTER, SettingsRequest.SyncExtruders(copies))
+        assertEquals(SettingsRequest.SyncExtruders(copies), editor.requests.last().request)
+        assertEquals(PresetKind.PRINTER, editor.requests.last().kind)
+
+        // UnsavedChangesDialog's Save: the unticked change goes back before the save (get_unselected_options()).
+        runSuspend { tabs.save(PresetKind.PRINT, PresetSave("mine"), listOf("initial_layer_print_height")) }
+        assertEquals(SettingsRequest.Save(PresetSave("mine"), listOf("initial_layer_print_height")), editor.requests.last().request)
+    }
+
+    @Test
     fun `nothing is requested while the plate is busy, and a failure is reported`() {
         val repository = FakeRepository(READY.copy(changingPresets = true))
         val editor = FakeEditor { PresetSettingsOutcome.Failure("broken") }
@@ -849,8 +868,11 @@ class PresetSettingsTabsTest {
 
         override suspend fun checkPresetName(kind: PresetKind, name: String) = PresetNameOutcome.Failure("not used")
 
-        override suspend fun savePreset(kind: PresetKind, name: String, detach: Boolean, saveToProject: Boolean) =
-            run(kind, "", SettingsRequest.Save(PresetSave(name, saveToProject, detach)), emptyMap())
+        override suspend fun savePreset(kind: PresetKind, name: String, detach: Boolean, saveToProject: Boolean, unticked: List<String>) =
+            run(kind, "", SettingsRequest.Save(PresetSave(name, saveToProject, detach), unticked), emptyMap())
+
+        override suspend fun syncExtruders(kind: PresetKind, page: String, copies: List<ExtruderCopy>, answers: Map<String, Boolean>) =
+            run(kind, page, SettingsRequest.SyncExtruders(copies), answers)
 
         override suspend fun deletePreset(kind: PresetKind, answers: Map<String, Boolean>) = run(kind, "", SettingsRequest.Delete, answers)
     }
@@ -863,7 +885,7 @@ class PresetSettingsTabsTest {
             return PresetsOutcome.Success(PRESETS.copy(processes = listOf(PresetListItem("process", "* process", PresetGroup.SYSTEM, "", selected = true))))
         }
 
-        override suspend fun selectPreset(choice: PresetChoice, answers: List<PresetChangeAction>) = PresetsOutcome.Failure("not used")
+        override suspend fun selectPreset(choice: PresetChoice, answers: List<PresetChangeAnswer>) = PresetsOutcome.Failure("not used")
 
         override suspend fun transferPresetOptions(kind: PresetKind, from: String, to: String, options: List<String>) =
             PresetsOutcome.Failure("not used")

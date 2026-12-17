@@ -26,6 +26,8 @@ import app.orcinus.shadow.core.model.CutPartsOutcome
 import app.orcinus.shadow.core.model.CutPlaneOutcome
 import app.orcinus.shadow.core.model.DirtyPresetsOutcome
 import app.orcinus.shadow.core.model.EngineStatus
+import app.orcinus.shadow.core.model.ExtruderCopy
+import app.orcinus.shadow.core.model.ExtruderSyncOutcome
 import app.orcinus.shadow.core.model.FilamentPresetsOutcome
 import app.orcinus.shadow.core.model.FilamentTemperatureWarning
 import app.orcinus.shadow.core.model.FlatteningPlanesOutcome
@@ -69,6 +71,7 @@ import app.orcinus.shadow.core.model.PlateValidation
 import app.orcinus.shadow.core.model.Point2
 import app.orcinus.shadow.core.model.PresetBundlesOutcome
 import app.orcinus.shadow.core.model.PresetChangeAction
+import app.orcinus.shadow.core.model.PresetChangeAnswer
 import app.orcinus.shadow.core.model.PresetChoice
 import app.orcinus.shadow.core.model.PresetComparisonOutcome
 import app.orcinus.shadow.core.model.PresetCreationOutcome
@@ -940,7 +943,7 @@ interface PresetManager {
      * preset, then of the presets that depend on it; [answers] are what the
      * user answered so far, in that order.
      */
-    suspend fun selectPreset(choice: PresetChoice, answers: List<PresetChangeAction> = emptyList()): PresetsOutcome
+    suspend fun selectPreset(choice: PresetChoice, answers: List<PresetChangeAnswer> = emptyList()): PresetsOutcome
 
     /**
      * GUI_App::has_current_preset_changes(): the presets of the process,
@@ -1303,6 +1306,22 @@ interface PresetSettingsEditor {
         model: ModelSettingsRequest = ModelSettingsRequest(),
     ): PresetSettingsOutcome
 
+    /**
+     * Tab::m_extruder_sync's button: what Tab::sync_excluder()'s dialog offers
+     * to copy on [page], from the switch's selection to the other extruders
+     * (or a filament's other nozzle variants).
+     */
+    suspend fun extruderSync(kind: PresetKind, page: String): ExtruderSyncOutcome =
+        ExtruderSyncOutcome.Failure("Copying between extruders is not supported")
+
+    /** The dialog's Yes: the values of the ticked boxes, [copies], take the source's. */
+    suspend fun syncExtruders(
+        kind: PresetKind,
+        page: String,
+        copies: List<ExtruderCopy>,
+        answers: Map<String, Boolean> = emptyMap(),
+    ): PresetSettingsOutcome = PresetSettingsOutcome.Failure("Copying between extruders is not supported")
+
     /** The tooltip of the setting [id]'s field, with the parent preset's value and the range; empty when unknown. */
     suspend fun settingTooltip(kind: PresetKind, id: String): List<OrcaText>
 
@@ -1312,9 +1331,17 @@ interface PresetSettingsEditor {
     /**
      * Saves the edited preset as [name] and selects it: a new preset as a user
      * preset, or inside the project with [saveToProject]; [detach] cuts it from
-     * its parent (SavePresetDialog's "Detach from parent").
+     * its parent (SavePresetDialog's "Detach from parent"). The changes
+     * UnsavedChangesDialog's Save left unticked, [unticked], go back to the
+     * saved values first.
      */
-    suspend fun savePreset(kind: PresetKind, name: String, detach: Boolean = false, saveToProject: Boolean = false): PresetSettingsOutcome
+    suspend fun savePreset(
+        kind: PresetKind,
+        name: String,
+        detach: Boolean = false,
+        saveToProject: Boolean = false,
+        unticked: List<String> = emptyList(),
+    ): PresetSettingsOutcome
 
     /**
      * Tab::validate_filament_temperature_pairs() of the edited filament preset,

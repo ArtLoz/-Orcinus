@@ -21,6 +21,7 @@ import app.orcinus.shadow.core.model.CutGroove
 import app.orcinus.shadow.core.model.CutPartSelection
 import app.orcinus.shadow.core.model.EmbossTransform
 import app.orcinus.shadow.core.model.ExportedMesh
+import app.orcinus.shadow.core.model.ExtruderCopy
 import app.orcinus.shadow.core.model.FilamentPresetChoice
 import app.orcinus.shadow.core.model.FlowRateCalibration
 import app.orcinus.shadow.core.model.FlushVolumesChange
@@ -1165,8 +1166,8 @@ abstract class SlicerService<E> : Service()
 
         override fun updateSavedPresets() = runBlocking { engine.updateSavedPresets() }
 
-        override fun selectPreset(kind: String, value: String, answers: Array<String>): PresetsParcel =
-            runBlocking { engine.selectPreset(presetChoiceOf(kind, value), answers.map(PresetChangeAction::valueOf)) }.toParcel()
+        override fun selectPreset(kind: String, value: String, answers: Array<PresetChangeAnswerParcel>): PresetsParcel =
+            runBlocking { engine.selectPreset(presetChoiceOf(kind, value), answers.toAnswers()) }.toParcel()
 
         override fun setupPrinters(): SetupPrintersParcel = runBlocking { engine.setupPrinters() }.toParcel()
 
@@ -1500,6 +1501,20 @@ abstract class SlicerService<E> : Service()
             )
         }.toParcel()
 
+        override fun extruderSync(kind: String, page: String): ExtruderSyncParcel =
+            runBlocking { engine.extruderSync(PresetKind.valueOf(kind), page) }.toParcel()
+
+        override fun syncExtruders(
+            kind: String,
+            page: String,
+            keys: Array<String>,
+            indexes: IntArray,
+            answerIds: Array<String>,
+            answers: BooleanArray,
+        ): PresetSettingsParcel = runBlocking {
+            engine.syncExtruders(PresetKind.valueOf(kind), page, keys.zip(indexes.toList(), ::ExtruderCopy), answersOf(answerIds, answers))
+        }.toParcel()
+
         override fun settingTooltip(kind: String, id: String): Array<OrcaTextParcel> =
             runBlocking { engine.settingTooltip(PresetKind.valueOf(kind), id) }.toParcels()
 
@@ -1512,8 +1527,8 @@ abstract class SlicerService<E> : Service()
 
         override fun suppressFilamentTemperatureWarning(preset: String) = runBlocking { engine.suppressFilamentTemperatureWarning(preset) }
 
-        override fun savePreset(kind: String, name: String, detach: Boolean, saveToProject: Boolean): PresetSettingsParcel =
-            runBlocking { engine.savePreset(PresetKind.valueOf(kind), name, detach, saveToProject) }.toParcel()
+        override fun savePreset(kind: String, name: String, detach: Boolean, saveToProject: Boolean, unticked: Array<String>): PresetSettingsParcel =
+            runBlocking { engine.savePreset(PresetKind.valueOf(kind), name, detach, saveToProject, unticked.toList()) }.toParcel()
 
         override fun deletePreset(kind: String, answerIds: Array<String>, answers: BooleanArray): PresetSettingsParcel =
             runBlocking { engine.deletePreset(PresetKind.valueOf(kind), answersOf(answerIds, answers)) }.toParcel()

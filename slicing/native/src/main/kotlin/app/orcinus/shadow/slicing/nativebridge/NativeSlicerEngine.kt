@@ -31,6 +31,9 @@ import app.orcinus.shadow.core.model.ConfigOverwriteAnswer
 import app.orcinus.shadow.core.model.ConfigTransferOutcome
 import app.orcinus.shadow.core.model.CopyClearance
 import app.orcinus.shadow.core.model.CopyIndex
+import app.orcinus.shadow.core.model.ExtruderCopy
+import app.orcinus.shadow.core.model.ExtruderSyncOutcome
+import app.orcinus.shadow.core.model.PresetChangeAnswer
 import app.orcinus.shadow.core.model.colorsOf
 import app.orcinus.shadow.core.model.exclusionVolumesOf
 import app.orcinus.shadow.core.model.CopyPlacement
@@ -2511,19 +2514,22 @@ class NativeSlicerEngine(context: Context) :
             PresetChangeAction.CANCEL -> NativePresetChangeAction.CANCEL
         }
 
-    override suspend fun selectPreset(choice: PresetChoice, answers: List<PresetChangeAction>): PresetsOutcome = whenReady(PresetsOutcome::Failure) {
-        val selection = answers.map { it.native }.toLongArray()
+    override suspend fun selectPreset(choice: PresetChoice, answers: List<PresetChangeAnswer>): PresetsOutcome = whenReady(PresetsOutcome::Failure) {
+        val selection = answers.map { it.action.native }.toLongArray()
+        // The unticked changes side by side with the answer each belongs to.
+        val untickedOf = answers.flatMapIndexed { index, answer -> answer.unticked.map { index.toLong() } }.toLongArray()
+        val untickedIds = answers.flatMap { it.unticked }.toTypedArray()
+        val select = { native: Long, value: String -> NativeBindings.selectPreset(native, value, selection, untickedOf, untickedIds) }
         when (choice) {
-            is PresetChoice.Printer -> NativeBindings.selectPreset(NativePresetChoice.PRINTER, choice.preset.value, selection)
-            is PresetChoice.PrinterModel -> NativeBindings.selectPreset(NativePresetChoice.PRINTER_MODEL, choice.model, selection)
-            is PresetChoice.NozzleDiameter -> NativeBindings.selectPreset(NativePresetChoice.NOZZLE_DIAMETER, choice.diameter, selection)
+            is PresetChoice.Printer -> select(NativePresetChoice.PRINTER, choice.preset.value)
+            is PresetChoice.PrinterModel -> select(NativePresetChoice.PRINTER_MODEL, choice.model)
+            is PresetChoice.NozzleDiameter -> select(NativePresetChoice.NOZZLE_DIAMETER, choice.diameter)
             // EXTRUDER_DIAMETERS: the left and right diameters, separated by commas.
-            is PresetChoice.ExtruderDiameters ->
-                NativeBindings.selectPreset(NativePresetChoice.EXTRUDER_DIAMETERS, choice.diameters.joinToString(","), selection)
-            is PresetChoice.Filament -> NativeBindings.selectPreset(NativePresetChoice.FILAMENT, choice.preset.value, selection)
-            is PresetChoice.Process -> NativeBindings.selectPreset(NativePresetChoice.PROCESS, choice.preset.value, selection)
-            is PresetChoice.SlotFilament -> NativeBindings.selectPreset(NativePresetChoice.SLOT_FILAMENT, choice.preset.value, selection)
-            is PresetChoice.EditFilament -> NativeBindings.selectPreset(NativePresetChoice.EDIT_FILAMENT, choice.slot.toString(), selection)
+            is PresetChoice.ExtruderDiameters -> select(NativePresetChoice.EXTRUDER_DIAMETERS, choice.diameters.joinToString(","))
+            is PresetChoice.Filament -> select(NativePresetChoice.FILAMENT, choice.preset.value)
+            is PresetChoice.Process -> select(NativePresetChoice.PROCESS, choice.preset.value)
+            is PresetChoice.SlotFilament -> select(NativePresetChoice.SLOT_FILAMENT, choice.preset.value)
+            is PresetChoice.EditFilament -> select(NativePresetChoice.EDIT_FILAMENT, choice.slot.toString())
         }.toOutcome()
     }
 
@@ -3261,6 +3267,27 @@ class NativeSlicerEngine(context: Context) :
             ).toOutcome()
         }
 
+    override suspend fun extruderSync(kind: PresetKind, page: String): ExtruderSyncOutcome = whenReady(ExtruderSyncOutcome::Failure) {
+        NativeBindings.extruderSync(kind.native, page).toOutcome()
+    }
+
+    override suspend fun syncExtruders(
+        kind: PresetKind,
+        page: String,
+        copies: List<ExtruderCopy>,
+        answers: Map<String, Boolean>,
+    ): PresetSettingsOutcome =
+        whenReady(PresetSettingsOutcome::Failure) {
+            NativeBindings.syncExtruders(
+                kind.native,
+                page,
+                copies.map(ExtruderCopy::key).toTypedArray(),
+                copies.map(ExtruderCopy::index).toIntArray(),
+                answers.answerIds(),
+                answers.answerFlags(),
+            ).toOutcome()
+        }
+
     override suspend fun settingTooltip(kind: PresetKind, id: String): List<OrcaText> = whenReady({ emptyList() }) {
         NativeBindings.settingTooltip(kind.native, id).map { it.toText() }
     }
@@ -3269,9 +3296,15 @@ class NativeSlicerEngine(context: Context) :
         NativeBindings.checkPresetName(kind.native, name).toOutcome()
     }
 
-    override suspend fun savePreset(kind: PresetKind, name: String, detach: Boolean, saveToProject: Boolean): PresetSettingsOutcome =
+    override suspend fun savePreset(
+        kind: PresetKind,
+        name: String,
+        detach: Boolean,
+        saveToProject: Boolean,
+        unticked: List<String>,
+    ): PresetSettingsOutcome =
         whenReady(PresetSettingsOutcome::Failure) {
-        NativeBindings.savePreset(kind.native, name, detach, saveToProject).toOutcome()
+        NativeBindings.savePreset(kind.native, name, detach, saveToProject, unticked.toTypedArray()).toOutcome()
     }
 
     override suspend fun filamentTemperatureWarning(): FilamentTemperatureWarning? = whenReady({ null }) {
@@ -3323,7 +3356,7 @@ class NativeSlicerEngine(context: Context) :
                 saveNameCopySuffix = saveNameCopySuffix,
                 saveCanOverwrite = saveCanOverwrite,
                 presetName = changedPreset,
-                transferDropsVariants = transferDropsVariants,
+                transferDropped = transferDropped.toList(),
                 cancelSelects = cancelSelects,
             )
         }

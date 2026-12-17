@@ -87,6 +87,7 @@ import app.orcinus.shadow.core.model.PlateState
 import app.orcinus.shadow.core.model.Point2
 import app.orcinus.shadow.core.model.PresetBundlesOutcome
 import app.orcinus.shadow.core.model.PresetChangeAction
+import app.orcinus.shadow.core.model.PresetChangeAnswer
 import app.orcinus.shadow.core.model.PresetChoice
 import app.orcinus.shadow.core.model.PresetCreationOutcome
 import app.orcinus.shadow.core.model.PresetKind
@@ -595,7 +596,7 @@ class SelectPresetUseCase(
      * of the edited preset, then of the presets that depend on it; [answers]
      * are what the user answered so far.
      */
-    operator fun invoke(choice: PresetChoice, answers: List<PresetChangeAction> = emptyList()) {
+    operator fun invoke(choice: PresetChoice, answers: List<PresetChangeAnswer> = emptyList()) {
         var before: SlicingProfileSelection? = null
         repository.update { state ->
             before = null
@@ -709,7 +710,7 @@ class SelectPresetUseCase(
     }
 
     /** The question of [choice] that waits, after [answers]. */
-    private fun PresetsOutcome.UnsavedChanges.pending(choice: PresetChoice, answers: List<PresetChangeAction>) = PendingPresetChange(
+    private fun PresetsOutcome.UnsavedChanges.pending(choice: PresetChoice, answers: List<PresetChangeAnswer>) = PendingPresetChange(
         choice = choice,
         kind = kind,
         changes = changes,
@@ -719,7 +720,7 @@ class SelectPresetUseCase(
         saveCanOverwrite = saveCanOverwrite,
         answers = answers,
         presetName = presetName,
-        transferDropsVariants = transferDropsVariants,
+        transferDropped = transferDropped,
         cancelSelects = cancelSelects,
     )
 
@@ -733,19 +734,22 @@ class SelectPresetUseCase(
     /**
      * The Transfer and Discard buttons of the unsaved-changes dialog: the
      * choice that waits runs again with what happens to the changes, which
-     * the engine applies once every question is answered.
+     * the engine applies once every question is answered. A Transfer moves
+     * only the changes whose box is ticked, all but [unticked].
      */
-    fun resolve(action: PresetChangeAction) {
+    fun resolve(action: PresetChangeAction, unticked: List<String> = emptyList()) {
         val pending = repository.state.value.presetChange ?: return
-        invoke(pending.choice, pending.answers + action)
+        invoke(pending.choice, pending.answers + PresetChangeAnswer(action, unticked))
     }
 
     /**
-     * Its Save button: the changes are saved as [save] says, which leaves the
-     * preset unmodified, so the choice that waits runs with the answers before
-     * it (UnsavedChangesDialog::save() saves before the next question).
+     * Its Save button: the changes are saved as [save] says, but for the ones
+     * left unticked, [unticked], which go back to the saved values first
+     * (get_unselected_options()). That leaves the preset unmodified, so the
+     * choice that waits runs with the answers before it
+     * (UnsavedChangesDialog::save() saves before the next question).
      */
-    fun save(save: PresetSave) {
+    fun save(save: PresetSave, unticked: List<String> = emptyList()) {
         val pending = repository.state.value.presetChange ?: return
         var selection: SlicingProfileSelection? = null
         repository.update { state ->
@@ -756,7 +760,7 @@ class SelectPresetUseCase(
         }
         val before = selection ?: return
         applicationScope.launch {
-            settingsTabs.save(pending.kind, save)
+            settingsTabs.save(pending.kind, save, unticked)
             // The saved preset has no changes left; the selection asks about the next one that has.
             select(pending.choice, pending.answers, before)
         }
@@ -770,13 +774,13 @@ class SelectPresetUseCase(
     fun cancelPresetChange() {
         val pending = repository.state.value.presetChange ?: return
         if (pending.cancelSelects) {
-            invoke(pending.choice, pending.answers + PresetChangeAction.CANCEL)
+            invoke(pending.choice, pending.answers + PresetChangeAnswer(PresetChangeAction.CANCEL))
         } else {
             repository.update { it.copy(presetChange = null) }
         }
     }
 
-    private suspend fun select(choice: PresetChoice, answers: List<PresetChangeAction>, before: SlicingProfileSelection) {
+    private suspend fun select(choice: PresetChoice, answers: List<PresetChangeAnswer>, before: SlicingProfileSelection) {
         when (val outcome = presetManager.selectPreset(choice, answers)) {
             // Tab::may_discard_current_dirty_preset(): the app asks the user
             // what happens to the changes, and selects again with the answers.

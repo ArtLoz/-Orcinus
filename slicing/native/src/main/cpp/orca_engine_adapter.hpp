@@ -1700,9 +1700,11 @@ struct PresetState {
     // Transfer button, which a printer and a filament of another type lack).
     bool can_transfer{false};
     // The changes are a dependent preset's, which a printer of other extruder
-    // variants does not take whole: its Transfer warns "Use Modified Value"
-    // and leaves the values of the extruder variants behind.
-    bool transfer_drops_variants{false};
+    // variants does not take whole: the ids of the changes its Transfer leaves
+    // behind, the values of the extruder variants. It warns "Use Modified
+    // Value" when one of them is ticked (Tab::may_discard_current_dirty_preset()
+    // with no_transfer_variant).
+    std::vector<std::string> transfer_dropped;
     // The dialog's Cancel goes on with the selection, as the changed preset
     // depends on the selected one and suits the new one; it keeps its changes.
     bool cancel_selects{false};
@@ -1838,6 +1840,15 @@ enum class PresetChangeAction : std::int64_t {
     cancel = 3,
 };
 
+// An answer of UnsavedChangesDialog: its button, and the changes whose box
+// was left unticked (UnsavedChangesDialog::m_option_checks), by the ids of
+// PresetChange. A Transfer moves only the ticked ones
+// (get_selected_options()); none unticked moves every change.
+struct PresetChangeAnswer {
+    PresetChangeAction action{PresetChangeAction::ask};
+    std::vector<std::string> unselected;
+};
+
 // Selects a preset as the desktop app's sidebar does and remembers the
 // selection in the app configuration (PresetBundle::export_selections).
 // Tab::select_preset() asks about the unsaved changes of the edited preset,
@@ -1845,6 +1856,8 @@ enum class PresetChangeAction : std::int64_t {
 // the user answered so far, in that order. The changes are kept, moved, or
 // lost once every question is answered; saving them is a request of the
 // settings tab, after which the preset is not asked about any more.
+PresetState select_preset(PresetChoice choice, const std::string& value, const std::vector<PresetChangeAnswer>& answers);
+// The answers with every change ticked.
 PresetState select_preset(PresetChoice choice, const std::string& value, const std::vector<PresetChangeAction>& answers);
 // The selection with the answer to its first question, or none.
 PresetState select_preset(PresetChoice choice, const std::string& value, PresetChangeAction action = PresetChangeAction::ask);
@@ -2335,6 +2348,9 @@ struct PresetSettings {
     // with more than one variant (m_variant_combo->Enable(options.size() > 1)).
     std::vector<std::string> variants;
     int variant{0};
+    // Tab::m_extruder_sync, the copy button beside the switch, which shows with
+    // it: whether it is enabled (Tab::extruder_sync_enabled()).
+    bool extruder_sync{false};
     std::vector<SettingState> settings;
     // The name SavePresetDialog suggests: the preset's name, followed by " - "
     // and the translation of "Copy" (context "PresetName") when copy_suffix is set.
@@ -4701,6 +4717,61 @@ PresetSettings set_settings_mode(PresetKind kind, SettingsMode mode, const Model
 PresetSettings set_settings_variant(PresetKind kind, const std::string& page, int variant, const DialogAnswers& answers,
                                     const ModelSettingsRequest& model = {});
 
+// One value of the table of UnsavedChangesDialog::update_list(SyncExtruderParams):
+// an option of the copy in the column of an extruder (or of a nozzle variant).
+struct ExtruderSyncCell {
+    // The position of the option's value in the column, -1 for a column
+    // without one, e.g. an extruder without its nozzle variant.
+    int index{-1};
+    // A target whose value differs from the source's: its box, ticked at
+    // first, copies the source's value there.
+    bool copies{false};
+    // get_string_value() of the value there; empty for a column without one.
+    std::vector<UiText> value;
+};
+
+// A row of that table: an option, where it sits in the tab, and its values.
+struct ExtruderSyncRow {
+    std::string key;
+    std::vector<UiText> category;
+    std::vector<UiText> group;
+    std::vector<UiText> label;
+    // One per column.
+    std::vector<ExtruderSyncCell> cells;
+};
+
+// Tab::sync_excluder() up to its dialog (UnsavedChangesDialog with
+// SyncExtruderParams): the modified values of the switch's selection on the
+// page the tab shows, which can be copied to the extruders that take them, or
+// on the filament tab to the filament's other nozzle variants.
+struct ExtruderSync {
+    SceneStatus status{SceneStatus::engine_not_ready};
+    std::string message;
+    // The source and targets, in extruder (or nozzle variant) order, as the
+    // switch names them; fewer than two: nothing to copy between, and the
+    // button does nothing.
+    std::vector<std::string> columns;
+    // The source's column.
+    int source{0};
+    // The dialog's caption ("Modify parameters of %s") and its question.
+    std::vector<UiText> title;
+    std::vector<UiText> header;
+    // In the order of the tab; none: "No modifications need to be copied."
+    std::vector<ExtruderSyncRow> rows;
+};
+
+ExtruderSync extruder_sync(PresetKind kind, const std::string& page);
+
+// A ticked box of that dialog (UnsavedChangesDialog::get_sync_selection()):
+// the option, and the position of its value in the target's column.
+struct ExtruderCopy {
+    std::string key;
+    int index{0};
+};
+
+// The dialog's Yes: the ticked values take the source's (Tab::sync_excluder()).
+PresetSettings sync_extruders(PresetKind kind, const std::string& page, const std::vector<ExtruderCopy>& copies, const DialogAnswers& answers);
+
 // get_formatted_tooltip_text(): the tooltip of a setting's field, with the
 // value of the parent preset and the range.
 std::vector<UiText> setting_tooltip(PresetKind kind, const std::string& id);
@@ -4731,8 +4802,11 @@ PresetNameValidation check_preset_name(PresetKind kind, const std::string& name)
 // SavePresetDialog's OK and Tab::save_preset(): the edited preset is saved as
 // name, replacing a user preset of that name, and becomes the selection. A new
 // preset goes into the project with save_to_project ("Preset Inside
-// Project"), and loses its parent with detach ("Detach from parent").
-PresetSettings save_preset(PresetKind kind, const std::string& name, bool detach = false, bool save_to_project = false);
+// Project"), and loses its parent with detach ("Detach from parent"). The
+// Save of UnsavedChangesDialog first reverts the changes left unticked
+// there, unselected (get_unselected_options()), to the saved values.
+PresetSettings save_preset(PresetKind kind, const std::string& name, bool detach = false, bool save_to_project = false,
+                           const std::vector<std::string>& unselected = {});
 
 // Tab::delete_preset() for the selected user preset, which asks first; another
 // preset is selected.

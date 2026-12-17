@@ -309,7 +309,8 @@ internal class NativePresetState(
     @JvmField val saveNameCopySuffix: Boolean,
     @JvmField val saveCanOverwrite: Boolean,
     @JvmField val changedPreset: String,
-    @JvmField val transferDropsVariants: Boolean,
+    /** The changes a Transfer leaves behind: the values of the extruder variants (transfer_dropped). */
+    @JvmField val transferDropped: Array<String>,
     @JvmField val cancelSelects: Boolean,
     @JvmField val tabPrinters: Array<NativePresetItem>,
     @JvmField val tabFilaments: Array<NativePresetItem>,
@@ -575,6 +576,8 @@ internal class NativePresetSettings(
     /** Tab::m_variant_combo: the extruder variants of the filament tab, and the shown one. */
     @JvmField val variants: Array<String>,
     @JvmField val variant: Long,
+    /** Tab::m_extruder_sync beside the switch: whether it is enabled. */
+    @JvmField val extruderSync: Boolean,
     @JvmField val settings: Array<NativeSettingState>,
     @JvmField val saveName: String,
     @JvmField val saveNameCopySuffix: Boolean,
@@ -586,6 +589,33 @@ internal class NativePresetSettings(
     @JvmField val hasModelSettings: Boolean,
     @JvmField val modelSettingKeys: Array<Array<String>>,
     @JvmField val modelSettingValues: Array<Array<String>>,
+)
+
+/** Constructed by the native bridge; see ExtruderSyncCell in orca_engine_adapter.hpp. */
+internal class NativeExtruderSyncCell(
+    @JvmField val index: Int,
+    @JvmField val copies: Boolean,
+    @JvmField val value: Array<NativeUiText>,
+)
+
+/** Constructed by the native bridge; see ExtruderSyncRow in orca_engine_adapter.hpp. */
+internal class NativeExtruderSyncRow(
+    @JvmField val key: String,
+    @JvmField val category: Array<NativeUiText>,
+    @JvmField val group: Array<NativeUiText>,
+    @JvmField val label: Array<NativeUiText>,
+    @JvmField val cells: Array<NativeExtruderSyncCell>,
+)
+
+/** Constructed by the native bridge; see ExtruderSync in orca_engine_adapter.hpp. */
+internal class NativeExtruderSync(
+    @JvmField val status: Long,
+    @JvmField val message: String,
+    @JvmField val columns: Array<String>,
+    @JvmField val source: Int,
+    @JvmField val title: Array<NativeUiText>,
+    @JvmField val header: Array<NativeUiText>,
+    @JvmField val rows: Array<NativeExtruderSyncRow>,
 )
 
 /** Constructed by the native bridge; see PresetNames in orca_engine_adapter.hpp. */
@@ -2685,8 +2715,17 @@ internal object NativeBindings {
 
     external fun describePresets(): NativePresetState
 
-    /** [choice]: NativePresetChoice; [answers]: NativePresetChangeAction of every question answered so far. */
-    external fun selectPreset(choice: Long, value: String, answers: LongArray): NativePresetState
+    /**
+     * [choice]: NativePresetChoice; [answers]: NativePresetChangeAction of every question answered so far.
+     * The changes left unticked in the dialog: [unselectedIds], each of the answer [unselectedAnswers] holds for it.
+     */
+    external fun selectPreset(
+        choice: Long,
+        value: String,
+        answers: LongArray,
+        unselectedAnswers: LongArray,
+        unselectedIds: Array<String>,
+    ): NativePresetState
 
     /** dirty_presets(), discard_preset_changes() and reset_project_presets(). */
     external fun dirtyPresets(): NativeDirtyPresets
@@ -3024,7 +3063,21 @@ internal object NativeBindings {
 
     external fun checkPresetName(kind: Long, name: String): NativePresetNameValidation
 
-    external fun savePreset(kind: Long, name: String, detach: Boolean, saveToProject: Boolean): NativePresetSettings
+    /** [unselected]: the changes UnsavedChangesDialog's Save left unticked, reverted first. */
+    external fun savePreset(kind: Long, name: String, detach: Boolean, saveToProject: Boolean, unselected: Array<String>): NativePresetSettings
+
+    /** extruder_sync(): what the copy button's dialog offers on [page]. */
+    external fun extruderSync(kind: Long, page: String): NativeExtruderSync
+
+    /** sync_extruders(): the dialog's Yes, with the ticked boxes as [keys] and [indexes] side by side. */
+    external fun syncExtruders(
+        kind: Long,
+        page: String,
+        keys: Array<String>,
+        indexes: IntArray,
+        answerIds: Array<String>,
+        answers: BooleanArray,
+    ): NativePresetSettings
 
     /** filament_temperature_warning(): the preset and the message, or nothing. */
     external fun filamentTemperatureWarning(): Array<String>

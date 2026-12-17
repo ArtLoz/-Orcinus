@@ -82,6 +82,7 @@ import app.orcinus.shadow.core.model.ModelSettings
 import app.orcinus.shadow.core.model.ModelSettingsOutcome
 import app.orcinus.shadow.core.model.ModelSettingsRequest
 import app.orcinus.shadow.core.model.ModelSource
+import app.orcinus.shadow.core.model.PresetChangeAnswer
 import app.orcinus.shadow.core.model.TextureImportChoice
 import app.orcinus.shadow.core.model.ObjectCut
 import app.orcinus.shadow.core.model.ObjectEdit
@@ -2798,9 +2799,9 @@ class PlateUseCasesTest {
     @Test
     fun `the questions of a preset choice are answered in turn, and Cancel goes on for a dependent preset the new one keeps`() {
         val repository = FakeRepository(readyState(CUBE))
-        val asked = mutableListOf<List<PresetChangeAction>>()
+        val asked = mutableListOf<List<PresetChangeAnswer>>()
         val presets = object : PresetManager by FakePresetManager() {
-            override suspend fun selectPreset(choice: PresetChoice, answers: List<PresetChangeAction>): PresetsOutcome {
+            override suspend fun selectPreset(choice: PresetChoice, answers: List<PresetChangeAnswer>): PresetsOutcome {
                 asked += answers
                 // Tab::select_preset(): the process left behind, then the filament that depends on it.
                 return when (answers.size) {
@@ -2817,16 +2818,18 @@ class PlateUseCasesTest {
 
         select(PresetChoice.Process(ProfileId("other process")))
         assertEquals(PresetKind.PRINT, repository.state.value.presetChange?.kind)
-        select.resolve(PresetChangeAction.TRANSFER)
+        // UnsavedChangesDialog's Transfer with a change left unticked: only the ticked ones move.
+        select.resolve(PresetChangeAction.TRANSFER, listOf("initial_layer_print_height"))
+        val transfer = PresetChangeAnswer(PresetChangeAction.TRANSFER, listOf("initial_layer_print_height"))
         val dependent = repository.state.value.presetChange
         assertEquals(PresetKind.FILAMENT, dependent?.kind)
-        assertEquals(listOf(PresetChangeAction.TRANSFER), dependent?.answers)
+        assertEquals(listOf(transfer), dependent?.answers)
         assertEquals("filament", dependent?.presetName)
         select.cancelPresetChange()
 
         assertNull(repository.state.value.presetChange)
         assertEquals(
-            listOf(emptyList(), listOf(PresetChangeAction.TRANSFER), listOf(PresetChangeAction.TRANSFER, PresetChangeAction.CANCEL)),
+            listOf(emptyList(), listOf(transfer), listOf(transfer, PresetChangeAnswer(PresetChangeAction.CANCEL))),
             asked,
         )
     }
@@ -2834,9 +2837,9 @@ class PlateUseCasesTest {
     @Test
     fun `Cancel of the preset that is left behind selects nothing`() {
         val repository = FakeRepository(readyState(CUBE))
-        val asked = mutableListOf<List<PresetChangeAction>>()
+        val asked = mutableListOf<List<PresetChangeAnswer>>()
         val presets = object : PresetManager by FakePresetManager() {
-            override suspend fun selectPreset(choice: PresetChoice, answers: List<PresetChangeAction>): PresetsOutcome {
+            override suspend fun selectPreset(choice: PresetChoice, answers: List<PresetChangeAnswer>): PresetsOutcome {
                 asked += answers
                 return PresetsOutcome.UnsavedChanges(PRESETS, PresetKind.PRINT, emptyList(), canTransfer = true, saveName = "process", saveNameCopySuffix = false)
             }
@@ -2847,7 +2850,7 @@ class PlateUseCasesTest {
         select.cancelPresetChange()
 
         assertNull(repository.state.value.presetChange)
-        assertEquals(listOf(emptyList<PresetChangeAction>()), asked)
+        assertEquals(listOf(emptyList<PresetChangeAnswer>()), asked)
     }
 
     @Test
@@ -5290,7 +5293,7 @@ class PlateUseCasesTest {
 
         override suspend fun checkPresetName(kind: PresetKind, name: String) = PresetNameOutcome.Failure("not used")
 
-        override suspend fun savePreset(kind: PresetKind, name: String, detach: Boolean, saveToProject: Boolean) =
+        override suspend fun savePreset(kind: PresetKind, name: String, detach: Boolean, saveToProject: Boolean, unticked: List<String>) =
             PresetSettingsOutcome.Failure("not used")
 
         override suspend fun deletePreset(kind: PresetKind, answers: Map<String, Boolean>) = PresetSettingsOutcome.Failure("not used")
@@ -5351,7 +5354,7 @@ class PlateUseCasesTest {
             return presets
         }
 
-        override suspend fun selectPreset(choice: PresetChoice, answers: List<PresetChangeAction>): PresetsOutcome {
+        override suspend fun selectPreset(choice: PresetChoice, answers: List<PresetChangeAnswer>): PresetsOutcome {
             choices += choice
             return selected(choice)
         }

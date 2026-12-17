@@ -1449,7 +1449,7 @@ internal fun PresetsOutcome.toParcel() = PresetsParcel().also { parcel ->
             parcel.saveCanOverwrite = saveCanOverwrite
             parcel.unsavedChanges = changes.map { it.toParcel() }.toTypedArray()
             parcel.changedPreset = presetName
-            parcel.transferDropsVariants = transferDropsVariants
+            parcel.transferDropped = transferDropped.toTypedArray()
             parcel.cancelSelects = cancelSelects
         }
     }
@@ -1686,7 +1686,7 @@ internal fun PresetsParcel.toPresetsOutcome(): PresetsOutcome {
         saveNameCopySuffix = saveNameCopySuffix,
         saveCanOverwrite = saveCanOverwrite,
         presetName = changedPreset.orEmpty(),
-        transferDropsVariants = transferDropsVariants,
+        transferDropped = transferDropped.orEmpty().toList(),
         cancelSelects = cancelSelects,
     )
 }

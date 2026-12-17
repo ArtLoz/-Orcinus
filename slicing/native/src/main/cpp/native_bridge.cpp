@@ -360,7 +360,7 @@ jobject to_java(JNIEnv* env, const orcinus::orca::PresetState& state)
         "[Lapp/orcinus/shadow/slicing/nativebridge/NativePresetItem;"
         "[Ljava/lang/String;Ljava/lang/String;ZJ"
         "[Lapp/orcinus/shadow/slicing/nativebridge/NativePresetChange;ZLjava/lang/String;ZZ"
-        "Ljava/lang/String;ZZ"
+        "Ljava/lang/String;[Ljava/lang/String;Z"
         "[Lapp/orcinus/shadow/slicing/nativebridge/NativePresetItem;"
         "[Lapp/orcinus/shadow/slicing/nativebridge/NativePresetItem;"
         "Ljava/lang/String;Ljava/lang/String;IZI"
@@ -409,7 +409,7 @@ jobject to_java(JNIEnv* env, const orcinus::orca::PresetState& state)
         state.save_name_copy_suffix ? JNI_TRUE : JNI_FALSE,
         state.save_can_overwrite ? JNI_TRUE : JNI_FALSE,
         to_java(env, state.changed_preset),
-        state.transfer_drops_variants ? JNI_TRUE : JNI_FALSE,
+        to_java(env, state.transfer_dropped),
         state.cancel_selects ? JNI_TRUE : JNI_FALSE,
         to_java_objects(env, item_class, state.tab_printers, item),
         to_java_objects(env, item_class, state.tab_filaments, item),
@@ -1228,7 +1228,7 @@ jobject to_java(JNIEnv* env, const orcinus::orca::PresetSettings& settings)
         "(JLjava/lang/String;JLjava/lang/String;Ljava/lang/String;ZZZZZZJ"
         "[Lapp/orcinus/shadow/slicing/nativebridge/NativeSettingsPage;"
         "Ljava/lang/String;"
-        "[Ljava/lang/String;J"
+        "[Ljava/lang/String;JZ"
         "[Lapp/orcinus/shadow/slicing/nativebridge/NativeSettingState;"
         "Ljava/lang/String;Z"
         "[Lapp/orcinus/shadow/slicing/nativebridge/NativeSettingsDialog;"
@@ -1256,6 +1256,7 @@ jobject to_java(JNIEnv* env, const orcinus::orca::PresetSettings& settings)
         to_java(env, settings.active_page),
         to_java(env, settings.variants),
         static_cast<jlong>(settings.variant),
+        settings.extruder_sync ? JNI_TRUE : JNI_FALSE,
         to_java_objects(env, "app/orcinus/shadow/slicing/nativebridge/NativeSettingState", settings.settings, [](JNIEnv* state_env, const orcinus::orca::SettingState& state) {
             return to_java(state_env, state);
         }),
@@ -2414,11 +2415,27 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_describePresets(JNIE
 }
 
 extern "C" JNIEXPORT jobject JNICALL
-Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_selectPreset(JNIEnv* env, jobject /* this */, jlong choice, jstring value, jlongArray answers)
+Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_selectPreset(
+    JNIEnv* env,
+    jobject /* this */,
+    jlong choice,
+    jstring value,
+    jlongArray answers,
+    jlongArray unselected_answers,
+    jobjectArray unselected_ids
+)
 {
-    std::vector<orcinus::orca::PresetChangeAction> actions;
+    std::vector<orcinus::orca::PresetChangeAnswer> actions;
     for (const std::int64_t answer : to_longs(env, answers)) {
-        actions.push_back(static_cast<orcinus::orca::PresetChangeAction>(answer));
+        actions.push_back({static_cast<orcinus::orca::PresetChangeAction>(answer), {}});
+    }
+    // The unticked changes, each with the answer it belongs to.
+    const std::vector<std::int64_t> owners = to_longs(env, unselected_answers);
+    const std::vector<std::string> ids = to_strings(env, unselected_ids);
+    for (std::size_t i = 0; i < owners.size() && i < ids.size(); ++i) {
+        if (owners[i] >= 0 && std::size_t(owners[i]) < actions.size()) {
+            actions[std::size_t(owners[i])].unselected.push_back(ids[i]);
+        }
     }
     return to_java(env, orcinus::orca::select_preset(static_cast<orcinus::orca::PresetChoice>(choice), to_utf8(env, value), actions));
 }
@@ -3980,6 +3997,89 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_setSettingsVariant(
     );
 }
 
+// NativeExtruderSync
+jobject to_java(JNIEnv* env, const orcinus::orca::ExtruderSync& sync)
+{
+    const jclass sync_class = env->FindClass("app/orcinus/shadow/slicing/nativebridge/NativeExtruderSync");
+    const jmethodID constructor = env->GetMethodID(
+        sync_class,
+        "<init>",
+        "(JLjava/lang/String;[Ljava/lang/String;I"
+        "[Lapp/orcinus/shadow/slicing/nativebridge/NativeUiText;"
+        "[Lapp/orcinus/shadow/slicing/nativebridge/NativeUiText;"
+        "[Lapp/orcinus/shadow/slicing/nativebridge/NativeExtruderSyncRow;)V"
+    );
+    const auto cell = [](JNIEnv* cell_env, const orcinus::orca::ExtruderSyncCell& value) {
+        const jclass cell_class = cell_env->FindClass("app/orcinus/shadow/slicing/nativebridge/NativeExtruderSyncCell");
+        const jmethodID cell_constructor =
+            cell_env->GetMethodID(cell_class, "<init>", "(IZ[Lapp/orcinus/shadow/slicing/nativebridge/NativeUiText;)V");
+        return cell_env->NewObject(cell_class, cell_constructor, static_cast<jint>(value.index), value.copies ? JNI_TRUE : JNI_FALSE,
+                                   to_java(cell_env, value.value));
+    };
+    const auto row = [&cell](JNIEnv* row_env, const orcinus::orca::ExtruderSyncRow& value) {
+        const jclass row_class = row_env->FindClass("app/orcinus/shadow/slicing/nativebridge/NativeExtruderSyncRow");
+        const jmethodID row_constructor = row_env->GetMethodID(
+            row_class,
+            "<init>",
+            "(Ljava/lang/String;"
+            "[Lapp/orcinus/shadow/slicing/nativebridge/NativeUiText;"
+            "[Lapp/orcinus/shadow/slicing/nativebridge/NativeUiText;"
+            "[Lapp/orcinus/shadow/slicing/nativebridge/NativeUiText;"
+            "[Lapp/orcinus/shadow/slicing/nativebridge/NativeExtruderSyncCell;)V"
+        );
+        return row_env->NewObject(
+            row_class,
+            row_constructor,
+            to_java(row_env, value.key),
+            to_java(row_env, value.category),
+            to_java(row_env, value.group),
+            to_java(row_env, value.label),
+            to_java_objects(row_env, "app/orcinus/shadow/slicing/nativebridge/NativeExtruderSyncCell", value.cells, cell)
+        );
+    };
+    return env->NewObject(
+        sync_class,
+        constructor,
+        static_cast<jlong>(sync.status),
+        to_java(env, sync.message),
+        to_java(env, sync.columns),
+        static_cast<jint>(sync.source),
+        to_java(env, sync.title),
+        to_java(env, sync.header),
+        to_java_objects(env, "app/orcinus/shadow/slicing/nativebridge/NativeExtruderSyncRow", sync.rows, row)
+    );
+}
+
+extern "C" JNIEXPORT jobject JNICALL
+Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_extruderSync(JNIEnv* env, jobject /* this */, jlong kind, jstring page)
+{
+    return to_java(env, orcinus::orca::extruder_sync(static_cast<orcinus::orca::PresetKind>(kind), to_utf8(env, page)));
+}
+
+extern "C" JNIEXPORT jobject JNICALL
+Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_syncExtruders(
+    JNIEnv* env,
+    jobject /* this */,
+    jlong kind,
+    jstring page,
+    jobjectArray keys,
+    jintArray indexes,
+    jobjectArray answer_ids,
+    jbooleanArray answers
+)
+{
+    const std::vector<std::string> copied_keys = to_strings(env, keys);
+    const std::vector<std::int32_t> copied_indexes = to_ints(env, indexes);
+    std::vector<orcinus::orca::ExtruderCopy> copies;
+    for (std::size_t i = 0; i < copied_keys.size() && i < copied_indexes.size(); ++i) {
+        copies.push_back({copied_keys[i], copied_indexes[i]});
+    }
+    return to_java(
+        env,
+        orcinus::orca::sync_extruders(static_cast<orcinus::orca::PresetKind>(kind), to_utf8(env, page), copies, to_answers(env, answer_ids, answers))
+    );
+}
+
 extern "C" JNIEXPORT jobjectArray JNICALL
 Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_settingTooltip(JNIEnv* env, jobject /* this */, jlong kind, jstring id)
 {
@@ -4017,12 +4117,14 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_savePreset(
     jlong kind,
     jstring name,
     jboolean detach,
-    jboolean save_to_project
+    jboolean save_to_project,
+    jobjectArray unselected
 )
 {
     return to_java(
         env,
-        orcinus::orca::save_preset(static_cast<orcinus::orca::PresetKind>(kind), to_utf8(env, name), detach == JNI_TRUE, save_to_project == JNI_TRUE)
+        orcinus::orca::save_preset(static_cast<orcinus::orca::PresetKind>(kind), to_utf8(env, name), detach == JNI_TRUE, save_to_project == JNI_TRUE,
+                                   to_strings(env, unselected))
     );
 }
 

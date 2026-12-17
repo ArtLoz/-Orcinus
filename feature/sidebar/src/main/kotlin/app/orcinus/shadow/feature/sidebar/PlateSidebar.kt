@@ -120,6 +120,7 @@ import app.orcinus.shadow.core.model.EngineAvailability
 import app.orcinus.shadow.core.model.EngineState
 import app.orcinus.shadow.core.model.EngineVersion
 import app.orcinus.shadow.core.model.ExternalDocumentReference
+import app.orcinus.shadow.core.model.ExtruderSyncOutcome
 import app.orcinus.shadow.core.model.FilamentColorPicker
 import app.orcinus.shadow.core.model.FilamentColorPickerValue
 import app.orcinus.shadow.core.model.FilamentSwatch
@@ -1087,9 +1088,9 @@ class SidebarViewModel(
 
     fun deleteObject(mesh: ScenePath) = deletePlateObject(mesh)
 
-    fun resolvePresetChange(action: PresetChangeAction) = selectPreset.resolve(action)
+    fun resolvePresetChange(action: PresetChangeAction, unticked: List<String>) = selectPreset.resolve(action, unticked)
 
-    fun savePresetChange(save: PresetSave) = selectPreset.save(save)
+    fun savePresetChange(save: PresetSave, unticked: List<String>) = selectPreset.save(save, unticked)
 
     fun cancelPresetChange() = selectPreset.cancelPresetChange()
 
@@ -1268,6 +1269,9 @@ class SidebarViewModel(
 
     /** BedShapeDialog: the printable area of the edited printer, and the shape it is set to. */
     suspend fun bedShape(): BedShapeOutcome = settingsTabs.bedShape()
+
+    /** Tab::m_extruder_sync's button: what its dialog offers. */
+    suspend fun extruderSync(kind: PresetKind): ExtruderSyncOutcome = settingsTabs.extruderSync(kind)
 
     suspend fun setBedShape(shape: BedShape) = setBedShape.invoke(shape)
 
@@ -2453,6 +2457,7 @@ fun PlateSidebar(
             bedShapeFiles = viewModel.bedFiles,
             gcodePlaceholders = viewModel::gcodePlaceholders,
             gcodePlaceholder = viewModel::gcodePlaceholder,
+            extruderSync = viewModel::extruderSync,
         ),
         presetChange = PresetChangeActions(
             resolve = viewModel::resolvePresetChange,
@@ -3628,6 +3633,6 @@ private fun PlateSidebarPreview() = OrcinusTheme {
             gcodePlaceholders = { _, _ -> GcodePlaceholdersOutcome.Failure("preview") },
             gcodePlaceholder = { _, _ -> GcodePlaceholderInfo(emptyList(), "", emptyList(), undefined = true) },
         ),
-        presetChange = PresetChangeActions(resolve = {}, save = {}, cancel = {}),
+        presetChange = PresetChangeActions(resolve = { _, _ -> }, save = { _, _ -> }, cancel = {}),
     )
 }

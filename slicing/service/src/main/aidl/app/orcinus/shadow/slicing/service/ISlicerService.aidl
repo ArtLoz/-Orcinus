@@ -20,6 +20,7 @@ import app.orcinus.shadow.slicing.service.DirtyPresetsParcel;
 import app.orcinus.shadow.slicing.service.EmbossPlacementParcel;
 import app.orcinus.shadow.slicing.service.EmbossVolumeParcel;
 import app.orcinus.shadow.slicing.service.EngineStatusParcel;
+import app.orcinus.shadow.slicing.service.ExtruderSyncParcel;
 import app.orcinus.shadow.slicing.service.FilamentPresetsParcel;
 import app.orcinus.shadow.slicing.service.FlatteningPlanesParcel;
 import app.orcinus.shadow.slicing.service.FlushVolumesParcel;
@@ -58,6 +59,7 @@ import app.orcinus.shadow.slicing.service.PlateDescriptionParcel;
 import app.orcinus.shadow.slicing.service.PlateInspectionParcel;
 import app.orcinus.shadow.slicing.service.PlateValidationParcel;
 import app.orcinus.shadow.slicing.service.PresetBundlesParcel;
+import app.orcinus.shadow.slicing.service.PresetChangeAnswerParcel;
 import app.orcinus.shadow.slicing.service.PresetComparisonParcel;
 import app.orcinus.shadow.slicing.service.PresetCreationParcel;
 import app.orcinus.shadow.slicing.service.PresetNameParcel;
@@ -506,9 +508,9 @@ interface ISlicerService {
     PresetsParcel presets();
     /**
      * kind: the PresetChoice's simple name; value: its preset name, printer model, or nozzle diameter;
-     * answers: the PresetChangeAction names of the questions answered so far.
+     * answers: the questions answered so far, with the changes each left unticked.
      */
-    PresetsParcel selectPreset(String kind, String value, in String[] answers);
+    PresetsParcel selectPreset(String kind, String value, in PresetChangeAnswerParcel[] answers);
     /** Sidebar::add_custom_filament(), delete_filament() and the combo box of a slot. */
     /** dirty_presets(), discard_preset_changes() and reset_project_presets(). */
     DirtyPresetsParcel dirtyPresets();
@@ -697,9 +699,12 @@ interface ISlicerService {
         in @nullable ModelSettingsParcel plate,
         in @nullable ModelSettingsParcel parent
     );
+    /** extruder_sync() and sync_extruders(): the copy button's dialog, and its Yes with the ticked keys and indexes. */
+    ExtruderSyncParcel extruderSync(String kind, String page);
+    PresetSettingsParcel syncExtruders(String kind, String page, in String[] keys, in int[] indexes, in String[] answerIds, in boolean[] answers);
     OrcaTextParcel[] settingTooltip(String kind, String id);
     PresetNameParcel checkPresetName(String kind, String name);
-    PresetSettingsParcel savePreset(String kind, String name, boolean detach, boolean saveToProject);
+    PresetSettingsParcel savePreset(String kind, String name, boolean detach, boolean saveToProject, in String[] unticked);
     /** filament_temperature_warning(): the preset and the message, or nothing. */
     String[] filamentTemperatureWarning();
     void suppressFilamentTemperatureWarning(String preset);

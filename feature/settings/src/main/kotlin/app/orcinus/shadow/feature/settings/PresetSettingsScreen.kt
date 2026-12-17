@@ -31,6 +31,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import app.orcinus.shadow.core.designsystem.component.OrcaIconButton
 import app.orcinus.shadow.core.model.AppConfigKeys
+import app.orcinus.shadow.core.model.ExtruderSyncOutcome
 import app.orcinus.shadow.core.model.FilamentTemperatureWarning
 import app.orcinus.shadow.core.model.PresetSave
 import app.orcinus.shadow.core.model.SearchCatalogOutcome
@@ -165,9 +166,9 @@ class PresetSettingsViewModel(
         if (kind == PresetKind.FILAMENT) selectPreset.finishFilamentEdit()
     }
 
-    fun resolvePresetChange(action: PresetChangeAction) = selectPreset.resolve(action)
+    fun resolvePresetChange(action: PresetChangeAction, unticked: List<String>) = selectPreset.resolve(action, unticked)
 
-    fun savePresetChange(save: PresetSave) = selectPreset.save(save)
+    fun savePresetChange(save: PresetSave, unticked: List<String>) = selectPreset.save(save, unticked)
 
     fun cancelPresetChange() = selectPreset.cancelPresetChange()
 
@@ -193,6 +194,9 @@ class PresetSettingsViewModel(
 
     /** BedShapeDialog: the printable area of the edited printer, and the shape it is set to. */
     suspend fun bedShape(): BedShapeOutcome = settingsTabs.bedShape()
+
+    /** Tab::m_extruder_sync's button: what its dialog offers. */
+    suspend fun extruderSync(kind: PresetKind): ExtruderSyncOutcome = settingsTabs.extruderSync(kind)
 
     suspend fun setBedShape(shape: BedShape) = setBedShape.invoke(shape)
 
@@ -268,6 +272,7 @@ fun PresetSettingsRoute(
             bedShapeFiles = viewModel.bedFiles,
             gcodePlaceholders = viewModel::gcodePlaceholders,
             gcodePlaceholder = viewModel::gcodePlaceholder,
+            extruderSync = viewModel::extruderSync,
             filamentTemperatureWarning = viewModel::filamentTemperatureWarning,
             suppressFilamentTemperatureWarning = viewModel::suppressFilamentTemperatureWarning,
             imexPreSliceWarnings = viewModel::imexPreSliceWarnings,

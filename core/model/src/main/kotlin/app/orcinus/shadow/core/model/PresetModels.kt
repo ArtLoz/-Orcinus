@@ -253,7 +253,7 @@ sealed interface PresetsOutcome {
      * Nothing was selected: the edited preset of [kind], [presetName], has
      * unsaved changes. The app asks what happens to them and selects again
      * with the answers to this question and the ones before it
-     * ([PresetChangeAction]).
+     * ([PresetChangeAnswer]).
      */
     data class UnsavedChanges(
         val presets: Presets,
@@ -268,10 +268,11 @@ sealed interface PresetsOutcome {
         val presetName: String = "",
         /**
          * The preset depends on the printer that is left for one of other
-         * extruder variants: Transfer warns "Use Modified Value" and leaves
-         * the values of the variants behind.
+         * extruder variants: the ids of the changes Transfer leaves behind,
+         * the values of the variants. It warns "Use Modified Value" when one
+         * of them is ticked.
          */
-        val transferDropsVariants: Boolean = false,
+        val transferDropped: List<String> = emptyList(),
         /** Cancel goes on with the selection: the preset depends on the selected one, which keeps it. */
         val cancelSelects: Boolean = false,
     ) : PresetsOutcome

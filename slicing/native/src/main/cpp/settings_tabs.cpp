@@ -240,12 +240,16 @@ std::vector<PresetChange> preset_changes(const PresetKind kind)
 
 namespace {
 
-// The dialog of the desktop app moves every change it lists
-// (UnsavedChangesDialog::get_selected_options()).
-std::vector<std::string> selected_options(detail::Tab& tab)
+// UnsavedChangesDialog::get_selected_options(): the changes it lists whose
+// box is ticked, all but unselected. A row without a box, the extruder count,
+// is always selected.
+std::vector<std::string> selected_options(detail::Tab& tab, const std::vector<std::string>& unselected = {})
 {
     std::vector<std::string> options;
     for (const PresetChange& change : tab.describe_changes()) {
+        if (change.id != "extruders_count" && std::find(unselected.begin(), unselected.end(), change.id) != unselected.end()) {
+            continue;
+        }
         options.push_back(change.id);
     }
     return options;
@@ -278,14 +282,14 @@ bool remove_variant_options(detail::Tab& tab, std::vector<std::string>& selected
 
 namespace detail {
 
-void cache_preset_changes(const PresetKind kind, const bool no_transfer_variant)
+void cache_preset_changes(const PresetKind kind, const bool no_transfer_variant, const std::vector<std::string>& unselected)
 {
     Slic3r::PresetBundle& bundle = *engine().bundle;
     const DialogAnswers no_answers;
     detail::SettingsDialogs dialogs(no_answers);
     const std::unique_ptr<detail::Tab> tab = make_tab(kind, bundle, *engine().config, dialogs);
     tab->build();
-    std::vector<std::string> options = selected_options(*tab);
+    std::vector<std::string> options = selected_options(*tab, unselected);
     if (no_transfer_variant) {
         remove_variant_options(*tab, options);
     }
@@ -301,15 +305,24 @@ void cache_preset_changes(const PresetKind kind, const bool no_transfer_variant)
     tab->cache_config_diff(options);
 }
 
-bool transfer_drops_variants(const PresetKind kind)
+std::vector<std::string> transfer_dropped(const PresetKind kind)
 {
     Slic3r::PresetBundle& bundle = *engine().bundle;
     const DialogAnswers no_answers;
     detail::SettingsDialogs dialogs(no_answers);
     const std::unique_ptr<detail::Tab> tab = make_tab(kind, bundle, *engine().config, dialogs);
     tab->build();
-    std::vector<std::string> options = selected_options(*tab);
-    return remove_variant_options(*tab, options);
+    const std::vector<std::string> listed = selected_options(*tab);
+    std::vector<std::string> options = listed;
+    std::vector<std::string> dropped;
+    if (remove_variant_options(*tab, options)) {
+        for (const std::string& option : listed) {
+            if (std::find(options.begin(), options.end(), option) == options.end()) {
+                dropped.push_back(option);
+            }
+        }
+    }
+    return dropped;
 }
 
 void apply_tab_cache(const PresetKind kind)
@@ -2069,7 +2082,8 @@ void suppress_filament_temperature_warning(const std::string& preset)
     }
 }
 
-PresetSettings save_preset(const PresetKind kind, const std::string& name, const bool detach, const bool save_to_project)
+PresetSettings save_preset(const PresetKind kind, const std::string& name, const bool detach, const bool save_to_project,
+                           const std::vector<std::string>& unselected)
 {
     {
         const std::lock_guard<std::mutex> engine_lock(engine().mutex);
@@ -2088,6 +2102,19 @@ PresetSettings save_preset(const PresetKind kind, const std::string& name, const
             }
             if (validation.check == PresetNameCheck::warning) {
                 m_presets->delete_preset(name);
+            }
+
+            // Tab::may_discard_current_dirty_preset() and PresetBundle::save_changes_for_preset() after the Save of
+            // UnsavedChangesDialog: revert unselected options to the old values. A row without a box, the extruder
+            // count, is always selected.
+            std::vector<std::string> unselected_options;
+            for (const std::string& option : unselected) {
+                if (option != "extruders_count") {
+                    unselected_options.push_back(option);
+                }
+            }
+            if (!unselected_options.empty()) {
+                m_presets->get_edited_preset().config.apply_only(m_presets->get_selected_preset().config, unselected_options);
             }
 
             // Tab::save_preset()
@@ -2338,6 +2365,46 @@ PresetSettings set_settings_variant(const PresetKind kind, const std::string& pa
         tab_state(kind).variant = std::max(variant, 0);
     }
     return describe_settings(kind, page, answers, model);
+}
+
+ExtruderSync extruder_sync(const PresetKind kind, const std::string& page)
+{
+    const std::lock_guard<std::mutex> engine_lock(engine().mutex);
+    ExtruderSync result;
+    if (engine().bundle == nullptr) {
+        result.message = "OrcaSlicer profiles are not loaded";
+        return result;
+    }
+    Slic3r::PresetBundle& bundle = *engine().bundle;
+    try {
+        follow_config(engine());
+        const BundleSnapshot snapshot(bundle);
+        const DialogAnswers no_answers;
+        detail::SettingsDialogs dialogs(no_answers);
+        try {
+            const std::unique_ptr<detail::Tab> tab = make_tab(kind, bundle, *engine().config, dialogs);
+            tab->build();
+            tab->load_selection();
+            tab->activate_page(page);
+            // m_extruder_sync's wxEVT_BUTTON: Tab::sync_excluder(), as far as its dialog.
+            return tab->describe_extruder_sync();
+        } catch (const detail::QuestionPending&) {
+            // Loading the tab asked something: the tab is described with the
+            // answer first, and offers nothing to copy meanwhile.
+            snapshot.restore(bundle);
+            result.status = SceneStatus::success;
+            return result;
+        }
+    } catch (const std::exception& error) {
+        result.status = SceneStatus::profile_not_found;
+        result.message = error.what();
+        return result;
+    }
+}
+
+PresetSettings sync_extruders(const PresetKind kind, const std::string& page, const std::vector<ExtruderCopy>& copies, const DialogAnswers& answers)
+{
+    return with_tab(kind, page, answers, {}, [&copies](detail::Tab& tab) { tab.sync_excluder(copies); });
 }
 
 }  // namespace orcinus::orca

@@ -1268,7 +1268,7 @@ TEST_CASE("Selecting another preset asks what happens to the unsaved changes", "
         CHECK(asked_filament.changed_kind == filament);
         CHECK(asked_filament.can_transfer);
         CHECK(asked_filament.cancel_selects);
-        CHECK_FALSE(asked_filament.transfer_drops_variants);
+        CHECK(asked_filament.transfer_dropped.empty());
 
         const orca::PresetState selected = orca::select_preset(orca::PresetChoice::process, strength, orca::PresetChangeAction::cancel);
         REQUIRE(selected.status == orca::SceneStatus::success);
@@ -11048,4 +11048,181 @@ TEST_CASE("A dual Bambu Lab printer's extruder cards set its nozzles apart, sele
     REQUIRE(k2.status == orca::SceneStatus::success);
     // A printer of one extruder without flow variants shows no card.
     CHECK(k2.extruder_cards.empty());
+}
+
+TEST_CASE("The unsaved-changes dialog saves and transfers only the changes whose box is ticked", "[Adapter][UnsavedSelection]")
+{
+    require_engine();
+    const std::string standard = "0.20mm Standard @Creality K2 Plus 0.4 nozzle";
+    const std::string strength = "0.20mm Strength @Creality K2 Plus 0.4 nozzle";
+    REQUIRE(orca::select_preset(orca::PresetChoice::printer, "Creality K2 Plus 0.4 nozzle").status == orca::SceneStatus::success);
+    REQUIRE(orca::select_preset(orca::PresetChoice::process, standard, orca::PresetChangeAction::discard).status == orca::SceneStatus::success);
+    const auto print = orca::PresetKind::print;
+    const std::string quality = "Quality";
+    const auto value_of = [](const orca::PresetSettings& settings, const std::string& id) {
+        const auto state = std::find_if(settings.settings.begin(), settings.settings.end(), [&id](const orca::SettingState& candidate) { return candidate.id == id; });
+        INFO(id);
+        REQUIRE(state != settings.settings.end());
+        return state->value;
+    };
+
+    const std::string first_layer = value_of(orca::describe_settings(print, quality, {}), "initial_layer_print_height");
+    REQUIRE(orca::change_setting(print, quality, "layer_height", "0.16", {}).dirty);
+    const orca::PresetSettings changed = orca::change_setting(print, quality, "initial_layer_print_height", "0.28", {});
+    REQUIRE(changed.dirty);
+    REQUIRE(value_of(changed, "initial_layer_print_height") != first_layer);
+
+    // UnsavedChangesDialog lists both changes, each with its own box.
+    const orca::PresetState asked = orca::select_preset(orca::PresetChoice::process, strength);
+    REQUIRE(asked.asks_unsaved_changes);
+    const auto listed = [&asked](const std::string& id) {
+        return std::any_of(asked.unsaved_changes.begin(), asked.unsaved_changes.end(), [&id](const orca::PresetChange& change) { return change.id == id; });
+    };
+    CHECK(listed("layer_height"));
+    CHECK(listed("initial_layer_print_height"));
+
+    SECTION("Save with a change unticked leaves that value as the preset had it")
+    {
+        const std::string name = "Orcinus selection process";
+        // get_unselected_options(): the unticked change goes back to the saved value before the save.
+        const orca::PresetSettings saved = orca::save_preset(print, name, false, false, {"initial_layer_print_height"});
+        INFO(saved.message);
+        REQUIRE(saved.status == orca::SceneStatus::success);
+        CHECK(saved.preset == name);
+        CHECK_FALSE(saved.dirty);
+        CHECK(value_of(saved, "layer_height") == "0.16");
+        CHECK(value_of(saved, "initial_layer_print_height") == first_layer);
+        // The saved preset has nothing left to ask about.
+        const orca::PresetState selected = orca::select_preset(orca::PresetChoice::process, strength);
+        CHECK_FALSE(selected.asks_unsaved_changes);
+        CHECK(selected.selection.process == strength);
+
+        REQUIRE(orca::select_preset(orca::PresetChoice::process, name).status == orca::SceneStatus::success);
+        REQUIRE(orca::delete_preset(print, {{"delete_preset", true}}).status == orca::SceneStatus::success);
+    }
+
+    SECTION("Transfer with a change unticked moves only the ticked one")
+    {
+        // cache_config_diff(get_selected_options()).
+        const std::vector<orca::PresetChangeAnswer> answers = {{orca::PresetChangeAction::transfer, {"initial_layer_print_height"}}};
+        const orca::PresetState selected = orca::select_preset(orca::PresetChoice::process, strength, answers);
+        INFO(selected.message);
+        REQUIRE(selected.status == orca::SceneStatus::success);
+        CHECK_FALSE(selected.asks_unsaved_changes);
+        CHECK(selected.selection.process == strength);
+        const orca::PresetSettings moved = orca::describe_settings(print, quality, {});
+        CHECK(moved.dirty);
+        CHECK(value_of(moved, "layer_height") == "0.16");
+        CHECK(value_of(moved, "initial_layer_print_height") != "0.28");
+        REQUIRE(orca::select_preset(orca::PresetChoice::process, standard, orca::PresetChangeAction::discard).status == orca::SceneStatus::success);
+    }
+
+    // The tests that follow work with the unchanged preset.
+    REQUIRE(orca::select_preset(orca::PresetChoice::process, standard, orca::PresetChangeAction::discard).status == orca::SceneStatus::success);
+    CHECK_FALSE(orca::describe_settings(print, quality, {}).dirty);
+}
+
+TEST_CASE("The copy button gives the other tools of a toolchanger the values changed for one", "[Adapter][ToolSync]")
+{
+    require_engine();
+    const std::string u1 = "Snapmaker U1 (0.4 nozzle)";
+    REQUIRE(orca::apply_setup({"Creality K2 Plus", "Snapmaker U1"}, {"Generic PLA @K2 Plus-all", "Generic PLA @U1 0.4 nozzle"}).status ==
+            orca::SceneStatus::success);
+    const orca::PresetState selected = orca::select_preset(orca::PresetChoice::printer, u1);
+    INFO(selected.message);
+    REQUIRE(selected.status == orca::SceneStatus::success);
+    REQUIRE_FALSE(selected.asks_unsaved_changes);
+    REQUIRE(selected.selection.printer == u1);
+    const auto printer = orca::PresetKind::printer;
+    const std::string extruder = "Extruder";
+    const auto value_of = [](const orca::PresetSettings& settings, const std::string& id) {
+        const auto state = std::find_if(settings.settings.begin(), settings.settings.end(), [&id](const orca::SettingState& candidate) { return candidate.id == id; });
+        INFO(id);
+        REQUIRE(state != settings.settings.end());
+        return state->value;
+    };
+    const auto row_of = [](const orca::ExtruderSync& sync, const std::string& key) -> const orca::ExtruderSyncRow* {
+        const auto row = std::find_if(sync.rows.begin(), sync.rows.end(), [&key](const orca::ExtruderSyncRow& candidate) { return candidate.key == key; });
+        return row == sync.rows.end() ? nullptr : &*row;
+    };
+
+    // The Extruder page of tool 1: the printer's Extruder page copies between any extruders (extruder_sync_enabled()).
+    const orca::PresetSettings tool1 = orca::set_settings_variant(printer, extruder, 0, {});
+    INFO(tool1.message);
+    REQUIRE(tool1.status == orca::SceneStatus::success);
+    REQUIRE(tool1.variants.size() == 4);
+    CHECK(tool1.extruder_sync);
+    const std::string layer_height_limit = value_of(tool1, "max_layer_height#0");
+    REQUIRE(layer_height_limit != "0.28");
+    REQUIRE(orca::change_setting(printer, extruder, "retraction_length#0", "2.5", {}).dirty);
+    REQUIRE(orca::change_setting(printer, extruder, "max_layer_height#0", "0.28", {}).dirty);
+
+    // Tab::sync_excluder(): a column per tool, tool 1 the source; a box for each tool whose value differs.
+    const orca::ExtruderSync sync = orca::extruder_sync(printer, extruder);
+    INFO(sync.message);
+    REQUIRE(sync.status == orca::SceneStatus::success);
+    REQUIRE(sync.columns.size() == 4);
+    CHECK(sync.columns == tool1.variants);
+    CHECK(sync.source == 0);
+    REQUIRE(sync.header.size() == 1);
+    CHECK(sync.header.front().msgid == "Do you want to copy the following parameters of %1% to %2%?");
+    REQUIRE(sync.title.size() == 1);
+    CHECK(sync.title.front().msgid == "Modify parameters of %s");
+    const orca::ExtruderSyncRow* retraction = row_of(sync, "retraction_length");
+    const orca::ExtruderSyncRow* limit = row_of(sync, "max_layer_height");
+    REQUIRE(retraction != nullptr);
+    REQUIRE(limit != nullptr);
+    REQUIRE(retraction->cells.size() == 4);
+    REQUIRE(limit->cells.size() == 4);
+    CHECK_FALSE(retraction->cells[0].copies);
+    CHECK_FALSE(limit->cells[0].copies);
+    std::set<int> variant_columns;
+    for (int tool = 1; tool < 4; ++tool) {
+        INFO("tool " << tool + 1);
+        CHECK(retraction->cells[tool].copies);
+        CHECK(limit->cells[tool].copies);
+        // A per-variant option keeps the column of the tool's nozzle variant, a per-extruder one the tool's.
+        CHECK(retraction->cells[tool].index >= 0);
+        variant_columns.insert(retraction->cells[tool].index);
+        CHECK(limit->cells[tool].index == tool);
+    }
+    CHECK(variant_columns.size() == 3);
+
+    // Yes, with tool 3 and 4's layer height left unticked.
+    const std::vector<orca::ExtruderCopy> copies = {{"retraction_length", retraction->cells[1].index},
+                                                    {"retraction_length", retraction->cells[2].index},
+                                                    {"retraction_length", retraction->cells[3].index},
+                                                    {"max_layer_height", 1}};
+    const orca::PresetSettings copied = orca::sync_extruders(printer, extruder, copies, {});
+    INFO(copied.message);
+    REQUIRE(copied.status == orca::SceneStatus::success);
+    CHECK(copied.dirty);
+    const orca::PresetSettings tool2 = orca::set_settings_variant(printer, extruder, 1, {});
+    CHECK(value_of(tool2, "retraction_length#0") == "2.5");
+    CHECK(value_of(tool2, "max_layer_height#0") == "0.28");
+    const orca::PresetSettings tool3 = orca::set_settings_variant(printer, extruder, 2, {});
+    CHECK(value_of(tool3, "retraction_length#0") == "2.5");
+    CHECK(value_of(tool3, "max_layer_height#0") == layer_height_limit);
+
+    // What is left to copy from tool 1: the layer height of tools 3 and 4.
+    REQUIRE(orca::set_settings_variant(printer, extruder, 0, {}).status == orca::SceneStatus::success);
+    const orca::ExtruderSync left = orca::extruder_sync(printer, extruder);
+    CHECK(row_of(left, "retraction_length") == nullptr);
+    const orca::ExtruderSyncRow* left_limit = row_of(left, "max_layer_height");
+    REQUIRE(left_limit != nullptr);
+    REQUIRE(left_limit->cells.size() == 4);
+    CHECK_FALSE(left_limit->cells[1].copies);
+    CHECK(left_limit->cells[2].copies);
+    CHECK(left_limit->cells[3].copies);
+
+    // Without changes there is nothing to copy ("No modifications need to be copied.").
+    REQUIRE_FALSE(orca::reset_settings(printer, extruder, {}, {}).dirty);
+    const orca::ExtruderSync none = orca::extruder_sync(printer, extruder);
+    REQUIRE(none.status == orca::SceneStatus::success);
+    CHECK(none.columns.size() == 4);
+    CHECK(none.rows.empty());
+
+    // Back to the printer the other tests work with.
+    REQUIRE(orca::apply_setup({"Creality K2 Plus"}, {"Generic PLA @K2 Plus-all"}).status == orca::SceneStatus::success);
+    REQUIRE(orca::select_preset(orca::PresetChoice::printer, "Creality K2 Plus 0.4 nozzle").status == orca::SceneStatus::success);
 }

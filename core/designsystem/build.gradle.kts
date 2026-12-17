@@ -98,6 +98,8 @@ val orcaIconNames = listOf(
     "param_archimedeanchords", "param_monotonic",
     // The option groups of the settings tabs (Tab.cpp).
     "compare",
+    // Tab::m_extruder_sync: the copy button beside the extruder switch.
+    "extruder_sync",
     // DiffPresetDialog: the button between the two presets of a kind.
     "equal", "not_equal", "question",
     // Plater's printer title: the Connection button of PhysicalPrinterDialog.

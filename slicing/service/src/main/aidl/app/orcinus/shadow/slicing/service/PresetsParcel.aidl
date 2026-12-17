@@ -54,9 +54,9 @@ parcelable PresetsParcel {
     @nullable String saveName;
     boolean saveNameCopySuffix;
     boolean saveCanOverwrite;
-    /** PresetsOutcome.UnsavedChanges' presetName, transferDropsVariants and cancelSelects */
+    /** PresetsOutcome.UnsavedChanges' presetName, transferDropped and cancelSelects */
     @nullable String changedPreset;
-    boolean transferDropsVariants;
+    @nullable String[] transferDropped;
     boolean cancelSelects;
     /** Presets.physicalFilaments and mixedFilaments */
     int physicalFilaments;

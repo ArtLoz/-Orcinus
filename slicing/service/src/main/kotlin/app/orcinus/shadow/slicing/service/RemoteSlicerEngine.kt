@@ -41,6 +41,8 @@ import app.orcinus.shadow.core.model.EmbossTransform
 import app.orcinus.shadow.core.model.EmbossVolumeOutcome
 import app.orcinus.shadow.core.model.EngineStatus
 import app.orcinus.shadow.core.model.ExportedMesh
+import app.orcinus.shadow.core.model.ExtruderCopy
+import app.orcinus.shadow.core.model.ExtruderSyncOutcome
 import app.orcinus.shadow.core.model.FilamentPresetChoice
 import app.orcinus.shadow.core.model.FilamentPresetsOutcome
 import app.orcinus.shadow.core.model.FilamentTemperatureWarning
@@ -95,6 +97,7 @@ import app.orcinus.shadow.core.model.PlateValidation
 import app.orcinus.shadow.core.model.Point2
 import app.orcinus.shadow.core.model.PresetBundlesOutcome
 import app.orcinus.shadow.core.model.PresetChangeAction
+import app.orcinus.shadow.core.model.PresetChangeAnswer
 import app.orcinus.shadow.core.model.PresetChoice
 import app.orcinus.shadow.core.model.PresetComparisonOutcome
 import app.orcinus.shadow.core.model.PresetCreationOutcome
@@ -1392,9 +1395,9 @@ class RemoteSlicerEngine(
 
     override suspend fun updateSavedPresets() = remote({ }) { updateSavedPresets() }
 
-    override suspend fun selectPreset(choice: PresetChoice, answers: List<PresetChangeAction>): PresetsOutcome =
+    override suspend fun selectPreset(choice: PresetChoice, answers: List<PresetChangeAnswer>): PresetsOutcome =
         remote(PresetsOutcome::Failure) {
-            selectPreset(choice.parcelKind(), choice.parcelValue(), answers.map(PresetChangeAction::name).toTypedArray()).toPresetsOutcome()
+            selectPreset(choice.parcelKind(), choice.parcelValue(), answers.toParcels()).toPresetsOutcome()
         }
 
     override suspend fun setupPrinters(): SetupPrintersOutcome =
@@ -1732,14 +1735,40 @@ class RemoteSlicerEngine(
             ).toPresetSettingsOutcome()
         }
 
+    override suspend fun extruderSync(kind: PresetKind, page: String): ExtruderSyncOutcome =
+        remote(ExtruderSyncOutcome::Failure) { extruderSync(kind.name, page).toExtruderSyncOutcome() }
+
+    override suspend fun syncExtruders(
+        kind: PresetKind,
+        page: String,
+        copies: List<ExtruderCopy>,
+        answers: Map<String, Boolean>,
+    ): PresetSettingsOutcome =
+        remote(PresetSettingsOutcome::Failure) {
+            syncExtruders(
+                kind.name,
+                page,
+                copies.map(ExtruderCopy::key).toTypedArray(),
+                copies.map(ExtruderCopy::index).toIntArray(),
+                answers.keys.toTypedArray(),
+                answers.values.toBooleanArray(),
+            ).toPresetSettingsOutcome()
+        }
+
     override suspend fun settingTooltip(kind: PresetKind, id: String): List<OrcaText> =
         remote({ emptyList() }) { settingTooltip(kind.name, id).toTexts() }
 
     override suspend fun checkPresetName(kind: PresetKind, name: String): PresetNameOutcome =
         remote(PresetNameOutcome::Failure) { checkPresetName(kind.name, name).toPresetNameOutcome() }
 
-    override suspend fun savePreset(kind: PresetKind, name: String, detach: Boolean, saveToProject: Boolean): PresetSettingsOutcome =
-        remote(PresetSettingsOutcome::Failure) { savePreset(kind.name, name, detach, saveToProject).toPresetSettingsOutcome() }
+    override suspend fun savePreset(
+        kind: PresetKind,
+        name: String,
+        detach: Boolean,
+        saveToProject: Boolean,
+        unticked: List<String>,
+    ): PresetSettingsOutcome =
+        remote(PresetSettingsOutcome::Failure) { savePreset(kind.name, name, detach, saveToProject, unticked.toTypedArray()).toPresetSettingsOutcome() }
 
     override suspend fun filamentTemperatureWarning(): FilamentTemperatureWarning? =
         remote({ null }) { filamentTemperatureWarning().takeIf { it.size == 2 }?.let { FilamentTemperatureWarning(it[0], it[1]) } }

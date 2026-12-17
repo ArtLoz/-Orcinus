@@ -3,6 +3,7 @@ package app.orcinus.shadow.domain.plate
 import app.orcinus.shadow.core.model.BedShape
 import app.orcinus.shadow.core.model.BedShapeOutcome
 import app.orcinus.shadow.core.model.ComparedPresets
+import app.orcinus.shadow.core.model.ExtruderSyncOutcome
 import app.orcinus.shadow.core.model.FilamentTemperatureWarning
 import app.orcinus.shadow.core.model.GcodePlaceholderInfo
 import app.orcinus.shadow.core.model.FlushVolumesChange
@@ -119,11 +120,18 @@ class PresetSettingsTabs(
 
     /**
      * Saves the edited preset as [save] says and waits for it, as the Save
-     * button of the unsaved-changes dialog does before the preset is selected.
+     * button of the unsaved-changes dialog does before the preset is selected;
+     * the changes left unticked there, [unticked], go back to the saved values first.
      */
-    suspend fun save(kind: PresetKind, save: PresetSave) {
-        run(kind, SettingsRequest.Save(save), emptyMap())
+    suspend fun save(kind: PresetKind, save: PresetSave, unticked: List<String> = emptyList()) {
+        run(kind, SettingsRequest.Save(save, unticked), emptyMap())
     }
+
+    /**
+     * Tab::m_extruder_sync's button: what Tab::sync_excluder()'s dialog offers
+     * on the page the tab of [kind] shows. Its Yes is [SettingsRequest.SyncExtruders].
+     */
+    suspend fun extruderSync(kind: PresetKind): ExtruderSyncOutcome = editor.extruderSync(kind, repository.state.value.tab(kind).page)
 
     /**
      * Tab::validate_filament_temperature_pairs(): what the Temperature Safety
@@ -243,10 +251,11 @@ class PresetSettingsTabs(
             is SettingsRequest.SetCompatible -> editor.setCompatiblePresets(kind, page, request.key, request.presets, answers)
             is SettingsRequest.SetMode -> editor.setSettingsMode(kind, request.mode, model)
             is SettingsRequest.SetVariant -> editor.setSettingsVariant(kind, page, request.variant, answers, model)
+            is SettingsRequest.SyncExtruders -> editor.syncExtruders(kind, page, request.copies, answers)
             is SettingsRequest.EditCustomGcode -> editor.editCustomGcode(kind, page, request.key, request.gcode, answers)
             is SettingsRequest.SetRammingParameters -> editor.setRammingParameters(kind, page, request.parameters, answers)
             is SettingsRequest.SetImexModes -> editor.setImexModes(kind, page, request.names, request.tools, request.gcodes, answers)
-            is SettingsRequest.Save -> editor.savePreset(kind, request.save.name, request.save.detach, request.save.toProject)
+            is SettingsRequest.Save -> editor.savePreset(kind, request.save.name, request.save.detach, request.save.toProject, request.unticked)
             is SettingsRequest.SaveConnection -> editor.savePrinterConnection(request.settings, request.name)
             SettingsRequest.Delete -> editor.deletePreset(kind, answers)
         }
@@ -355,6 +364,7 @@ class PresetSettingsTabs(
     private fun SettingsRequest.editsPreset(): Boolean = when (this) {
         is SettingsRequest.Change, is SettingsRequest.Reset, is SettingsRequest.SetOverride, is SettingsRequest.SetCompatible,
         is SettingsRequest.SetRammingParameters, is SettingsRequest.SetImexModes, is SettingsRequest.EditCustomGcode, is SettingsRequest.Save,
+        is SettingsRequest.SyncExtruders,
         SettingsRequest.Delete -> true
         else -> false
     }

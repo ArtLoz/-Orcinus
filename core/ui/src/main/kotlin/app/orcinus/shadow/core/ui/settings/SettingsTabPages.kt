@@ -1,5 +1,8 @@
 package app.orcinus.shadow.core.ui.settings
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.Text
@@ -12,6 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -22,6 +26,8 @@ import app.orcinus.shadow.core.designsystem.component.OrcaSegmentedSwitch
 import app.orcinus.shadow.core.designsystem.theme.OrcaTheme
 import app.orcinus.shadow.core.model.BedShape
 import app.orcinus.shadow.core.model.BedShapeOutcome
+import app.orcinus.shadow.core.model.ExtruderSync
+import app.orcinus.shadow.core.model.ExtruderSyncOutcome
 import app.orcinus.shadow.core.model.FilamentTemperatureWarning
 import app.orcinus.shadow.core.model.GcodePlaceholderInfo
 import app.orcinus.shadow.core.model.GcodePlaceholdersOutcome
@@ -68,6 +74,8 @@ class SettingsActions(
      */
     val imexPreSliceWarnings: () -> Boolean = { true },
     val setImexPreSliceWarnings: (Boolean) -> Unit = {},
+    /** Tab::m_extruder_sync's button: what Tab::sync_excluder()'s dialog offers on the page the tab of a kind shows. */
+    val extruderSync: suspend (PresetKind) -> ExtruderSyncOutcome = { ExtruderSyncOutcome.Failure("") },
 )
 
 /**
@@ -89,6 +97,8 @@ class SettingsTabUi internal constructor(internal val scope: CoroutineScope) {
     internal var gcodeEdited: String? by mutableStateOf(null)
     /** The ramming parameters RammingDialog opened with. */
     internal var rammingEdited: String? by mutableStateOf(null)
+    /** What the dialog of the copy button offers (Tab::sync_excluder()), while it is open. */
+    internal var extruderSync: ExtruderSync? by mutableStateOf(null)
 
     /**
      * The setting the search jumped to, which the tab marks (Tab::activate_option).
@@ -243,16 +253,21 @@ fun LazyListScope.settingsTabItems(ui: SettingsTabUi, pageTabs: Boolean = true) 
         }
     }
     // Tab::m_variant_combo, which the desktop shows only with more than one
-    // extruder variant (m_variant_combo->Enable(options.size() > 1)).
+    // extruder variant (m_variant_combo->Enable(options.size() > 1)), and
+    // m_extruder_sync beside it, its copy button.
     if (view.settings.variants.size > 1) {
         item(key = "settings:variant") {
-            OrcaSegmentedSwitch(
-                options = view.settings.variants,
-                selectedIndex = view.settings.variant,
-                onSelect = { ui.request(SettingsRequest.SetVariant(it)) },
-                enabled = ui.enabled,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-            )
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) {
+                    OrcaSegmentedSwitch(
+                        options = view.settings.variants,
+                        selectedIndex = view.settings.variant,
+                        onSelect = { ui.request(SettingsRequest.SetVariant(it)) },
+                        enabled = ui.enabled,
+                    )
+                }
+                ExtruderSyncButton(ui, enabled = ui.enabled && view.settings.extruderSync)
+            }
         }
     }
     settingsPageItems(ui, view, page)
@@ -306,6 +321,17 @@ fun SettingsTabDialogs(ui: SettingsTabUi) {
                 ui.request(SettingsRequest.SetRammingParameters(written))
             },
             onDismiss = { ui.rammingEdited = null },
+        )
+    }
+    ui.extruderSync?.let { sync ->
+        ExtruderSyncDialog(
+            sync = sync,
+            onCopy = { copies ->
+                ui.extruderSync = null
+                // if (!config_to_apply.empty()): nothing ticked copies nothing.
+                if (copies.isNotEmpty()) ui.request(SettingsRequest.SyncExtruders(copies))
+            },
+            onDismiss = { ui.extruderSync = null },
         )
     }
     state.question?.let { question -> SettingsQuestionDialog(question.dialog, onAnswer = { ui.actions.answer(state.kind, it) }) }

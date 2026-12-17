@@ -9,6 +9,7 @@
 // knows about it: which option a line shows, whether the tab enabled it, and the
 // text it would hold.
 
+#include <array>
 #include <functional>
 #include <map>
 #include <memory>
@@ -261,13 +262,14 @@ std::string save_preset_name(const Slic3r::Preset& selected, bool& copy_suffix);
 // Tab::may_discard_current_dirty_preset(): the unsaved changes of the edited
 // preset, which the app shows before it selects another one.
 std::vector<PresetChange> preset_changes(PresetKind kind);
-// The dialog's Transfer: the changes move to the preset selected next. With
+// The dialog's Transfer: the changes move to the preset selected next, but
+// for the ones left unticked in the dialog, unselected. With
 // no_transfer_variant, a dependent preset of a printer that is left for one of
 // other extruder variants, the changes of the variants stay behind.
-void cache_preset_changes(PresetKind kind, bool no_transfer_variant = false);
-// Whether that Transfer leaves changes of the variants behind, which the
-// desktop app warns about ("Use Modified Value").
-bool transfer_drops_variants(PresetKind kind);
+void cache_preset_changes(PresetKind kind, bool no_transfer_variant = false, const std::vector<std::string>& unselected = {});
+// The changes of the variants that Transfer leaves behind, which the desktop
+// app warns about ("Use Modified Value") when the dialog has one ticked.
+std::vector<std::string> transfer_dropped(PresetKind kind);
 // Tab::apply_config_from_cache() alone: the moved values go into the preset
 // that was selected, before anything else follows the selection.
 void apply_tab_cache(PresetKind kind);
@@ -288,6 +290,26 @@ void run_on_tab(PresetKind kind, const std::function<void(Tab&)>& action);
 // variant of that extruder too (update_extruder_variants() and reload_config()
 // of every tab of wxGetApp().tabs_list).
 void update_extruder_variants_of_tabs(Slic3r::Preset::Type except, int extruder_idx);
+
+// DevPrinterConfigUtil::get_toolhead_display_name() of a nozzle: the name the
+// printer type's file gives the role ext_id (MAIN_EXTRUDER_ID 0, DEPUTY_EXTRUDER_ID
+// 1) in name_case (ToolHeadNameCase: 0 "Left Nozzle", 1 "Left nozzle", 2 "left
+// nozzle"), or the "Left"/"Right" one Orca falls back to.
+std::string toolhead_nozzle_name(const std::string& type_str, int ext_id, int name_case = 0);
+
+// UnsavedChangesDialog::SyncExtruderParams: what Tab::sync_excluder() offers
+// to copy.
+struct SyncExtruderParams {
+    // Where an option's values are in each column, -1 for a column without one, and how many each holds.
+    struct Positions {
+        int stride{1};
+        std::vector<int> index;
+    };
+    Slic3r::DynamicPrintConfig config;           // the options to copy, with their values before the copy
+    std::vector<std::string> titles;             // the source and targets, in extruder (or nozzle variant) order
+    int source{0};                               // the source's column
+    std::map<std::string, Positions> positions;  // per option
+};
 
 // Tab of Tab.hpp, without the parts that only draw.
 class Tab {
@@ -376,6 +398,18 @@ public:
     bool has_extruder_switch() const { return m_type == Slic3r::Preset::TYPE_PRINT || m_type == Slic3r::Preset::TYPE_PRINTER; }
     bool has_variant_combo() const { return m_type == Slic3r::Preset::TYPE_FILAMENT; }
     bool variant_switch_active() const;
+    bool is_printer_extruder_page(const Page* page) const { return m_type == Slic3r::Preset::TYPE_PRINTER && page && page->title() == "Extruder"; }
+    // Tab::get_extruder_sync_targets(): the extruders the values of extruder_id
+    // can be copied to.
+    std::vector<int> get_extruder_sync_targets(int extruder_id);
+    // Tab::extruder_sync_enabled(): m_extruder_sync->Enable().
+    bool extruder_sync_enabled();
+    // Tab::sync_excluder() up to UnsavedChangesDialog: what the dialog lists
+    // (UnsavedChangesDialog::update_list(SyncExtruderParams)).
+    ExtruderSync describe_extruder_sync();
+    // Tab::sync_excluder() after the dialog's Yes, with the boxes it had
+    // ticked (UnsavedChangesDialog::get_sync_selection()).
+    void sync_excluder(const std::vector<ExtruderCopy>& selection);
     // Tab::validate_custom_gcode(): reserved keywords in a custom G-code.
     bool validate_custom_gcode(const std::string& title, const std::string& gcode);
 
@@ -404,6 +438,13 @@ public:
     Slic3r::DynamicPrintConfig* m_config{nullptr};
 
 protected:
+    // Tab::sync_excluder() as far as the dialog: params, the dialog's caption
+    // and header. False when it returns before the dialog: fewer than two
+    // columns, or nothing to copy (params.config empty).
+    bool sync_extruder_params(SyncExtruderParams& params, std::vector<UiText>& title, std::vector<UiText>& header);
+    // Where the searcher of the desktop app finds the options of the tab: the
+    // page, the option group and the option's label, by option id.
+    std::map<std::string, std::array<std::vector<UiText>, 3>> option_places();
     // The settings both dialogs list for dirty_options, each where the searcher
     // of the desktop app finds it, with its value in either config.
     void append_changes(std::vector<PresetChange>& changes, const std::vector<std::string>& dirty_options,

@@ -238,6 +238,54 @@ sealed interface BedShapeOutcome {
     data class Failure(val message: String) : BedShapeOutcome
 }
 
+/**
+ * A value of the table UnsavedChangesDialog::update_list(SyncExtruderParams)
+ * shows: an option in the column of an extruder (or of a nozzle variant).
+ */
+data class ExtruderSyncCell(
+    /** The position of the option's value in the column, -1 for a column without one. */
+    val index: Int,
+    /** A target whose value differs from the source's: its box, ticked at first, copies the source's value. */
+    val copies: Boolean,
+    /** The value there; empty for a column without one. */
+    val value: List<OrcaText>,
+)
+
+/** A row of that table: an option, where it sits in the tab, and one cell per column. */
+data class ExtruderSyncRow(
+    val key: String,
+    val category: List<OrcaText>,
+    val group: List<OrcaText>,
+    val label: List<OrcaText>,
+    val cells: List<ExtruderSyncCell>,
+)
+
+/**
+ * Tab::sync_excluder() up to its dialog: the modified values of the switch's
+ * selection on the page the tab shows, which the other extruders (or a
+ * filament's other nozzle variants) can take.
+ */
+data class ExtruderSync(
+    /** The source and targets as the switch names them; fewer than two: nothing to copy between. */
+    val columns: List<String>,
+    /** The source's column. */
+    val source: Int,
+    /** The dialog's caption and question. */
+    val title: List<OrcaText>,
+    val header: List<OrcaText>,
+    /** In the order of the tab; none: "No modifications need to be copied." */
+    val rows: List<ExtruderSyncRow>,
+)
+
+sealed interface ExtruderSyncOutcome {
+    data class Success(val sync: ExtruderSync) : ExtruderSyncOutcome
+
+    data class Failure(val message: String) : ExtruderSyncOutcome
+}
+
+/** A ticked box of that dialog (get_sync_selection()): the option, and the position of its value in the target's column. */
+data class ExtruderCopy(val key: String, val index: Int)
+
 /** Which settings OrcaSlicer's tabs show (ConfigOptionMode), from the fewest to the most. */
 enum class SettingsMode {
     SIMPLE,
@@ -536,6 +584,11 @@ data class PresetSettings(
      */
     val variants: List<String> = emptyList(),
     val variant: Int = 0,
+    /**
+     * Tab::m_extruder_sync, the copy button beside the switch, which shows
+     * with it: whether it is enabled (Tab::extruder_sync_enabled()).
+     */
+    val extruderSync: Boolean = false,
     val settings: List<SettingState>,
     /**
      * The name the save dialog suggests: [saveName], followed by " - " and the
@@ -1512,6 +1565,17 @@ enum class PresetChangeAction {
     CANCEL,
 }
 
+/**
+ * An answer of UnsavedChangesDialog: its button, and the changes whose box was
+ * left unticked (m_option_checks), by the ids of [PresetChange]. A Transfer
+ * moves only the ticked ones (get_selected_options()); none unticked moves
+ * every change.
+ */
+data class PresetChangeAnswer(
+    val action: PresetChangeAction,
+    val unticked: List<String> = emptyList(),
+)
+
 /** The unsaved changes a preset selection stopped at (UnsavedChangesDialog). */
 data class PendingPresetChange(
     /** The choice the app makes once the changes are dealt with. */
@@ -1529,11 +1593,14 @@ data class PendingPresetChange(
      */
     val saveCanOverwrite: Boolean = false,
     /** What the user answered the questions before this one (Tab::select_preset() asks one per changed preset). */
-    val answers: List<PresetChangeAction> = emptyList(),
+    val answers: List<PresetChangeAnswer> = emptyList(),
     /** The preset with the changes ("You have changed some settings of preset ..."). */
     val presetName: String = "",
-    /** Transfer warns "Use Modified Value" first: the values of other extruder variants stay behind. */
-    val transferDropsVariants: Boolean = false,
+    /**
+     * The changes Transfer leaves behind, the values of other extruder
+     * variants: with one of them ticked it warns "Use Modified Value" first.
+     */
+    val transferDropped: List<String> = emptyList(),
     /** Cancel goes on with the selection, as the changed preset depends on the selected one and suits the new one. */
     val cancelSelects: Boolean = false,
 )
@@ -1563,6 +1630,9 @@ sealed interface SettingsRequest {
     /** Tab::m_variant_combo: the tab shows the values of another extruder variant. */
     data class SetVariant(val variant: Int) : SettingsRequest
 
+    /** The Yes of the copy button's dialog (Tab::sync_excluder()): the ticked values take the source's. */
+    data class SyncExtruders(val copies: List<ExtruderCopy>) : SettingsRequest
+
     /** RammingDialog's OK: the filament's ramming parameters, as the dialog writes them. */
     data class SetRammingParameters(val parameters: String) : SettingsRequest
 
@@ -1581,8 +1651,11 @@ sealed interface SettingsRequest {
     /** EditGCodeDialog's OK: the custom G-code [key] edited to [gcode]. */
     data class EditCustomGcode(val key: String, val gcode: String) : SettingsRequest
 
-    /** SavePresetDialog's OK. */
-    data class Save(val save: PresetSave) : SettingsRequest
+    /**
+     * SavePresetDialog's OK. The Save of UnsavedChangesDialog first reverts
+     * the changes left unticked there, [unticked] (get_unselected_options()).
+     */
+    data class Save(val save: PresetSave, val unticked: List<String> = emptyList()) : SettingsRequest
 
     /**
      * PhysicalPrinterDialog's OK, of the printer tab: the host's [settings] on

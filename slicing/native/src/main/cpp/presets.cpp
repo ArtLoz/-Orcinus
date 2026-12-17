@@ -476,11 +476,15 @@ void export_selections(Slic3r::PresetBundle& bundle)
 constexpr int MAIN_EXTRUDER_ID = 0;
 constexpr int DEPUTY_EXTRUDER_ID = 1;
 
-// DevPrinterConfigUtil::get_toolhead_display_name() of a nozzle in title
-// case: the name tool_head_display_names of the printer type's file
+}  // namespace
+
+namespace detail {
+
+// DevPrinterConfigUtil::get_toolhead_display_name() of a nozzle: the name
+// tool_head_display_names of the printer type's file
 // (resources/printers/<type>.json, DevPrinterConfigUtil::get_value_from_config())
-// gives the role, or the "Left Nozzle" / "Right Nozzle" Orca falls back to.
-std::string toolhead_nozzle_name(const std::string& type_str, const int ext_id)
+// gives the role in name_case, or the "Left Nozzle" / "Right Nozzle" Orca falls back to.
+std::string toolhead_nozzle_name(const std::string& type_str, const int ext_id, const int name_case)
 {
     std::string result;
     const std::string config_file = Slic3r::resources_dir() + "/printers/" + type_str + ".json";
@@ -492,11 +496,11 @@ std::string toolhead_nozzle_name(const std::string& type_str, const int ext_id)
             if (jj.contains("00.00.00.00") && jj["00.00.00.00"].contains("tool_head_display_names")) {
                 const nlohmann::json& names_json = jj["00.00.00.00"]["tool_head_display_names"];
                 const std::string role_key = std::to_string(ext_id); // "0" or "1"
-                // ToolHeadComponent::Nozzle, ToolHeadNameCase::TitleCase
+                // ToolHeadComponent::Nozzle
                 if (names_json.contains(role_key) && names_json[role_key].contains("nozzle")) {
                     const nlohmann::json& arr = names_json[role_key]["nozzle"];
-                    if (arr.is_array() && !arr.empty()) {
-                        result = arr[0].get<std::string>();
+                    if (arr.is_array() && name_case < static_cast<int>(arr.size())) {
+                        result = arr[name_case].get<std::string>();
                     }
                 }
             }
@@ -507,10 +511,20 @@ std::string toolhead_nozzle_name(const std::string& type_str, const int ext_id)
     // Orca: models that ship no tool_head_display_names (e.g. H2D/H2S) must still get distinct
     // per-extruder labels, so fall back to the previous programmatic Left/Right construction.
     if (result.empty()) {
-        result = std::string(ext_id == DEPUTY_EXTRUDER_ID ? "Left" : "Right") + " Nozzle";
+        const std::string side = ext_id == DEPUTY_EXTRUDER_ID ? "Left" : "Right";
+        result = side + " Nozzle";
+        // ToolHeadNameCase::SentenceCase and LowerCase
+        if (name_case == 1)
+            result[side.size() + 1] = static_cast<char>(std::tolower(static_cast<unsigned char>(result[side.size() + 1])));
+        else if (name_case == 2)
+            std::transform(result.begin(), result.end(), result.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     }
     return result;
 }
+
+}  // namespace detail
+
+namespace {
 
 // is_skip_high_flow_printer() of Plater.cpp
 bool is_skip_high_flow_printer(const std::string& printer)
@@ -641,10 +655,10 @@ std::vector<ExtruderCard> extruder_cards(Slic3r::PresetBundle& preset_bundle)
         std::string printer_type = printer_preset.get_printer_type(&preset_bundle);
         ExtruderCard& left_extruder = cards.emplace_back();
         left_extruder.extruder = 0;
-        left_extruder.title = toolhead_nozzle_name(printer_type, DEPUTY_EXTRUDER_ID);
+        left_extruder.title = detail::toolhead_nozzle_name(printer_type, DEPUTY_EXTRUDER_ID);
         ExtruderCard& right_extruder = cards.emplace_back();
         right_extruder.extruder = 1;
-        right_extruder.title = toolhead_nozzle_name(printer_type, MAIN_EXTRUDER_ID);
+        right_extruder.title = detail::toolhead_nozzle_name(printer_type, MAIN_EXTRUDER_ID);
         for (ExtruderCard& extruder : cards) {
             ams_count(extruder, std::size_t(extruder.extruder));
             update_extruder_variant(extruder, extruder.extruder);
@@ -1099,7 +1113,9 @@ PresetState ask_about_changes(Slic3r::PresetBundle& bundle, const ChangesQuestio
     result.changed_preset = asked_presets.get_edited_preset().name;
     result.unsaved_changes = detail::preset_changes(question.kind);
     result.can_transfer = question.can_transfer;
-    result.transfer_drops_variants = question.can_transfer && question.no_transfer_variant && detail::transfer_drops_variants(question.kind);
+    if (question.can_transfer && question.no_transfer_variant) {
+        result.transfer_dropped = detail::transfer_dropped(question.kind);
+    }
     result.cancel_selects = question.dependent && question.new_preset_compatible;
     result.save_name = detail::save_preset_name(asked_presets.get_selected_preset(), result.save_name_copy_suffix);
     result.save_can_overwrite = asked_presets.get_edited_preset().can_overwrite();
@@ -1112,7 +1128,7 @@ PresetState ask_about_changes(Slic3r::PresetBundle& bundle, const ChangesQuestio
 
 }  // namespace
 
-PresetState select_preset(const PresetChoice choice, const std::string& value, const std::vector<PresetChangeAction>& answers)
+PresetState select_preset(const PresetChoice choice, const std::string& value, const std::vector<PresetChangeAnswer>& answers)
 {
     const std::lock_guard<std::mutex> engine_lock(engine().mutex);
     if (engine().bundle == nullptr) {
@@ -1221,7 +1237,7 @@ PresetState select_preset(const PresetChoice choice, const std::string& value, c
         const PresetKind kind = choice_kind(choice);
         const std::vector<ChangesQuestion> questions = changes_questions(bundle, kind, preset_name);
         for (std::size_t i = 0; i < questions.size(); ++i) {
-            const PresetChangeAction answer = i < answers.size() ? answers[i] : PresetChangeAction::ask;
+            const PresetChangeAction answer = i < answers.size() ? answers[i].action : PresetChangeAction::ask;
             if (answer == PresetChangeAction::ask) {
                 return ask_about_changes(bundle, questions[i]);
             }
@@ -1237,8 +1253,9 @@ PresetState select_preset(const PresetChoice choice, const std::string& value, c
         for (std::size_t i = 0; i < questions.size(); ++i) {
             const ChangesQuestion& question = questions[i];
             current_dirty = current_dirty || !question.dependent;
-            if (answers[i] == PresetChangeAction::transfer) {
-                detail::cache_preset_changes(question.kind, question.dependent && question.no_transfer_variant);
+            // dlg.transfer_changes(): the changes whose box is ticked (get_selected_options()).
+            if (answers[i].action == PresetChangeAction::transfer) {
+                detail::cache_preset_changes(question.kind, question.dependent && question.no_transfer_variant, answers[i].unselected);
             }
         }
         // The preset will be switched to a different, compatible preset, or the '-- default --'.
@@ -1302,11 +1319,20 @@ PresetState select_preset(const PresetChoice choice, const std::string& value, c
     }
 }
 
+PresetState select_preset(const PresetChoice choice, const std::string& value, const std::vector<PresetChangeAction>& actions)
+{
+    std::vector<PresetChangeAnswer> answers;
+    for (const PresetChangeAction action : actions) {
+        answers.push_back({action, {}});
+    }
+    return select_preset(choice, value, answers);
+}
+
 PresetState select_preset(const PresetChoice choice, const std::string& value, const PresetChangeAction action)
 {
-    std::vector<PresetChangeAction> answers;
+    std::vector<PresetChangeAnswer> answers;
     if (action != PresetChangeAction::ask) {
-        answers.push_back(action);
+        answers.push_back({action, {}});
     }
     return select_preset(choice, value, answers);
 }
