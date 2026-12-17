@@ -17,10 +17,17 @@ import app.orcinus.shadow.core.model.CalibrationMode
 import app.orcinus.shadow.core.model.CalibrationParams
 import app.orcinus.shadow.core.model.CalibrationPrinter
 import app.orcinus.shadow.core.model.CalibrationPrinterOutcome
+import app.orcinus.shadow.core.model.ColorDecomposeMode
+import app.orcinus.shadow.core.model.ColorDecomposeResult
+import app.orcinus.shadow.core.model.ColorDecomposition
 import app.orcinus.shadow.core.model.ColorRgba
 import app.orcinus.shadow.core.model.CopyClearance
 import app.orcinus.shadow.core.model.CopyIndex
+import app.orcinus.shadow.core.model.DecomposeBaseColor
+import app.orcinus.shadow.core.model.DecomposeComponent
+import app.orcinus.shadow.core.model.DecomposeMissingComponent
 import app.orcinus.shadow.core.model.ExclusionVolume
+import app.orcinus.shadow.core.model.StandardRecipe
 import app.orcinus.shadow.core.model.colorsOf
 import app.orcinus.shadow.core.model.cornerCounts
 import app.orcinus.shadow.core.model.corners
@@ -1549,6 +1556,81 @@ internal fun MixedFilamentPreview.toParcel() = MixedFilamentPreviewParcel().also
         }
     }.toTypedArray()
 }
+
+internal fun ColorDecomposition.toParcel() = ColorDecompositionParcel().also {
+    it.target = target
+    it.colors = colors.toTypedArray()
+    it.names = names.toTypedArray()
+    it.types = types.toTypedArray()
+    it.official = official.toBooleanArray()
+    it.source = source
+    it.filamentCount = filamentCount
+    it.preferredType = preferredType
+    it.results = results.map { result ->
+        ColorDecomposeResultParcel().also { parcel ->
+            parcel.mode = result.mode.ordinal
+            parcel.matchedColor = result.matchedColor
+            parcel.componentColors = result.components.map(DecomposeComponent::color).toTypedArray()
+            parcel.componentRatios = result.components.map(DecomposeComponent::ratio).toIntArray()
+            parcel.componentFilaments = result.components.map(DecomposeComponent::filament).toIntArray()
+            parcel.componentBases = result.components.map { component -> component.base.ordinal }.toIntArray()
+            parcel.newPhysical = result.newPhysical
+            parcel.mix = result.mix?.toParcel()
+            parcel.missingComponents = result.missing.map(DecomposeMissingComponent::component).toIntArray()
+            parcel.missingColors = result.missing.map(DecomposeMissingComponent::color).toTypedArray()
+            parcel.missingPresets = result.missing.map(DecomposeMissingComponent::preset).toTypedArray()
+            parcel.missingBases = result.missing.map { missing -> missing.base.ordinal }.toIntArray()
+            parcel.missingTypes = result.missing.map(DecomposeMissingComponent::basicType).toTypedArray()
+        }
+    }.toTypedArray()
+}
+
+internal fun ColorDecompositionParcel.toDecomposition() = ColorDecomposition(
+    target = target.orEmpty(),
+    colors = colors?.toList().orEmpty(),
+    names = names?.toList().orEmpty(),
+    types = types?.toList().orEmpty(),
+    official = official?.toList().orEmpty(),
+    source = source,
+    filamentCount = filamentCount,
+    preferredType = preferredType.orEmpty(),
+    results = results.orEmpty().map { result ->
+        val colors = result.componentColors.orEmpty()
+        val missingComponents = result.missingComponents ?: IntArray(0)
+        ColorDecomposeResult(
+            mode = ColorDecomposeMode.entries.getOrElse(result.mode) { ColorDecomposeMode.MATERIAL_LIST },
+            matchedColor = result.matchedColor.orEmpty(),
+            components = colors.indices.map { index ->
+                DecomposeComponent(
+                    color = colors[index],
+                    ratio = result.componentRatios?.getOrNull(index) ?: 0,
+                    filament = result.componentFilaments?.getOrNull(index) ?: -1,
+                    base = DecomposeBaseColor.entries.getOrElse(result.componentBases?.getOrNull(index) ?: 0) { DecomposeBaseColor.NONE },
+                )
+            },
+            newPhysical = result.newPhysical,
+            mix = result.mix?.toMix(),
+            missing = missingComponents.indices.map { index ->
+                DecomposeMissingComponent(
+                    component = missingComponents[index],
+                    color = result.missingColors?.getOrNull(index).orEmpty(),
+                    preset = result.missingPresets?.getOrNull(index).orEmpty(),
+                    base = DecomposeBaseColor.entries.getOrElse(result.missingBases?.getOrNull(index) ?: 0) { DecomposeBaseColor.NONE },
+                    basicType = result.missingTypes?.getOrNull(index).orEmpty(),
+                )
+            },
+        )
+    },
+)
+
+internal fun StandardRecipe?.toParcel() = StandardRecipeParcel().also {
+    it.matchedColor = this?.matchedColor
+    it.colors = this?.colors?.toTypedArray()
+    it.ratios = this?.ratios?.toIntArray()
+}
+
+internal fun StandardRecipeParcel.toRecipe(): StandardRecipe? =
+    matchedColor?.let { StandardRecipe(it, colors?.toList().orEmpty(), ratios?.toList().orEmpty()) }
 
 internal fun MixedFilamentPreviewParcel.toPreview() = MixedFilamentPreview(
     color = color.orEmpty(),

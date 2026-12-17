@@ -12,6 +12,7 @@ import app.orcinus.shadow.core.model.Axis
 import app.orcinus.shadow.core.model.BedShape
 import app.orcinus.shadow.core.model.BedShapeKind
 import app.orcinus.shadow.core.model.BrimPoint
+import app.orcinus.shadow.core.model.ColorDecomposeMode
 import app.orcinus.shadow.core.model.ComparedPresets
 import app.orcinus.shadow.core.model.ConfigExportKind
 import app.orcinus.shadow.core.model.ConfigOverwriteAnswer
@@ -1294,6 +1295,14 @@ abstract class SlicerService<E> : Service()
 
         override fun previewMixedFilament(mix: MixedFilamentParcel): MixedFilamentPreviewParcel? =
             runBlocking { engine.previewMixedFilament(mix.toMix()) }?.toParcel()
+
+        override fun decomposeColor(slot: Int, target: String, preferredType: String): ColorDecompositionParcel? =
+            runBlocking { engine.decomposeColor(slot, target, preferredType) }?.toParcel()
+
+        override fun standardRecipes(colors: Array<String>, mode: Int): Array<StandardRecipeParcel>? =
+            runBlocking { engine.standardRecipes(colors.toList(), ColorDecomposeMode.entries.getOrElse(mode) { ColorDecomposeMode.CMYW }) }
+                ?.map { it.toParcel() }
+                ?.toTypedArray()
 
         override fun printerConnection(): PrinterConnectionParcel = runBlocking { engine.printerConnection() }.toParcel()
 

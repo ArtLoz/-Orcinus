@@ -1,8 +1,11 @@
 package app.orcinus.shadow.domain.plate
 
+import app.orcinus.shadow.core.model.ColorDecomposeResult
+import app.orcinus.shadow.core.model.ColorDecomposition
 import app.orcinus.shadow.core.model.MixedFilament
 import app.orcinus.shadow.core.model.ModelPath
 import app.orcinus.shadow.core.model.ScenePath
+import app.orcinus.shadow.core.model.TextureAutoMixMode
 import app.orcinus.shadow.core.model.TextureFilamentKind
 import app.orcinus.shadow.core.model.TextureImportAnswer
 import app.orcinus.shadow.core.model.TextureImportChoice
@@ -15,6 +18,7 @@ import app.orcinus.shadow.core.model.TexturePaintingOutcome
 import app.orcinus.shadow.core.model.TexturePaintingRequest
 import app.orcinus.shadow.core.model.TexturePreviewMode
 import app.orcinus.shadow.slicing.api.PlateInspector
+import app.orcinus.shadow.slicing.api.PresetManager
 import app.orcinus.shadow.storage.api.SceneFiles
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -47,6 +51,8 @@ class TextureImportPrompt(
     private val repository: PlateRepository,
     private val applicationScope: CoroutineScope,
     private val sceneFiles: SceneFiles? = null,
+    /** The engine's ColorDecompose recipes, which the one-click auto-mix and "Decompose Color" ask. */
+    private val presets: PresetManager? = null,
 ) {
     /** How the dialog ended. */
     private sealed interface Reply {
@@ -161,6 +167,8 @@ class TextureImportPrompt(
                 initial = false,
                 progress = 100,
                 mapping = dialog.mapping.computed(painting.clusterColors, dialog.autoMerge),
+                // do_auto_match() reverts the one-click mix.
+                autoMixApplied = false,
                 clusterColors = painting.clusterColors,
                 paintedMesh = painting.mesh,
                 paintedColors = painting.colors,
@@ -252,7 +260,11 @@ class TextureImportPrompt(
     /** on_auto_merge_toggled() */
     fun setAutoMerge(autoMerge: Boolean) = updateIdle { dialog ->
         val merged = dialog.copy(autoMerge = autoMerge)
-        if (dialog.phase == TextureImportPhase.READY) merged.copy(mapping = dialog.mapping.autoMerged(dialog.clusterColors, autoMerge)) else merged
+        if (dialog.phase == TextureImportPhase.READY) {
+            merged.copy(mapping = dialog.mapping.autoMerged(dialog.clusterColors, autoMerge), autoMixApplied = false)
+        } else {
+            merged
+        }
     }
 
     /** The preview's view. */
@@ -263,6 +275,47 @@ class TextureImportPrompt(
 
     /** The popup's "+ Add Material" with the colour the user picked. */
     fun addMaterial(row: Int, color: String) = updateIdle { it.copy(mapping = it.mapping.addMaterial(row, color)) }
+
+    /**
+     * set_auto_mix_mode() from the auto-mix popup: the button shows [mode],
+     * and apply_auto_standard_mix() makes the rows' colours mixes of its base
+     * colours, from the engine's standard recipes.
+     */
+    fun autoMix(mode: TextureAutoMixMode) {
+        val dialog = repository.state.value.textureImport ?: return
+        if (dialog.computing) return
+        update { it.copy(autoMixMode = mode) }
+        val engine = presets ?: return
+        val colors = dialog.mapping.matches.map { it.clusterColor }
+        if (colors.isEmpty()) return
+        applicationScope.launch {
+            val recipes = engine.standardRecipes(colors, mode.mode) ?: return@launch
+            updateIdle { current ->
+                if (current.source != dialog.source || current.mapping.matches.map { it.clusterColor } != colors) return@updateIdle current
+                val mixed = current.mapping.autoMixed(recipes)
+                current.copy(mapping = mixed.mapping, autoMixApplied = current.autoMixApplied || mixed.changed)
+            }
+        }
+    }
+
+    /** reset_auto_mix(): the mapping as it was before the one-click mix. */
+    fun resetAutoMix() = updateIdle { dialog ->
+        if (dialog.phase != TextureImportPhase.READY || !dialog.autoMixApplied) return@updateIdle dialog
+        dialog.copy(mapping = dialog.mapping.autoMixReset(dialog.clusterColors, dialog.autoMerge), autoMixApplied = false)
+    }
+
+    /**
+     * add_decomposed_mixed_filament()'s ColorDecomposeDialog for the colour
+     * of the row [row], with no source filament, for [preferredType].
+     */
+    suspend fun decomposition(row: Int, preferredType: String): ColorDecomposition? {
+        val color = repository.state.value.textureImport?.mapping?.matches?.getOrNull(row)?.clusterColor ?: return null
+        return presets?.decomposeColor(-1, color, preferredType)
+    }
+
+    /** add_decomposed_mixed_filament() after the dialog's OK: the row prints with a new mix of [result]. */
+    fun decompose(row: Int, result: ColorDecomposeResult, official: List<Boolean>) =
+        updateIdle { it.copy(mapping = it.mapping.decomposed(row, result, official)) }
 
     /** on_skip_clicked(): the model loads without colours. */
     fun skip() {

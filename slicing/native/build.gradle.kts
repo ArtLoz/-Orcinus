@@ -127,6 +127,9 @@ val prepareOrcaAssets = tasks.register<PrepareOrcaAssets>("prepareOrcaAssets") {
         orcaResourcesDirectory.dir("handy_models").asFileTree.matching { include("*.drc", "*.3mf") },
         // The models of the Calibration menu (Plater::calib_*).
         orcaResourcesDirectory.dir("calib").asFileTree.matching { include("**/*.drc", "**/*.3mf") },
+        // ColorDecomposeRecipe's standard_color_recipes.json: the recipes of Decompose Color
+        // and the one-click auto-mix, and FilamentMixer's measured blends.
+        orcaResourcesDirectory.dir("filament_mixing"),
         // TextureLibrary's shipped height maps (GLGizmoTextureDisplacement).
         orcaResourcesDirectory.dir("textures/displacement").asFileTree.matching { include("*.png") },
         // The pictures PartPlate::render_logo() lays on a Bambu Lab plate: its

@@ -10064,6 +10064,151 @@ TEST_CASE("Mixed filaments follow the physical ones, blend their colours and kee
     CHECK(orca::describe_presets().mixed_filaments.empty());
 }
 
+TEST_CASE("A mixed filament keeps its custom gradient curve, which its ramp follows", "[Adapter][Presets][Mixed][GradientCurve]")
+{
+    require_engine();
+    REQUIRE(orca::select_preset(orca::PresetChoice::printer, "Creality K2 Plus 0.4 nozzle").status == orca::SceneStatus::success);
+    REQUIRE(orca::select_preset(orca::PresetChoice::filament, "Generic PLA @K2 Plus-all").status == orca::SceneStatus::success);
+    REQUIRE(orca::set_filament_color(0, {"#FFFFFF"}, false).status == orca::SceneStatus::success);
+    REQUIRE(orca::add_filament("#0000FF").status == orca::SceneStatus::success);
+    const auto red_of = [](const std::string& hex) { return std::stoi(hex.substr(1, 2), nullptr, 16); };
+
+    // GradientCurveEditor: white 90 % at the bottom and the top, 10 % half way up.
+    orca::MixedFilament mix;
+    mix.components = {1, 2};
+    mix.ratios = {50, 50};
+    mix.gradient = true;
+    mix.gradient_curve = {{0.0, 0.9}, {0.5, 0.1}, {1.0, 0.9}};
+    const orca::MixedFilamentPreview preview = orca::preview_mixed_filament(mix);
+    REQUIRE(preview.ramp.size() >= 3);
+    const std::string bottom = preview.ramp.front();
+    const std::string middle = preview.ramp[preview.ramp.size() / 2];
+    const std::string top = preview.ramp.back();
+    CHECK(std::abs(red_of(bottom) - red_of(top)) <= 2);
+    CHECK(red_of(middle) + 64 < red_of(bottom));
+
+    // add_mixed_filament(): the curve is kept, and the sidebar's ramp is the dialog's.
+    const orca::PresetState added = orca::add_mixed_filament(mix);
+    REQUIRE(added.status == orca::SceneStatus::success);
+    REQUIRE(added.mixed_filaments.size() == 1);
+    const orca::MixedFilament kept = added.mixed_filaments.front().mix;
+    REQUIRE(kept.gradient_curve.size() == 3);
+    CHECK(kept.gradient_curve[1].x == Catch::Approx(0.5));
+    CHECK(kept.gradient_curve[1].y == Catch::Approx(0.1));
+    CHECK_FALSE(std::isfinite(kept.gradient_curve[1].m_out));
+    CHECK(added.mixed_filaments.front().ramp == preview.ramp);
+
+    // A bent segment keeps its tangent; the straight line of the direction is no custom curve.
+    orca::MixedFilament bent = mix;
+    bent.gradient_curve[0].m_out = -1.5;
+    const orca::PresetState edited = orca::edit_mixed_filament(2, bent);
+    REQUIRE(edited.mixed_filaments.size() == 1);
+    REQUIRE(edited.mixed_filaments.front().mix.gradient_curve.size() == 3);
+    CHECK(edited.mixed_filaments.front().mix.gradient_curve[0].m_out == Catch::Approx(-1.5));
+    orca::MixedFilament straight = mix;
+    straight.gradient_curve = {{0.0, 0.9}, {1.0, 0.1}};
+    const orca::PresetState linear = orca::edit_mixed_filament(2, straight);
+    REQUIRE(linear.mixed_filaments.size() == 1);
+    CHECK(linear.mixed_filaments.front().mix.gradient_curve.empty());
+
+    REQUIRE(orca::remove_filament(2).status == orca::SceneStatus::success);
+    REQUIRE(orca::remove_filament(1).status == orca::SceneStatus::success);
+}
+
+TEST_CASE("Decompose Color makes a colour of the project's filaments or of PLA Basic's base colours", "[Adapter][Presets][Mixed][Decompose]")
+{
+    require_engine();
+    // Catch runs the cases in random order: the case installs the printer it
+    // takes, as the setup wizard does, and starts from the one filament the
+    // others may have left more of, whose preset the filament choice sets.
+    const orca::PresetState installed = orca::apply_setup({"Bambu Lab A1"}, {"Bambu PLA Basic @BBL A1"});
+    INFO(installed.message);
+    REQUIRE(installed.status == orca::SceneStatus::success);
+    REQUIRE(orca::select_preset(orca::PresetChoice::printer, "Bambu Lab A1 0.4 nozzle").status == orca::SceneStatus::success);
+    for (std::size_t count = orca::describe_presets().selection.filaments.size(); count > 1; --count) {
+        REQUIRE(orca::remove_filament(std::int64_t(count) - 1).status == orca::SceneStatus::success);
+    }
+    REQUIRE(orca::select_preset(orca::PresetChoice::filament, "Bambu PLA Basic @BBL A1").status == orca::SceneStatus::success);
+    REQUIRE(orca::describe_presets().selection.filaments == std::vector<std::string>{"Bambu PLA Basic @BBL A1"});
+    REQUIRE(orca::set_filament_color(0, {"#808080"}, false).status == orca::SceneStatus::success);
+    REQUIRE(orca::add_filament("#FFFFFF", "Bambu PLA Basic @BBL A1").status == orca::SceneStatus::success);
+    REQUIRE(orca::add_filament("#000000", "Bambu PLA Basic @BBL A1").status == orca::SceneStatus::success);
+
+    // Sidebar::decompose_filament_color() of the grey filament.
+    const orca::ColorDecomposition grey = orca::decompose_color(0, "", "");
+    INFO(grey.message);
+    REQUIRE(grey.status == orca::SceneStatus::success);
+    CHECK(grey.target == "#808080");
+    CHECK(grey.source == 0);
+    CHECK(grey.filament_count == 3);
+    CHECK(grey.preferred_type == "PLA Basic");
+    CHECK(grey.types == std::vector<std::string>{"PLA Basic", "PLA Basic", "PLA Basic"});
+    CHECK(grey.official == std::vector<bool>{true, true, true});
+    REQUIRE(grey.results.size() == 3);
+
+    // The material list: white and black, the source left out.
+    const orca::ColorDecomposeResult& list = grey.results[0];
+    CHECK(list.mode == orca::ColorDecomposeMode::material_list);
+    REQUIRE(list.components.size() == 2);
+    int ratio_sum = 0;
+    for (const orca::DecomposeComponent& component : list.components) {
+        CHECK((component.filament == 2 || component.filament == 3));
+        ratio_sum += component.ratio;
+    }
+    CHECK(ratio_sum == 100);
+    REQUIRE(list.mixable);
+    CHECK(list.missing.empty());
+    CHECK(list.new_physical == 0);
+    CHECK(list.mix.components.size() == 2);
+
+    // CMYW: white is the project's white PLA Basic, every other base colour joins with Bambu PLA Basic.
+    const orca::ColorDecomposeResult& cmyw = grey.results[1];
+    CHECK(cmyw.mode == orca::ColorDecomposeMode::cmyw);
+    REQUIRE(cmyw.components.size() >= 2);
+    REQUIRE(cmyw.mixable);
+    std::size_t missing = 0;
+    for (std::size_t i = 0; i < cmyw.components.size(); ++i) {
+        const orca::DecomposeComponent& component = cmyw.components[i];
+        CHECK(component.base != orca::DecomposeBaseColor::none);
+        if (component.base == orca::DecomposeBaseColor::white) {
+            CHECK(cmyw.mix.components[i] == 2);
+            continue;
+        }
+        CHECK(cmyw.mix.components[i] == 0);
+        REQUIRE(missing < cmyw.missing.size());
+        const orca::DecomposeMissingComponent& added = cmyw.missing[missing++];
+        CHECK(added.component == i);
+        CHECK(added.base == component.base);
+        CHECK(added.preset == "Bambu PLA Basic @BBL A1");
+        CHECK(added.basic_type == "PLA Basic");
+        if (component.base == orca::DecomposeBaseColor::cyan) CHECK(added.color == "#0086D6");
+    }
+    CHECK(missing == cmyw.missing.size());
+    CHECK(cmyw.new_physical == missing);
+
+    // A target that is PLA Basic's cyan is cyan alone, which makes no mix (try_build_single_base_result()).
+    const orca::ColorDecomposition cyan = orca::decompose_color(-1, "#0086D6", "PLA Basic");
+    REQUIRE(cyan.status == orca::SceneStatus::success);
+    CHECK(cyan.source == -1);
+    REQUIRE(cyan.results.size() == 3);
+    REQUIRE(cyan.results[1].components.size() == 1);
+    CHECK(cyan.results[1].components[0].base == orca::DecomposeBaseColor::cyan);
+    CHECK(cyan.results[1].components[0].ratio == 100);
+    CHECK_FALSE(cyan.results[1].mixable);
+
+    // TextureImportDialog's one-click auto-mix: a recipe for a colour, none for what is not one.
+    const std::vector<orca::StandardRecipe> recipes = orca::standard_recipes({"#808080", "grey"}, orca::ColorDecomposeMode::rybw);
+    REQUIRE(recipes.size() == 2);
+    REQUIRE(recipes[0].valid);
+    CHECK(recipes[0].colors.size() >= 2);
+    CHECK(recipes[0].colors.size() == recipes[0].ratios.size());
+    CHECK(std::accumulate(recipes[0].ratios.begin(), recipes[0].ratios.end(), 0) == 100);
+    CHECK_FALSE(recipes[1].valid);
+
+    REQUIRE(orca::remove_filament(2).status == orca::SceneStatus::success);
+    REQUIRE(orca::remove_filament(1).status == orca::SceneStatus::success);
+}
+
 TEST_CASE("Texture displacement paints a layer onto the cube's top and bakes it into relief", "[Adapter][TextureDisplacement]")
 {
     require_engine();

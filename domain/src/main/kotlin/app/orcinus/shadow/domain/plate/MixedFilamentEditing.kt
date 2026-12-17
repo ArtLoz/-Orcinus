@@ -1,5 +1,7 @@
 package app.orcinus.shadow.domain.plate
 
+import app.orcinus.shadow.core.model.GradientCurve
+import app.orcinus.shadow.core.model.GradientPoint
 import app.orcinus.shadow.core.model.MixedFilament
 import app.orcinus.shadow.core.model.MixedFilamentRecommendation
 
@@ -115,15 +117,11 @@ object MixedFilamentEditing {
      */
     fun setDirection(mix: MixedFilament, direction: Int): MixedFilament {
         if (direction == mix.gradientDirection) return mix
-        val mirrored = mix.gradientCurve.map { point ->
-            point.copy(
-                y = 1.0 - point.y,
-                tangentIn = if (point.tangentIn.isFinite()) -point.tangentIn else point.tangentIn,
-                tangentOut = if (point.tangentOut.isFinite()) -point.tangentOut else point.tangentOut,
-            )
-        }
-        return mix.copy(gradientDirection = direction, gradientCurve = mirrored)
+        return mix.copy(gradientDirection = direction, gradientCurve = GradientCurve.reversed(mix.gradientCurve))
     }
+
+    /** on_gradient_curve_changed(): the curve editor's points become the mix's curve. */
+    fun setCurve(mix: MixedFilament, points: List<GradientPoint>): MixedFilament = mix.copy(gradientCurve = points)
 
     /** on_recommendation_clicked() and on_recommendation_clicked_triple(): the recommended blend replaces the components and ratios. */
     fun recommend(mix: MixedFilament, recommendation: MixedFilamentRecommendation): MixedFilament =

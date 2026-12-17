@@ -168,6 +168,128 @@ data class TextureMapping(
         }
 
     /**
+     * apply_auto_standard_mix(): each row whose colour has a recipe of PLA
+     * Basic base colours ([recipes], by row, from lookup_standard_recipe())
+     * prints with a mix of them, made of the PLA Basic filaments of those
+     * colours there are or new ones, and reusing a mix of the same components
+     * and ratios. [changed] tells whether a row took a mix (m_auto_mix_applied).
+     */
+    fun autoMixed(recipes: List<StandardRecipe?>): AutoMix {
+        var changed = false
+        val mixed = edit {
+            filamentsDropped = false
+            fun findOrAddBasePhysical(color: String): Int {
+                val normalized = normalizeColor(color)
+                entries.indexOfFirst { it.kind.physical && normalizeColor(it.color) == normalized && it.plaBasic }.takeIf { it >= 0 }?.let { return it }
+                val added = addVirtualFilament(normalized, defaultPreset)
+                if (added in entries.indices) entries[added] = entries[added].copy(type = PLA_BASIC_TYPE, name = DEFAULT_VIRTUAL_FILAMENT_NAME)
+                return added
+            }
+
+            fun findExistingMixed(components: List<Int>, ratios: List<Int>): Int = entries.indexOfFirst { entry ->
+                entry.kind.mixed && entry.mixedComponents == components.map { it + 1 } && entry.mixedRatios == ratios
+            }
+            for (row in matches.indices) {
+                val recipe = recipes.getOrNull(row) ?: continue
+                if (recipe.colors.size < 2) continue
+                val components = mutableListOf<Int>()
+                val ratios = mutableListOf<Int>()
+                for ((at, color) in recipe.colors.withIndex()) {
+                    val component = findOrAddBasePhysical(color)
+                    if (component < 0) {
+                        components.clear()
+                        break
+                    }
+                    components += component
+                    ratios += recipe.ratios.getOrElse(at) { 0 }
+                }
+                if (components.size < 2 || components.size != ratios.size) continue
+                var mix = findExistingMixed(components, ratios)
+                if (mix < 0) mix = addVirtualMixedFilament(recipe.matchedColor, components, ratios)
+                if (mix < 0) continue
+                matches[row] = matched(matches[row], mix)
+                changed = true
+            }
+            if (changed) compactUsedVirtualFilaments()
+        }
+        return AutoMix(mixed, changed)
+    }
+
+    /** apply_auto_standard_mix()'s result: the mapping, and whether a row took a mix. */
+    data class AutoMix(val mapping: TextureMapping, val changed: Boolean)
+
+    /**
+     * reset_auto_mix(): the rows let go of their mixes and the colours are
+     * matched again, as before the one-click mix, the rows keeping their order.
+     */
+    fun autoMixReset(clusterColors: List<String>, autoMerge: Boolean): TextureMapping =
+        edit {
+            for (index in matches.indices) {
+                val filament = matches[index].filament
+                if (filament in entries.indices && entries[filament].kind.mixed) matches[index] = matches[index].copy(filament = -1)
+            }
+            val previous = matches.toList()
+            doAutoMatch(clusterColors, autoMerge)
+            restoreCurrentMatchOrder(previous)
+            compactUsedVirtualFilaments()
+        }
+
+    /**
+     * set_missing_physical_calculator() of add_decomposed_mixed_filament(): the
+     * base colours of [result] no physical filament of the dialog is an
+     * official Bambu Lab basic one of; [official] tells it of the project's
+     * physical filaments, by their place.
+     */
+    fun decomposeNewPhysical(result: ColorDecomposeResult, official: List<Boolean>): Int =
+        result.components.count { component -> component.filament <= 0 && officialBasicOf(entries, component.color, official) < 0 }
+
+    /** The first physical filament of [color] whose preset is an official Bambu Lab basic one (texture_entry_official_basic()), -1 for none. */
+    private fun officialBasicOf(entries: List<TextureFilamentEntry>, color: String, official: List<Boolean>): Int {
+        val normalized = normalizeColor(color)
+        return entries.indexOfFirst { entry ->
+            entry.kind.physical && normalizeColor(entry.color) == normalized &&
+                when (entry.kind) {
+                    TextureFilamentKind.NEW_PHYSICAL -> entry.name.contains(ColorDecomposeDialogState.BAMBU_PRESET_PREFIX + PLA_BASIC_TYPE) ||
+                        entry.name.contains(ColorDecomposeDialogState.BAMBU_PRESET_PREFIX + PETG_BASIC_TYPE)
+                    else -> official.getOrElse(entry.projectIndex) { false }
+                }
+        }
+    }
+
+    /**
+     * add_decomposed_mixed_filament() after ColorDecomposeDialog's OK for the
+     * row [row]: the components that are project filaments stay them, a base
+     * colour takes an official basic filament of its colour or a new one, and
+     * the row prints with a new mix of them in [result]'s colour.
+     */
+    fun decomposed(row: Int, result: ColorDecomposeResult, official: List<Boolean>): TextureMapping =
+        edit {
+            if (row !in matches.indices) return@edit
+            val physical = entries.indices.filter { entries[it].kind == TextureFilamentKind.EXISTING_PHYSICAL }
+            if (physical.isEmpty()) return@edit
+            val components = mutableListOf<Int>()
+            val ratios = mutableListOf<Int>()
+            for (component in result.components) {
+                ratios += component.ratio
+                if (component.filament > 0) {
+                    components += physical.getOrNull(component.filament - 1) ?: return@edit
+                    continue
+                }
+                val hex = normalizeColor(component.color)
+                var existing = officialBasicOf(entries, hex, official)
+                if (existing < 0) {
+                    existing = addVirtualFilament(hex)
+                    if (existing < 0) return@edit
+                }
+                components += existing
+            }
+            if (components.size < 2 || components.size != ratios.size) return@edit
+            val mix = addVirtualMixedFilament(normalizeColor(result.matchedColor), components, ratios)
+            if (mix < 0) return@edit
+            matches[row] = matches[row].copy(filament = mix)
+        }
+
+    /**
      * on_ok_clicked(): the rows' matches with their differences, and only the
      * added filaments the rows use.
      */
@@ -222,6 +344,28 @@ data class TextureMapping(
                 color = normalizeColor(color),
                 name = DEFAULT_VIRTUAL_FILAMENT_NAME,
                 presetName = presetName.ifEmpty { defaultPreset },
+            )
+            return entries.lastIndex
+        }
+
+        /**
+         * add_virtual_mixed_filament(): a new mix of [components] (dialog
+         * indices of physical filaments) in [ratios], of [color], unless the
+         * limit is reached.
+         */
+        fun addVirtualMixedFilament(color: String, components: List<Int>, ratios: List<Int>): Int {
+            if (components.size < 2 || components.size != ratios.size) return -1
+            if (components.any { it !in entries.indices || !entries[it].kind.physical }) return -1
+            if (entries.size >= MAX_FILAMENTS) {
+                filamentsDropped = true
+                return -1
+            }
+            entries += TextureFilamentEntry(
+                kind = TextureFilamentKind.NEW_MIXED,
+                color = normalizeColor(color),
+                name = DEFAULT_VIRTUAL_FILAMENT_NAME,
+                mixedComponents = components.map { it + 1 },
+                mixedRatios = ratios,
             )
             return entries.lastIndex
         }
@@ -452,6 +596,13 @@ data class TextureMapping(
         /** DEFAULT_VIRTUAL_FILAMENT_NAME */
         const val DEFAULT_VIRTUAL_FILAMENT_NAME = "Bambu PLA Basic"
 
+        /** DEFAULT_VIRTUAL_FILAMENT_BASIC_TYPE and kDecomposePetgBasicType */
+        const val PLA_BASIC_TYPE = "PLA Basic"
+        const val PETG_BASIC_TYPE = "PETG Basic"
+
+        /** DEFAULT_VIRTUAL_FILAMENT_SHORT_TYPE */
+        const val PLA_SHORT_TYPE = "PLA"
+
         /** The dialog as it opens on [question]: the project's filaments. */
         fun opened(question: TextureImportQuestion): TextureMapping =
             TextureMapping(
@@ -467,6 +618,11 @@ data class TextureMapping(
         }
     }
 }
+
+/** texture_entry_is_pla_basic(): a PLA filament, or one of a Bambu PLA Basic preset. */
+val TextureFilamentEntry.plaBasic: Boolean
+    get() = type == TextureMapping.PLA_SHORT_TYPE || type == TextureMapping.PLA_BASIC_TYPE ||
+        name.contains(TextureMapping.PLA_BASIC_TYPE) || presetName.contains(TextureMapping.PLA_BASIC_TYPE)
 
 /** TextureImportState of the dialog. */
 enum class TextureImportPhase { IDLE, COMPUTING, READY, ERROR }
@@ -499,6 +655,9 @@ data class TextureImportDialogState(
     val appliedSmooth: Int = -1,
     /** "Auto-merge same filament" */
     val autoMerge: Boolean = true,
+    /** m_auto_mix_mode, the one-click auto-mix the button offers, and m_auto_mix_applied, which shows its reset. */
+    val autoMixMode: TextureAutoMixMode = TextureAutoMixMode.CMYW,
+    val autoMixApplied: Boolean = false,
     val clusterColors: List<String> = emptyList(),
     val paintedMesh: ScenePath? = null,
     val paintedColors: ScenePath? = null,

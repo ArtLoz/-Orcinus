@@ -2,11 +2,13 @@ package app.orcinus.shadow.core.ui.plate
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,6 +20,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -30,8 +35,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -46,8 +54,11 @@ import app.orcinus.shadow.core.designsystem.component.OrcaIconButton
 import app.orcinus.shadow.core.designsystem.component.OrcaSheet
 import app.orcinus.shadow.core.designsystem.component.OrcaSpinInput
 import app.orcinus.shadow.core.designsystem.theme.OrcaTheme
+import app.orcinus.shadow.core.model.ColorDecomposeResult
+import app.orcinus.shadow.core.model.ColorDecomposition
 import app.orcinus.shadow.core.model.ColorSelection
 import app.orcinus.shadow.core.model.OrcaText
+import app.orcinus.shadow.core.model.TextureAutoMixMode
 import app.orcinus.shadow.core.model.TextureFilamentEntry
 import app.orcinus.shadow.core.model.TextureFilamentKind
 import app.orcinus.shadow.core.model.TextureImportDialogState
@@ -78,6 +89,12 @@ class TextureImportActions(
     val skip: () -> Unit,
     val confirm: () -> Unit,
     val cancel: () -> Unit,
+    /** The auto-mix popup's choice (set_auto_mix_mode()), and the mapping's reset to before it (reset_auto_mix()). */
+    val autoMix: (TextureAutoMixMode) -> Unit = {},
+    val resetAutoMix: () -> Unit = {},
+    /** add_decomposed_mixed_filament(): ColorDecomposeDialog's results for the row's colour, and its OK. */
+    val decomposition: suspend (row: Int, preferredType: String) -> ColorDecomposition? = { _, _ -> null },
+    val decompose: (row: Int, result: ColorDecomposeResult, official: List<Boolean>) -> Unit = { _, _, _ -> },
 )
 
 /**
@@ -100,6 +117,7 @@ fun TextureImportDialog(
     val colors = OrcaTheme.colors
     var pickingRow by remember { mutableStateOf<Int?>(null) }
     var addingRow by remember { mutableStateOf<Int?>(null) }
+    var decomposingRow by remember { mutableStateOf<Int?>(null) }
     var resets by remember { mutableIntStateOf(0) }
     val computing = dialog.computing
     OrcaSheet(onDismissRequest = actions.cancel, dialogWidth = OrcaDialogWidth.Large, skipPartiallyExpanded = true) {
@@ -159,7 +177,26 @@ fun TextureImportDialog(
                 pickingRow = null
                 addingRow = row
             },
+            onDecompose = {
+                pickingRow = null
+                decomposingRow = row
+            },
             onDismiss = { pickingRow = null },
+        )
+    }
+    decomposingRow?.let { row ->
+        // add_decomposed_mixed_filament(): no source filament; the dialog's own
+        // filaments and its rule of which base colours it adds count for the limit.
+        ColorDecomposeDialog(
+            load = { type -> actions.decomposition(row, type) },
+            maxFilaments = TextureMapping.MAX_FILAMENTS,
+            filamentCount = dialog.mapping.entries.size,
+            newPhysical = { decomposition, result -> dialog.mapping.decomposeNewPhysical(result, decomposition.official) },
+            onConfirm = { decomposition, result ->
+                decomposingRow = null
+                actions.decompose(row, result, decomposition.official)
+            },
+            onDismiss = { decomposingRow = null },
         )
     }
     addingRow?.let { row ->
@@ -316,7 +353,21 @@ private fun SliderRow(value: Int, range: IntRange, enabled: Boolean, description
 private fun Mapping(dialog: TextureImportDialogState, actions: TextureImportActions, onPick: (Int) -> Unit) {
     val colors = OrcaTheme.colors
     val enabled = !dialog.computing
-    Text(orcaString("Filament Mapping"), color = colors.text, style = OrcaTheme.typography.head14)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(orcaString("Filament Mapping"), color = colors.text, style = OrcaTheme.typography.head14)
+        // m_btn_mix_reset, shown once a one-click mix was applied.
+        if (dialog.autoMixApplied) {
+            OrcaIconButton(
+                icon = DesignR.drawable.orca_revert_btn,
+                contentDescription = orcaString("Reset filament mapping to the state before one-click mixing"),
+                onClick = actions.resetAutoMix,
+                enabled = enabled,
+                modifier = Modifier.padding(start = 4.dp),
+            )
+        }
+        Spacer(Modifier.weight(1f))
+        AutoMixButton(dialog.autoMixMode, enabled, actions.autoMix)
+    }
     Row(verticalAlignment = Alignment.CenterVertically) {
         OrcaCheckBox(checked = dialog.autoMerge, onCheckedChange = actions.setAutoMerge, enabled = enabled)
         Text(
@@ -393,11 +444,58 @@ private fun FilamentLabel(mapping: TextureMapping, filament: Int, numbers: List<
 }
 
 /**
- * FilamentSelectPopup: the filaments by section, in the order of their
- * numbers, and "+ Add Material", which the filament limit disables.
+ * m_btn_auto_mix and AutoMixSelectPopup: the one-click auto-mix the button
+ * names, and its two modes, the current one checked; choosing one applies it.
  */
 @Composable
-private fun FilamentPicker(mapping: TextureMapping, onSelect: (Int) -> Unit, onAddMaterial: () -> Unit, onDismiss: () -> Unit) {
+private fun AutoMixButton(mode: TextureAutoMixMode, enabled: Boolean, onSelect: (TextureAutoMixMode) -> Unit) {
+    val colors = OrcaTheme.colors
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Row(
+            Modifier
+                .clip(OrcaTheme.shapes.control)
+                .border(1.dp, colors.border, OrcaTheme.shapes.control)
+                .clickable(enabled = enabled, role = Role.DropdownList, onClickLabel = orcaString("Choose the one-click auto-mix mode for texture color import")) { open = true }
+                .padding(horizontal = 8.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(orcaString(mode.msgid), color = if (enabled) colors.text else colors.textDisabled, style = OrcaTheme.typography.body13)
+            Icon(
+                painterResource(DesignR.drawable.orca_drop_down),
+                contentDescription = null,
+                tint = colors.textSide,
+                modifier = Modifier.padding(start = 4.dp).size(OrcaTheme.dimensions.iconSmall),
+            )
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = colors.window, shape = OrcaTheme.shapes.control) {
+            TextureAutoMixMode.entries.forEach { choice ->
+                DropdownMenuItem(
+                    text = { Text(orcaString(choice.msgid), color = colors.text, style = OrcaTheme.typography.body14) },
+                    onClick = {
+                        open = false
+                        onSelect(choice)
+                    },
+                    modifier = if (choice == mode) Modifier.background(colors.accentSelected) else Modifier,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * FilamentSelectPopup: the filaments by section, in the order of their
+ * numbers, then "Decompose Color" and "+ Add Material", which the filament
+ * limit disables.
+ */
+@Composable
+private fun FilamentPicker(
+    mapping: TextureMapping,
+    onSelect: (Int) -> Unit,
+    onAddMaterial: () -> Unit,
+    onDecompose: () -> Unit,
+    onDismiss: () -> Unit,
+) {
     val colors = OrcaTheme.colors
     val numbers = mapping.displayNumbers()
     OrcaSheet(onDismissRequest = onDismiss) {
@@ -424,6 +522,15 @@ private fun FilamentPicker(mapping: TextureMapping, onSelect: (Int) -> Unit, onA
                 }
             }
             val canAdd = mapping.canAddFilament
+            Text(
+                orcaString("Decompose Color"),
+                color = if (canAdd) colors.accent else colors.textDimmed,
+                style = OrcaTheme.typography.body14,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pointerInput(canAdd) { if (canAdd) detectTapGestures { onDecompose() } }
+                    .padding(vertical = 10.dp),
+            )
             Text(
                 orcaString("+ Add Material"),
                 color = if (canAdd) colors.accent else colors.textDimmed,

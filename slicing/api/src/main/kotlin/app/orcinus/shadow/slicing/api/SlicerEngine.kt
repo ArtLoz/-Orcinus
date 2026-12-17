@@ -7,6 +7,8 @@ import app.orcinus.shadow.core.model.BedShapeOutcome
 import app.orcinus.shadow.core.model.CalibrationParams
 import app.orcinus.shadow.core.model.CalibrationPrinterOutcome
 import app.orcinus.shadow.core.model.ClippingPlane
+import app.orcinus.shadow.core.model.ColorDecomposeMode
+import app.orcinus.shadow.core.model.ColorDecomposition
 import app.orcinus.shadow.core.model.ComparedPresets
 import app.orcinus.shadow.core.model.ConfigExportKind
 import app.orcinus.shadow.core.model.ConfigExportOptionsOutcome
@@ -99,6 +101,7 @@ import app.orcinus.shadow.core.model.SliceProgress
 import app.orcinus.shadow.core.model.SliceRequest
 import app.orcinus.shadow.core.model.SlicedPlates
 import app.orcinus.shadow.core.model.SlicingProfileSelection
+import app.orcinus.shadow.core.model.StandardRecipe
 import app.orcinus.shadow.core.model.StepMeshOptions
 import app.orcinus.shadow.core.model.TextureImportChoice
 import app.orcinus.shadow.core.model.TexturePaintingOutcome
@@ -1068,6 +1071,21 @@ interface PresetManager {
 
     /** MixedFilamentDialog's preview, OK state and recommendations for the mix; null when the engine cannot tell. */
     suspend fun previewMixedFilament(mix: MixedFilament): MixedFilamentPreview? = null
+
+    /**
+     * ColorDecomposeDialog of the filament at [slot] (Sidebar::decompose_filament_color()),
+     * or of [target] with no source filament ([slot] -1, TextureImportDialog's
+     * "Decompose Color"): the results of its modes for [preferredType], empty
+     * for the type the dialog opens with; null when the engine cannot tell.
+     */
+    suspend fun decomposeColor(slot: Int, target: String = "", preferredType: String = ""): ColorDecomposition? = null
+
+    /**
+     * TextureImportDialog::apply_auto_standard_mix(): lookup_standard_recipe()
+     * of each of [colors] in [mode] (CMYW or RYBW) for PLA Basic, null for a
+     * colour without one; null when the engine cannot tell.
+     */
+    suspend fun standardRecipes(colors: List<String>, mode: ColorDecomposeMode): List<StandardRecipe?>? = null
 
     /** ParamsDialog closing (Sidebar::finish_param_edit()): the filament tab edits no slot any more. */
     suspend fun finishFilamentEdit() {}

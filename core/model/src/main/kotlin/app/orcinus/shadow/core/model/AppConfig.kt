@@ -221,6 +221,9 @@ object AppConfigKeys {
     /** The "Edit Process Settings" tip of ObjectList::switch_to_object_process() turned off; empty while it shows. */
     const val DO_NOT_SHOW_OBJECT_PROCESS_TIPS = "do_not_show_object_process_tips"
 
+    /** confirm_create_decompose_missing_components()'s "Don't show again": "1" once the tip is turned off. */
+    const val NOT_SHOW_COLOR_DECOMPOSE_MISSING_COMPONENT_TIP = "not_show_color_decompose_missing_component_tip"
+
     /**
      * "Optimize filaments area height for...": the filament count up to which
      * the sidebar's filament list leaves out its counter (AppConfig's default "10").
@@ -325,6 +328,7 @@ object AppConfigKeys {
         SPEED_DIAL_RECENT_COUNT,
         DO_NOT_SHOW_MODIFIER_TIPS,
         DO_NOT_SHOW_OBJECT_PROCESS_TIPS,
+        NOT_SHOW_COLOR_DECOMPOSE_MISSING_COMPONENT_TIP,
         FILAMENTS_AREA_PREFERRED_COUNT,
         DEFAULT_PAGE,
         MAX_RECENT_COUNT,

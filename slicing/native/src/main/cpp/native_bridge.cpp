@@ -2947,6 +2947,130 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_previewMixedFilament
     return to_java(env, orcinus::orca::preview_mixed_filament(to_mixed_filament(env, mix)));
 }
 
+jbooleanArray to_java_bools(JNIEnv* env, const std::vector<bool>& values);
+
+namespace {
+
+// NativeColorDecomposeResult; the components and the missing ones as parallel arrays.
+jobject to_java(JNIEnv* env, const orcinus::orca::ColorDecomposeResult& result)
+{
+    std::vector<std::string> component_colors;
+    std::vector<int> component_ratios;
+    std::vector<int> component_filaments;
+    std::vector<int> component_bases;
+    for (const orcinus::orca::DecomposeComponent& component : result.components) {
+        component_colors.push_back(component.color);
+        component_ratios.push_back(component.ratio);
+        component_filaments.push_back(component.filament);
+        component_bases.push_back(static_cast<int>(component.base));
+    }
+    std::vector<int> missing_components;
+    std::vector<std::string> missing_colors;
+    std::vector<std::string> missing_presets;
+    std::vector<int> missing_bases;
+    std::vector<std::string> missing_types;
+    for (const orcinus::orca::DecomposeMissingComponent& missing : result.missing) {
+        missing_components.push_back(static_cast<int>(missing.component));
+        missing_colors.push_back(missing.color);
+        missing_presets.push_back(missing.preset);
+        missing_bases.push_back(static_cast<int>(missing.base));
+        missing_types.push_back(missing.basic_type);
+    }
+    const jclass result_class = env->FindClass("app/orcinus/shadow/slicing/nativebridge/NativeColorDecomposeResult");
+    const jmethodID constructor = env->GetMethodID(
+        result_class,
+        "<init>",
+        "(ILjava/lang/String;[Ljava/lang/String;[I[I[IIZLapp/orcinus/shadow/slicing/nativebridge/NativeMixedFilament;[I[Ljava/lang/String;[Ljava/lang/String;[I[Ljava/lang/String;)V"
+    );
+    return env->NewObject(
+        result_class,
+        constructor,
+        static_cast<jint>(result.mode),
+        to_java(env, result.matched_color),
+        to_java(env, component_colors),
+        to_java_ints(env, component_ratios),
+        to_java_ints(env, component_filaments),
+        to_java_ints(env, component_bases),
+        static_cast<jint>(result.new_physical),
+        result.mixable ? JNI_TRUE : JNI_FALSE,
+        to_java(env, result.mix),
+        to_java_ints(env, missing_components),
+        to_java(env, missing_colors),
+        to_java(env, missing_presets),
+        to_java_ints(env, missing_bases),
+        to_java(env, missing_types)
+    );
+}
+
+// NativeColorDecomposition
+jobject to_java(JNIEnv* env, const orcinus::orca::ColorDecomposition& dialog)
+{
+    const jobjectArray results = to_java_objects(
+        env, "app/orcinus/shadow/slicing/nativebridge/NativeColorDecomposeResult", dialog.results,
+        [](JNIEnv* result_env, const orcinus::orca::ColorDecomposeResult& result) { return to_java(result_env, result); });
+    const jclass dialog_class = env->FindClass("app/orcinus/shadow/slicing/nativebridge/NativeColorDecomposition");
+    const jmethodID constructor = env->GetMethodID(
+        dialog_class,
+        "<init>",
+        "(JLjava/lang/String;Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[ZIILjava/lang/String;"
+        "[Lapp/orcinus/shadow/slicing/nativebridge/NativeColorDecomposeResult;)V"
+    );
+    return env->NewObject(
+        dialog_class,
+        constructor,
+        static_cast<jlong>(dialog.status),
+        to_java(env, dialog.message),
+        to_java(env, dialog.target),
+        to_java(env, dialog.colors),
+        to_java(env, dialog.names),
+        to_java(env, dialog.types),
+        to_java_bools(env, dialog.official),
+        static_cast<jint>(dialog.source),
+        static_cast<jint>(dialog.filament_count),
+        to_java(env, dialog.preferred_type),
+        results
+    );
+}
+
+// NativeStandardRecipe
+jobject to_java(JNIEnv* env, const orcinus::orca::StandardRecipe& recipe)
+{
+    const jclass recipe_class = env->FindClass("app/orcinus/shadow/slicing/nativebridge/NativeStandardRecipe");
+    const jmethodID constructor = env->GetMethodID(recipe_class, "<init>", "(ZLjava/lang/String;[Ljava/lang/String;[I)V");
+    return env->NewObject(
+        recipe_class,
+        constructor,
+        recipe.valid ? JNI_TRUE : JNI_FALSE,
+        to_java(env, recipe.matched_color),
+        to_java(env, recipe.colors),
+        to_java_ints(env, recipe.ratios)
+    );
+}
+
+}  // namespace
+
+extern "C" JNIEXPORT jobject JNICALL
+Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_decomposeColor(
+    JNIEnv* env,
+    jobject /* this */,
+    jlong slot,
+    jstring target,
+    jstring preferred_type
+)
+{
+    return to_java(env, orcinus::orca::decompose_color(slot, to_utf8(env, target), to_utf8(env, preferred_type)));
+}
+
+extern "C" JNIEXPORT jobjectArray JNICALL
+Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_standardRecipes(JNIEnv* env, jobject /* this */, jobjectArray colors, jlong mode)
+{
+    const std::vector<orcinus::orca::StandardRecipe> recipes =
+        orcinus::orca::standard_recipes(to_strings(env, colors), static_cast<orcinus::orca::ColorDecomposeMode>(mode));
+    return to_java_objects(env, "app/orcinus/shadow/slicing/nativebridge/NativeStandardRecipe", recipes, [](JNIEnv* recipe_env, const orcinus::orca::StandardRecipe& recipe) {
+        return to_java(recipe_env, recipe);
+    });
+}
+
 extern "C" JNIEXPORT jobject JNICALL
 Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_printerConnection(JNIEnv* env, jobject /* this */)
 {

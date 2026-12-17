@@ -1921,6 +1921,105 @@ PresetState edit_mixed_filament(std::int64_t slot, const MixedFilament& mix);
 // The dialog's preview, OK state and recommendations for the mix.
 MixedFilamentPreview preview_mixed_filament(const MixedFilament& mix);
 
+// DecomposeMode of OrcaSlicer 2.5's ColorDecomposeDialog
+// (ColorDecomposeRecipeMode): a mix of the project's own filaments, or of the
+// standard CMYW or RYBW base colours.
+enum class ColorDecomposeMode : std::int64_t {
+    material_list = 0,
+    cmyw = 1,
+    rybw = 2,
+};
+
+// DecomposeBaseColor
+enum class DecomposeBaseColor : std::int64_t {
+    none = 0,
+    cyan = 1,
+    magenta = 2,
+    yellow = 3,
+    white = 4,
+    red = 5,
+    green = 6,
+    blue = 7,
+};
+
+// DecomposeComponent: its colour ("#RRGGBB"), its share in percent, the
+// physical filament it is (numbered from 1 among the physical filaments, -1
+// for a standard base colour) and that base colour.
+struct DecomposeComponent {
+    std::string color;
+    int ratio{50};
+    int filament{-1};
+    DecomposeBaseColor base{DecomposeBaseColor::none};
+};
+
+// DecomposeMissingComponent: a standard base colour the project has no
+// filament of, which Sidebar::decompose_filament_color() adds as a physical
+// filament: the component it becomes, its official colour, the preset it takes
+// (find_decompose_standard_preset_name(), empty for the default one), and the
+// colour and basic type ("PLA Basic") the question names it by.
+struct DecomposeMissingComponent {
+    std::size_t component{0};
+    std::string color;
+    std::string preset;
+    DecomposeBaseColor base{DecomposeBaseColor::none};
+    std::string basic_type;
+};
+
+// ColorDecomposeResult of a mode, and what the sidebar's OK makes of it:
+// new_physical is count_decompose_new_physical_filaments(), the filament limit
+// warning's count; mixable says whether prepare_decompose_mixed_result() makes
+// a mix of it, whose components are numbered from 1 among all filaments, 0 for
+// each one of missing.
+struct ColorDecomposeResult {
+    ColorDecomposeMode mode{ColorDecomposeMode::material_list};
+    std::string matched_color;
+    std::vector<DecomposeComponent> components;
+    std::size_t new_physical{0};
+    bool mixable{false};
+    MixedFilament mix;
+    std::vector<DecomposeMissingComponent> missing;
+};
+
+// What ColorDecomposeDialog shows for a target colour: the physical filaments
+// (Sidebar::collect_physical_filament_info()) with the types the dialog goes
+// by (filament_type_for_color_decompose()) and whether their preset is an
+// official Bambu Lab basic one; the source filament among them, -1 for none;
+// the number of filaments of the plate; the preferred type the results were
+// computed for; and the result of each mode (compute_decomposition()), in
+// ColorDecomposeMode's order.
+struct ColorDecomposition {
+    SceneStatus status{SceneStatus::engine_not_ready};
+    std::string message;
+    std::string target;
+    std::vector<std::string> colors;
+    std::vector<std::string> names;
+    std::vector<std::string> types;
+    std::vector<bool> official;
+    int source{-1};
+    std::size_t filament_count{0};
+    std::string preferred_type;
+    std::vector<ColorDecomposeResult> results;
+};
+
+// ColorDecomposeDialog of the filament at slot (Sidebar::decompose_filament_color()),
+// or of target with no source filament (slot -1, TextureImportDialog's
+// "Decompose Color"); target, when given, stands for the slot's colour. An
+// empty preferred_type is the one the dialog opens with.
+ColorDecomposition decompose_color(std::int64_t slot, const std::string& target, const std::string& preferred_type);
+
+// lookup_standard_recipe() of a colour for "PLA Basic", which
+// TextureImportDialog::apply_auto_standard_mix() makes a mix of: the colour the
+// recipe gives, and its base colours with their shares; invalid without one.
+struct StandardRecipe {
+    bool valid{false};
+    std::string matched_color;
+    std::vector<std::string> colors;
+    std::vector<int> ratios;
+};
+
+// The recipe of each of colors in mode (cmyw or rybw).
+std::vector<StandardRecipe> standard_recipes(const std::vector<std::string>& colors, ColorDecomposeMode mode);
+
 // The preset of the filament at index (PlaterPresetComboBox of that slot,
 // Plater::priv::on_select_preset()): the slot takes the preset's colour
 // (update_ams_color()); with several filaments the slot takes the preset

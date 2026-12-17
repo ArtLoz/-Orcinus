@@ -6,6 +6,7 @@ import app.orcinus.shadow.slicing.service.BedShapeParcel;
 import app.orcinus.shadow.slicing.service.BrimEarsParcel;
 import app.orcinus.shadow.slicing.service.CalibrationParcel;
 import app.orcinus.shadow.slicing.service.CalibrationPrinterParcel;
+import app.orcinus.shadow.slicing.service.ColorDecompositionParcel;
 import app.orcinus.shadow.slicing.service.ConfigExportOptionsParcel;
 import app.orcinus.shadow.slicing.service.ConfigTransferParcel;
 import app.orcinus.shadow.slicing.service.CreateFilamentOptionsParcel;
@@ -29,6 +30,7 @@ import app.orcinus.shadow.slicing.service.GcodeLoadParcel;
 import app.orcinus.shadow.slicing.service.GcodePlaceholderInfoParcel;
 import app.orcinus.shadow.slicing.service.GcodePlaceholdersParcel;
 import app.orcinus.shadow.slicing.service.IModelLoadProgress;
+import app.orcinus.shadow.slicing.service.StandardRecipeParcel;
 import app.orcinus.shadow.slicing.service.TextureDisplacementPreviewParcel;
 import app.orcinus.shadow.slicing.service.TextureDisplacementStateParcel;
 import app.orcinus.shadow.slicing.service.TextureImportParcel;
@@ -540,6 +542,10 @@ interface ISlicerService {
     PresetsParcel editMixedFilament(int slot, in MixedFilamentParcel mix);
     /** preview_mixed_filament(); null when the engine cannot tell. */
     @nullable MixedFilamentPreviewParcel previewMixedFilament(in MixedFilamentParcel mix);
+    /** decompose_color(); null when the engine cannot tell. */
+    @nullable ColorDecompositionParcel decomposeColor(int slot, String target, String preferredType);
+    /** standard_recipes(); null when the engine cannot tell. */
+    @nullable StandardRecipeParcel[] standardRecipes(in String[] colors, int mode);
     /** finish_filament_edit(): the filament tab edits no slot any more. */
     void finishFilamentEdit();
     /** take_config_corrupted(): OrcaSlicer.conf was made anew at start-up; true once. */

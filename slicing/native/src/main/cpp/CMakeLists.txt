@@ -11,6 +11,7 @@ add_library(orca_engine_adapter STATIC
     config_manipulation.cpp
     create_presets.cpp
     create_printer.cpp
+    color_decompose.cpp
     cut.cpp
     emboss.cpp
     measure.cpp

@@ -468,6 +468,10 @@ private fun Workspace(
                 skip = shell.texturePrompt::skip,
                 confirm = shell.texturePrompt::confirm,
                 cancel = shell.texturePrompt::cancel,
+                autoMix = shell.texturePrompt::autoMix,
+                resetAutoMix = shell.texturePrompt::resetAutoMix,
+                decomposition = shell.texturePrompt::decomposition,
+                decompose = shell.texturePrompt::decompose,
             ),
         ) { dialog, resets, modifier ->
             // TexturePreviewCanvas: the original mesh, or the painting in its or the filaments' colours.

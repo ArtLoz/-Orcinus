@@ -380,6 +380,47 @@ internal class NativeMixedFilamentPreview(
     @JvmField val recommendationNames: Array<String>,
 )
 
+/** Constructed by the native bridge; see ColorDecomposeResult in orca_engine_adapter.hpp. */
+internal class NativeColorDecomposeResult(
+    @JvmField val mode: Int,
+    @JvmField val matchedColor: String,
+    @JvmField val componentColors: Array<String>,
+    @JvmField val componentRatios: IntArray,
+    @JvmField val componentFilaments: IntArray,
+    @JvmField val componentBases: IntArray,
+    @JvmField val newPhysical: Int,
+    @JvmField val mixable: Boolean,
+    @JvmField val mix: NativeMixedFilament,
+    @JvmField val missingComponents: IntArray,
+    @JvmField val missingColors: Array<String>,
+    @JvmField val missingPresets: Array<String>,
+    @JvmField val missingBases: IntArray,
+    @JvmField val missingTypes: Array<String>,
+)
+
+/** Constructed by the native bridge; see ColorDecomposition in orca_engine_adapter.hpp. */
+internal class NativeColorDecomposition(
+    @JvmField val status: Long,
+    @JvmField val message: String,
+    @JvmField val target: String,
+    @JvmField val colors: Array<String>,
+    @JvmField val names: Array<String>,
+    @JvmField val types: Array<String>,
+    @JvmField val official: BooleanArray,
+    @JvmField val source: Int,
+    @JvmField val filamentCount: Int,
+    @JvmField val preferredType: String,
+    @JvmField val results: Array<NativeColorDecomposeResult>,
+)
+
+/** Constructed by the native bridge; see StandardRecipe in orca_engine_adapter.hpp. */
+internal class NativeStandardRecipe(
+    @JvmField val valid: Boolean,
+    @JvmField val matchedColor: String,
+    @JvmField val colors: Array<String>,
+    @JvmField val ratios: IntArray,
+)
+
 /** Constructed by the native bridge; see DirtyPreset in orca_engine_adapter.hpp. */
 internal class NativeDirtyPreset(
     @JvmField val kind: Long,
@@ -2778,6 +2819,12 @@ internal object NativeBindings {
 
     /** preview_mixed_filament() */
     external fun previewMixedFilament(mix: NativeMixedFilament): NativeMixedFilamentPreview
+
+    /** decompose_color(): ColorDecomposeDialog of the filament at slot, or of target with slot -1. */
+    external fun decomposeColor(slot: Long, target: String, preferredType: String): NativeColorDecomposition
+
+    /** standard_recipes(): lookup_standard_recipe() of each colour for PLA Basic. */
+    external fun standardRecipes(colors: Array<String>, mode: Long): Array<NativeStandardRecipe>
 
     /** finish_filament_edit(): ParamsDialog closing, Sidebar::finish_param_edit(). */
     external fun finishFilamentEdit()

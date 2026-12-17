@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -56,6 +57,8 @@ import app.orcinus.shadow.core.designsystem.component.OrcaMenuItem
 import app.orcinus.shadow.core.designsystem.component.OrcaOutlinedButton
 import app.orcinus.shadow.core.designsystem.component.OrcaSheet
 import app.orcinus.shadow.core.designsystem.theme.OrcaTheme
+import app.orcinus.shadow.core.model.ColorDecomposeResult
+import app.orcinus.shadow.core.model.GradientCurve
 import app.orcinus.shadow.core.model.MixedFilament
 import app.orcinus.shadow.core.model.MixedFilamentPreview
 import app.orcinus.shadow.core.model.MixedFilamentSlot
@@ -343,6 +346,13 @@ internal fun MixedFilamentDialog(
                         onSelect = { mix = MixedFilamentEditing.setDirection(mix, it) },
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    // The custom curve editor, between the direction and the per-part toggle.
+                    GradientCurveEditor(
+                        curve = GradientCurve.of(mix.gradientCurve, mix.gradientDirection),
+                        colorLow = componentColor(mix.components[0], physical, colorOf),
+                        colorHigh = componentColor(mix.components[1], physical, colorOf),
+                        onChange = { mix = MixedFilamentEditing.setCurve(mix, it) },
+                    )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         OrcaCheckBox(checked = mix.perPartGradient, onCheckedChange = { mix = MixedFilamentEditing.setPerPartGradient(mix, it) })
                         Text(orcaString("Enable per-part gradient effect"), color = colors.text, style = OrcaTheme.typography.body13, modifier = Modifier.padding(start = 8.dp))
@@ -396,6 +406,55 @@ internal fun MixedFilamentDialog(
             }
         }
     }
+}
+
+/** comp_colour(): a component's filament colour, #D9D9D9 while none is chosen. */
+private fun componentColor(component: Int, physical: Int, colorOf: (Int) -> Color): Color =
+    if (component in 1..physical) colorOf(component - 1) else Color(0xFFD9D9D9)
+
+/**
+ * confirm_create_decompose_missing_components(): the base colours the project
+ * lacks join it as physical filaments once OK goes on; "Don't show again"
+ * turns the question off.
+ */
+@Composable
+internal fun DecomposeMissingQuestion(result: ColorDecomposeResult, onAnswer: (ok: Boolean, dontShowAgain: Boolean) -> Unit) {
+    val colors = OrcaTheme.colors
+    val catalog = LocalOrcaCatalog.current
+    var dontShowAgain by remember { mutableStateOf(false) }
+    // TRN %1% is a color name such as "Cyan", %2% is a filament type such as "PLA Basic"
+    val names = result.missing.joinToString(catalog.translate(", ")) { missing ->
+        catalog.format(OrcaText("%1% %2%", listOf(catalog.translate(missing.base.msgid), missing.basicType), context = "Color and filament type"))
+    }
+    AlertDialog(
+        onDismissRequest = { onAnswer(false, false) },
+        title = { Text(orcaString("Tip"), style = OrcaTheme.typography.head16) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    orcaText(
+                        OrcaText(
+                            "The current filament list does not contain %s. A project filament required by the mixed filament will be created " +
+                                "automatically after decomposition.",
+                            listOf(names),
+                            msgidPlural = "The current filament list does not contain %s. Project filaments required by the mixed filament will be " +
+                                "created automatically after decomposition.",
+                            count = result.missing.size.toLong(),
+                        ),
+                    ),
+                    color = colors.text,
+                    style = OrcaTheme.typography.body14,
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OrcaCheckBox(checked = dontShowAgain, onCheckedChange = { dontShowAgain = it })
+                    Text(orcaString("Don't show again"), color = colors.text, style = OrcaTheme.typography.body13, modifier = Modifier.padding(start = 8.dp))
+                }
+            }
+        },
+        confirmButton = { OrcaButton(orcaString("OK"), onClick = { onAnswer(true, dontShowAgain) }) },
+        dismissButton = { OrcaButton(orcaString("Cancel"), onClick = { onAnswer(false, false) }, style = OrcaButtonStyle.Regular) },
+        containerColor = colors.window,
+    )
 }
 
 /**
@@ -481,4 +540,4 @@ private fun hexColor(value: String): Color? {
 }
 
 /** EnforcerBlockerType::ExtruderMax */
-private const val MAX_FILAMENTS = 64
+internal const val MAX_FILAMENTS = 64

@@ -22,6 +22,9 @@ import app.orcinus.shadow.core.model.CalibrationParams
 import app.orcinus.shadow.core.model.CalibrationPrinter
 import app.orcinus.shadow.core.model.CalibrationPrinterOutcome
 import app.orcinus.shadow.core.model.ClippingPlane
+import app.orcinus.shadow.core.model.ColorDecomposeMode
+import app.orcinus.shadow.core.model.ColorDecomposeResult
+import app.orcinus.shadow.core.model.ColorDecomposition
 import app.orcinus.shadow.core.model.ColorRgba
 import app.orcinus.shadow.core.model.ComparedPresets
 import app.orcinus.shadow.core.model.ConfigExportEntry
@@ -31,9 +34,13 @@ import app.orcinus.shadow.core.model.ConfigOverwriteAnswer
 import app.orcinus.shadow.core.model.ConfigTransferOutcome
 import app.orcinus.shadow.core.model.CopyClearance
 import app.orcinus.shadow.core.model.CopyIndex
+import app.orcinus.shadow.core.model.DecomposeBaseColor
+import app.orcinus.shadow.core.model.DecomposeComponent
+import app.orcinus.shadow.core.model.DecomposeMissingComponent
 import app.orcinus.shadow.core.model.ExtruderCopy
 import app.orcinus.shadow.core.model.ExtruderSyncOutcome
 import app.orcinus.shadow.core.model.PresetChangeAnswer
+import app.orcinus.shadow.core.model.StandardRecipe
 import app.orcinus.shadow.core.model.colorsOf
 import app.orcinus.shadow.core.model.exclusionVolumesOf
 import app.orcinus.shadow.core.model.CopyPlacement
@@ -2887,6 +2894,54 @@ class NativeSlicerEngine(context: Context) :
                 )
             },
         )
+    }
+
+    override suspend fun decomposeColor(slot: Int, target: String, preferredType: String): ColorDecomposition? = withContext(Dispatchers.IO) {
+        if (!status().ready) return@withContext null
+        val dialog = NativeBindings.decomposeColor(slot.toLong(), target, preferredType)
+        if (dialog.status != NativeSceneStatus.SUCCESS) return@withContext null
+        ColorDecomposition(
+            target = dialog.target,
+            colors = dialog.colors.toList(),
+            names = dialog.names.toList(),
+            types = dialog.types.toList(),
+            official = dialog.official.toList(),
+            source = dialog.source,
+            filamentCount = dialog.filamentCount,
+            preferredType = dialog.preferredType,
+            results = dialog.results.map { result ->
+                ColorDecomposeResult(
+                    mode = ColorDecomposeMode.entries.getOrElse(result.mode) { ColorDecomposeMode.MATERIAL_LIST },
+                    matchedColor = result.matchedColor,
+                    components = result.componentColors.indices.map { index ->
+                        DecomposeComponent(
+                            color = result.componentColors[index],
+                            ratio = result.componentRatios[index],
+                            filament = result.componentFilaments[index],
+                            base = DecomposeBaseColor.entries.getOrElse(result.componentBases[index]) { DecomposeBaseColor.NONE },
+                        )
+                    },
+                    newPhysical = result.newPhysical,
+                    mix = if (result.mixable) result.mix.toMix() else null,
+                    missing = result.missingComponents.indices.map { index ->
+                        DecomposeMissingComponent(
+                            component = result.missingComponents[index],
+                            color = result.missingColors[index],
+                            preset = result.missingPresets[index],
+                            base = DecomposeBaseColor.entries.getOrElse(result.missingBases[index]) { DecomposeBaseColor.NONE },
+                            basicType = result.missingTypes[index],
+                        )
+                    },
+                )
+            },
+        )
+    }
+
+    override suspend fun standardRecipes(colors: List<String>, mode: ColorDecomposeMode): List<StandardRecipe?>? = withContext(Dispatchers.IO) {
+        if (!status().ready) return@withContext null
+        NativeBindings.standardRecipes(colors.toTypedArray(), mode.ordinal.toLong()).map { recipe ->
+            if (recipe.valid) StandardRecipe(recipe.matchedColor, recipe.colors.toList(), recipe.ratios.toList()) else null
+        }
     }
 
     override suspend fun setFilamentColor(index: Int, colors: List<String>, gradient: Boolean): PresetsOutcome = whenReady(PresetsOutcome::Failure) {

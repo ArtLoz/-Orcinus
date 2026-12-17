@@ -105,6 +105,8 @@ import app.orcinus.shadow.core.model.CalibrationParams
 import app.orcinus.shadow.core.model.CalibrationPrinterOutcome
 import app.orcinus.shadow.core.model.CanvasPreferences
 import app.orcinus.shadow.core.model.CloudLoginOutcome
+import app.orcinus.shadow.core.model.ColorDecomposeResult
+import app.orcinus.shadow.core.model.ColorDecomposition
 import app.orcinus.shadow.core.model.ColorRgba
 import app.orcinus.shadow.core.model.ComparedPresets
 import app.orcinus.shadow.core.model.ConfigExportKind
@@ -199,6 +201,7 @@ import app.orcinus.shadow.core.ui.network.rememberLocalNetworkAccess
 import app.orcinus.shadow.core.ui.orca.orcaString
 import app.orcinus.shadow.core.ui.orca.orcaText
 import app.orcinus.shadow.core.ui.plate.CloneDialog
+import app.orcinus.shadow.core.ui.plate.ColorDecomposeDialog
 import app.orcinus.shadow.core.ui.plate.DailyTipsWindow
 import app.orcinus.shadow.core.ui.plate.MenuFilament
 import app.orcinus.shadow.core.ui.plate.NameErrorDialog
@@ -802,6 +805,19 @@ class SidebarViewModel(
     fun removeAllMixedFilaments() = plateFilaments.removeAllMixed()
 
     suspend fun previewMixedFilament(mix: MixedFilament): MixedFilamentPreview? = plateFilaments.preview(mix)
+
+    /** ColorDecomposeDialog of the filament at [slot], for [preferredType]. */
+    suspend fun colorDecomposition(slot: Int, preferredType: String): ColorDecomposition? = plateFilaments.decomposition(slot, preferredType)
+
+    /** Sidebar::decompose_filament_color() after the dialog's OK. */
+    fun decomposeColor(result: ColorDecomposeResult) = plateFilaments.decompose(result)
+
+    /** confirm_create_decompose_missing_components()'s "Don't show again", once ticked. */
+    fun decomposeTipOff(): Boolean = preferences[AppConfigKeys.NOT_SHOW_COLOR_DECOMPOSE_MISSING_COMPONENT_TIP] == "1"
+
+    fun turnDecomposeTipOff() {
+        viewModelScope.launch { preferences.set(AppConfigKeys.NOT_SHOW_COLOR_DECOMPOSE_MISSING_COMPONENT_TIP, "1") }
+    }
 
     /** WipingDialog: the flushing volumes of the plate and what the sheet writes back. */
     suspend fun describeFlushVolumes(): FlushVolumesOutcome = describeFlush()
@@ -1890,6 +1906,12 @@ internal class FilamentActions(
     val removeAllMixed: () -> Unit = {},
     /** The dialog's preview, OK state and recommendations. */
     val previewMixed: suspend (MixedFilament) -> MixedFilamentPreview? = { null },
+    /** "Decompose Color": ColorDecomposeDialog's results for a slot and a type, and its OK. */
+    val decomposition: suspend (slot: Int, preferredType: String) -> ColorDecomposition? = { _, _ -> null },
+    val decompose: (ColorDecomposeResult) -> Unit = {},
+    /** confirm_create_decompose_missing_components()'s "Don't show again": whether it is ticked, and ticking it. */
+    val decomposeTipOff: () -> Boolean = { false },
+    val turnDecomposeTipOff: () -> Unit = {},
 ) {
     companion object {
         val NONE = FilamentActions(add = {}, remove = {}, select = { _, _ -> }, setColor = { _, _, _ -> })
@@ -1899,7 +1921,8 @@ internal class FilamentActions(
 /**
  * The edit button of a slot with several materials and its menu
  * (MenuFactory::create_filament_action_menu()): "Edit", "Merge with" the other
- * slots, each by its preset's name and colour, and "Delete" last, apart.
+ * slots, each by its preset's name and colour, "Decompose Color" with two
+ * physical filaments or more, and "Delete" last, apart.
  */
 @Composable
 private fun FilamentSlotMenu(
@@ -1909,6 +1932,7 @@ private fun FilamentSlotMenu(
     enabled: Boolean,
     onEdit: () -> Unit,
     onMerge: (Int) -> Unit,
+    onDecompose: () -> Unit,
     onDelete: () -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
@@ -1938,6 +1962,10 @@ private fun FilamentSlotMenu(
                         )
                     }
                 }
+                OrcaMenuItem(orcaString("Decompose Color"), enabled = labels.size >= 2, onClick = {
+                    open = false
+                    onDecompose()
+                })
                 OrcaMenuItem(orcaString("Delete"), onClick = {
                     open = false
                     onDelete()
@@ -2444,6 +2472,10 @@ fun PlateSidebar(
             editMixed = viewModel::editMixedFilament,
             removeAllMixed = viewModel::removeAllMixedFilaments,
             previewMixed = viewModel::previewMixedFilament,
+            decomposition = viewModel::colorDecomposition,
+            decompose = viewModel::decomposeColor,
+            decomposeTipOff = viewModel::decomposeTipOff,
+            turnDecomposeTipOff = viewModel::turnDecomposeTipOff,
         ),
         settings = SettingsActions(
             request = viewModel::requestSettings,
@@ -2691,6 +2723,9 @@ internal fun PlateSidebarContent(
     // MixedFilamentDialog: a new mix (slot null) or the mix of a mixed slot.
     var mixedDialog by remember { mutableStateOf<Pair<Int?, MixedFilament>?>(null) }
     var removingAllMixed by remember { mutableStateOf(false) }
+    // ColorDecomposeDialog of a physical slot, then its question about the base colours the project lacks.
+    var decomposingSlot by remember { mutableStateOf<Int?>(null) }
+    var decomposeQuestion by remember { mutableStateOf<ColorDecomposeResult?>(null) }
     // The combo boxes the preset lists drop down from on a large window.
     val printerAnchor = rememberOrcaPickerAnchor()
     val processAnchor = rememberOrcaPickerAnchor()
@@ -2991,6 +3026,7 @@ internal fun PlateSidebarContent(
                             enabled = enabled,
                             onEdit = edit,
                             onMerge = { into -> filaments.merge(index, into) },
+                            onDecompose = { decomposingSlot = index },
                             onDelete = {
                                 revealFilaments = true
                                 filaments.remove(index)
@@ -3283,6 +3319,30 @@ internal fun PlateSidebarContent(
                 onDismiss = { mixedDialog = null },
             )
         }
+    }
+    decomposingSlot?.let { slot ->
+        ColorDecomposeDialog(
+            load = { type -> filaments.decomposition(slot, type) },
+            maxFilaments = MAX_FILAMENTS,
+            onConfirm = { _, result ->
+                decomposingSlot = null
+                // prepare_decompose_mixed_result(), then confirm_create_decompose_missing_components().
+                if (result.mix != null) {
+                    if (result.missing.isEmpty() || filaments.decomposeTipOff()) filaments.decompose(result) else decomposeQuestion = result
+                }
+            },
+            onDismiss = { decomposingSlot = null },
+        )
+    }
+    decomposeQuestion?.let { result ->
+        DecomposeMissingQuestion(
+            result = result,
+            onAnswer = { ok, dontShowAgain ->
+                decomposeQuestion = null
+                if (ok && dontShowAgain) filaments.turnDecomposeTipOff()
+                if (ok) filaments.decompose(result)
+            },
+        )
     }
     if (removingAllMixed) {
         // Sidebar::remove_all_mixed_filaments(): painting of a mixed filament falls back to a plain one.

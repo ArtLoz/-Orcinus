@@ -10,6 +10,8 @@ import app.orcinus.shadow.core.model.BonjourReply
 import app.orcinus.shadow.core.model.BuildVolumeFit
 import app.orcinus.shadow.core.model.BuiltInModel
 import app.orcinus.shadow.core.model.CloudLoginOutcome
+import app.orcinus.shadow.core.model.ColorDecomposeResult
+import app.orcinus.shadow.core.model.ColorDecomposition
 import app.orcinus.shadow.core.model.ConfigExportKind
 import app.orcinus.shadow.core.model.ConfigExportOptionsOutcome
 import app.orcinus.shadow.core.model.ConfigOverwriteAnswer
@@ -503,6 +505,34 @@ class PlateFilamentsUseCase(
 
     /** MixedFilamentDialog's preview, OK state and recommendations; null when the engine cannot tell. */
     suspend fun preview(mix: MixedFilament): MixedFilamentPreview? = presetManager.previewMixedFilament(mix)
+
+    /**
+     * ColorDecomposeDialog of the filament at [slot] (Sidebar::decompose_filament_color()),
+     * its results for [preferredType], empty for the type it opens with; null when the engine cannot tell.
+     */
+    suspend fun decomposition(slot: Int, preferredType: String = ""): ColorDecomposition? =
+        presetManager.decomposeColor(slot, preferredType = preferredType)
+
+    /**
+     * Sidebar::decompose_filament_color() after the dialog's OK and the question about the
+     * base colours the project lacks: each of them joins as the last physical filament
+     * (add_custom_filament() with its official colour and preset) and becomes its component
+     * of the mix, which then joins (create_mixed_filament_from_result()). A result that
+     * makes no mix changes nothing. set_created_standard_component_metadata() is left out:
+     * neither filament_id nor filament_type is a project option, so it writes nothing.
+     */
+    fun decompose(result: ColorDecomposeResult) {
+        val mix = result.mix ?: return
+        val state = repository.state.value
+        val presets = state.presets ?: return
+        // combos_filament.size(): the physical filaments before the first one is added.
+        val physical = if (presets.mixedFilaments.isEmpty()) state.profiles?.allFilaments?.size ?: return else presets.physicalFilaments
+        val components = mix.components.toMutableList()
+        result.missing.forEachIndexed { order, missing ->
+            if (missing.component in components.indices) components[missing.component] = physical + order + 1
+        }
+        launchChanges(result.missing.map { addition(it.color, it.preset.ifEmpty { null }) } + mixedAddition(mix.copy(components = components)))
+    }
 
     /**
      * Sidebar::delete_filament(): the filament at [index] leaves, and

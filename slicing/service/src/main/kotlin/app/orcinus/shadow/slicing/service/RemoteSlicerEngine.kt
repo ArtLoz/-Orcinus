@@ -18,6 +18,8 @@ import app.orcinus.shadow.core.model.BrimPoint
 import app.orcinus.shadow.core.model.CalibrationParams
 import app.orcinus.shadow.core.model.CalibrationPrinterOutcome
 import app.orcinus.shadow.core.model.ClippingPlane
+import app.orcinus.shadow.core.model.ColorDecomposeMode
+import app.orcinus.shadow.core.model.ColorDecomposition
 import app.orcinus.shadow.core.model.ComparedPresets
 import app.orcinus.shadow.core.model.ConfigExportKind
 import app.orcinus.shadow.core.model.ConfigExportOptionsOutcome
@@ -132,6 +134,7 @@ import app.orcinus.shadow.core.model.SliceRequest
 import app.orcinus.shadow.core.model.SliceStage
 import app.orcinus.shadow.core.model.SlicedPlates
 import app.orcinus.shadow.core.model.SlicingProfileSelection
+import app.orcinus.shadow.core.model.StandardRecipe
 import app.orcinus.shadow.core.model.StepMeshOptions
 import app.orcinus.shadow.core.model.SvgFileEdit
 import app.orcinus.shadow.core.model.SvgPreviewOutcome
@@ -1594,6 +1597,12 @@ class RemoteSlicerEngine(
 
     override suspend fun previewMixedFilament(mix: MixedFilament): MixedFilamentPreview? =
         remote({ null }) { previewMixedFilament(mix.toParcel())?.toPreview() }
+
+    override suspend fun decomposeColor(slot: Int, target: String, preferredType: String): ColorDecomposition? =
+        remote({ null }) { decomposeColor(slot, target, preferredType)?.toDecomposition() }
+
+    override suspend fun standardRecipes(colors: List<String>, mode: ColorDecomposeMode): List<StandardRecipe?>? =
+        remote({ null }) { standardRecipes(colors.toTypedArray(), mode.ordinal)?.map { it.toRecipe() } }
 
     override suspend fun printerConnection(): PrinterConnectionOutcome =
         remote(PrinterConnectionOutcome::Failure) { printerConnection().toPrinterConnectionOutcome() }
