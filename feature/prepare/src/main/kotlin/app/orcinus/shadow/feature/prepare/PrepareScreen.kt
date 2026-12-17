@@ -792,6 +792,12 @@ internal fun PrepareRoute(
             commitAdjust = viewModel::commitTextureAdjust,
             closeAdjust = viewModel::closeTextureAdjust,
             saveAdjust = viewModel::saveTextureAdjust,
+            moveTo = viewModel::moveTextureLayerTo,
+            setAutoUpdate = viewModel::setTextureAutoUpdate,
+            toggleWireframe = viewModel::toggleTextureWireframe,
+            toggleAdjustPlacement = viewModel::toggleTextureAdjust,
+            adjustPlacement = viewModel::adjustTexture,
+            endStroke = viewModel::endTextureStroke,
         ),
         brimEarsActions = BrimEarsActions(
             toggle = viewModel::toggleBrimEars,
@@ -1098,6 +1104,10 @@ internal fun PrepareScreen(
                 },
                 onPaintSection = paintingActions.sectionPlane,
                 onPaint = paintingActions.paint,
+                // The texture tool's view follows a stroke once it ends, and its "Adjust placement" handle.
+                onPaintEnd = textureActions.endStroke,
+                textureAdjust = state.textureAdjust,
+                onTextureAdjust = textureActions.adjustPlacement,
                 cut = state.cut?.let { mode ->
                     mode.plane?.let { plane ->
                         CutView(

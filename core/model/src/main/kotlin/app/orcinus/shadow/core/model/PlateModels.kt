@@ -327,6 +327,12 @@ data class PaintedMesh(
      * view places as it places the part.
      */
     val volume: Int = 0,
+    /**
+     * The colour drawn, "#RRGGBB", when it is no filament's: the texture
+     * tool's preview of a mix the plate has no slot for yet; null for the
+     * state's own.
+     */
+    val color: String? = null,
 )
 
 /**

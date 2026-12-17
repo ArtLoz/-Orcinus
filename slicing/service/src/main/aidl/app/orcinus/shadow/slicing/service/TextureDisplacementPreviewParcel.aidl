@@ -11,4 +11,8 @@ parcelable TextureDisplacementPreviewParcel {
     @nullable int[] volumes;
     int triangles = -1;
     @nullable String image;
+    /** TexturePreviewColor: the mesh files, volumes and colours of the colour runs. */
+    @nullable String[] colorMeshes;
+    @nullable int[] colorVolumes;
+    @nullable String[] colorValues;
 }

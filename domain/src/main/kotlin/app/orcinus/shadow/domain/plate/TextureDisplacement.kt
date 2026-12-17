@@ -37,6 +37,8 @@ class TextureDisplacementUseCase(
     private val sceneFiles: SceneFiles,
     private val repository: PlateRepository,
     private val importModel: ImportModelUseCase? = null,
+    /** Sidebar::ensure_mixed_filament(): the mixes a colouring bake prints in join the plate's filaments. */
+    private val filaments: ImportedFilaments? = null,
 ) {
     /** The stack of the object [mesh] names. */
     suspend fun state(mesh: ScenePath): TextureDisplacementOutcome {
@@ -89,6 +91,9 @@ class TextureDisplacementUseCase(
      * ("Bake texture displacement"); answers the mesh of the object afterwards,
      * null when nothing changed. The notices it left are shown. Pro mode's
      * Remesh, Subdivide and Smooth [job]s replace its meshes the same way.
+     * The mixes the bake's colours print in join the plate's filaments first
+     * (TextureDisplacementBakeJob's ensure_mixed_filament(), done before
+     * anything names them), as the object's paint names their slots.
      */
     suspend fun bake(mesh: ScenePath, progress: (Int) -> Unit = {}, job: TextureJob = TextureJob.Bake()): ScenePath? {
         val state = repository.state.value
@@ -98,6 +103,13 @@ class TextureDisplacementUseCase(
         val prefix = sceneFiles.newImportPrefix()
         val outcome = editor.bakeTextureDisplacement(state.objects.map { it.placed() }, index, profiles, prefix, progress, job)
         if (outcome !is ModelLoadOutcome.Success || outcome.objects.isEmpty()) sceneFiles.deleteImport(prefix)
+        val mixes = (outcome as? ModelLoadOutcome.Success)?.mixedFilaments.orEmpty()
+        if (mixes.isNotEmpty() && filaments?.add(emptyList(), mixes) != true) {
+            // A mix with no slot prints in no filament at all: the bake is not kept.
+            sceneFiles.deleteImport(prefix)
+            repository.update { it.copy(problem = PlateProblem(PlateProblemKind.PLACEMENT_FAILED, "The mixed filaments of the texture's colors could not be added")) }
+            return null
+        }
         var baked: ScenePath? = null
         repository.update { current ->
             val informed = current.copy(plateNotices = current.plateNotices + outcome.notices)

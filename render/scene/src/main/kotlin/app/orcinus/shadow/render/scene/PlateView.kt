@@ -110,6 +110,7 @@ import app.orcinus.shadow.core.model.WipeTower
 import app.orcinus.shadow.core.model.beltPurgeTowerObject
 import app.orcinus.shadow.core.model.extruderNumber
 import app.orcinus.shadow.core.model.mesh
+import app.orcinus.shadow.core.model.parseFilamentColor
 import app.orcinus.shadow.core.model.rotationPart
 import app.orcinus.shadow.core.model.scalingFactor
 import app.orcinus.shadow.render.scene.math.Affine3
@@ -195,6 +196,17 @@ fun PlateView(
      * first touch of a stroke.
      */
     onPaint: (rays: List<PaintRay>, starts: Boolean) -> Unit = { _, _ -> },
+    /** The finger that painted let go: the stroke ended. */
+    onPaintEnd: () -> Unit = {},
+    /**
+     * The texture displacement tool's "Adjust placement" while it is on: its
+     * handle is drawn on the model, a finger on it moves the texture and two
+     * fingers on it scale and turn it; elsewhere the finger turns the camera
+     * and paints nothing. Null while it is off.
+     */
+    textureAdjust: TextureAdjustView? = null,
+    /** The placement the handle left the texture in. */
+    onTextureAdjust: (TextureAdjustTouch) -> Unit = {},
     /** The cut gizmo open on a copy: the view shows that copy alone, cut by the plane with its grabbers. */
     cut: CutView? = null,
     /** The plane a grabber moved or turned it to; [finished] once the finger let go. */
@@ -613,7 +625,8 @@ fun PlateView(
                         // the paint of the open painting tool of another kind.
                         val painted = plateObject.paintedMeshes.mapNotNull { mesh ->
                             val paint = when (mesh.kind) {
-                                PaintKind.COLOR -> filamentColors.getOrNull(mesh.state - 1) ?: color
+                                // A colour of its own: the texture tool's preview of a mix no slot has yet.
+                                PaintKind.COLOR -> mesh.color?.let(::parseFilamentColor) ?: filamentColors.getOrNull(mesh.state - 1) ?: color
                                 PaintKind.TEXTURE_DISPLACEMENT -> GizmoColors.TEXTURE_DISPLACEMENT
                                 else -> if (mesh.state == PaintState.BLOCKER) GizmoColors.BLOCKERS else GizmoColors.ENFORCERS
                             }
@@ -824,6 +837,9 @@ fun PlateView(
                     starts,
                 )
             }
+            controller.onPaintEnd = onPaintEnd
+            controller.onTextureAdjust = onTextureAdjust
+            controller.setTextureAdjust(textureAdjust)
             controller.onCutPlane = { plane, finished -> onCutPlane(Transform3(plane.elements().toList()), finished) }
             controller.onFlipCutPlane = onFlipCutPlane
             controller.onCutConnector = onCutConnector
@@ -1316,7 +1332,8 @@ private suspend fun PointerInputScope.detectPlateGestures(
             val common = current.keys.intersect(positions.keys)
             if (pressed.size >= 2 && !multiTouch) {
                 multiTouch = true
-                controller.endMove(cancelled = true)
+                // The texture's handle keeps its drag: two fingers scale and turn it.
+                if (!controller.adjustsTexture) controller.endMove(cancelled = true)
                 if (rectangle) {
                     rectangle = false
                     controller.cancelRectangle()
@@ -1354,6 +1371,14 @@ private suspend fun PointerInputScope.detectPlateGestures(
                 val centroidAfter = (after[0] + after[1]) / 2f
                 val spanBefore = (before[0] - before[1]).getDistance()
                 val spanAfter = (after[0] - after[1]).getDistance()
+                if (controller.adjustsTexture) {
+                    if (spanBefore > 0f && spanAfter > 0f) controller.pinchTexture(spanAfter.toDouble() / spanBefore, twistAngle(before[1] - before[0], after[1] - after[0]))
+                    dragging = true
+                    event.changes.forEach(PointerInputChange::consume)
+                    positions = current
+                    if (pressed.isEmpty()) break
+                    continue
+                }
                 controller.pan(centroidAfter.x - centroidBefore.x, centroidAfter.y - centroidBefore.y)
                 if (spanBefore > 0f && spanAfter > 0f) controller.zoom(spanAfter / spanBefore, centroidAfter.x, centroidAfter.y)
                 val turn = twistAngle(before[1] - before[0], after[1] - after[0])
@@ -1652,6 +1677,51 @@ internal class PlateViewController(private val surface: GLSurfaceView, private v
     private var measureRadius = 0.0
     private val measureDimensionsState = MutableStateFlow<MeasureDimensions?>(null)
     val measureDimensions: StateFlow<MeasureDimensions?> = measureDimensionsState.asStateFlow()
+
+    /** GLGizmoTextureDisplacement's "Adjust placement" handle, and the drag of it. */
+    private var textureAdjust: TextureAdjustView? = null
+    private var textureAdjustDrag: TextureAdjustDrag? = null
+    var onTextureAdjust: (TextureAdjustTouch) -> Unit = {}
+    var onPaintEnd: () -> Unit = {}
+
+    /** A finger pressed the texture's handle, which two fingers then pinch and twist. */
+    val adjustsTexture: Boolean get() = textureAdjustDrag != null
+
+    /** "Adjust placement" turns on, off, or the layer's placement changed. */
+    fun setTextureAdjust(view: TextureAdjustView?) {
+        if (textureAdjust == view) return
+        textureAdjust = view
+        if (view == null) textureAdjustDrag = null
+        invalidate()
+    }
+
+    /**
+     * on_mouse_adjust_texture()'s LeftDown: a press on an arrow or the panel
+     * grabs it, from the offset and the planar point under the finger then;
+     * elsewhere the finger turns the camera, as the gizmo leaves it the mouse.
+     */
+    private fun pressTextureAdjust(view: TextureAdjustView, x: Float, y: Float, grabberRadius: Float): Boolean {
+        val handle = TextureAdjustGizmo.pick(view, x.toDouble(), y.toDouble(), grabberRadius.toDouble()) { camera.project(it) } ?: return false
+        val start = camera.mouseRay(x.toDouble(), y.toDouble())?.let { TextureAdjustGizmo.planarAt(view, it) }
+        textureAdjustDrag = TextureAdjustDrag(
+            handle,
+            view.offsetU,
+            view.offsetV,
+            start,
+            TextureAdjustTouch(view.offsetU, view.offsetV, view.tileSize, view.rotation, finished = false),
+        )
+        invalidate()
+        return true
+    }
+
+    /** Two fingers on the texture's handle: [factor] apart and turned by [turn] radians on the screen. */
+    fun pinchTexture(factor: Double, turn: Double) {
+        val held = textureAdjustDrag ?: return
+        held.pinched = true
+        held.moved = true
+        held.touch = TextureAdjustGizmo.pinched(held.touch, factor, turn)
+        onTextureAdjust(held.touch)
+    }
 
     /** GLGizmoBrimEars open on the copy at [brimEarsIndex]. */
     private var brimEars: BrimEarsView? = null
@@ -2001,7 +2071,7 @@ internal class PlateViewController(private val surface: GLSurfaceView, private v
      * Whether a finger holds an object or a grabber it can move, or paints a
      * stroke that follows it, instead of orbiting the camera.
      */
-    val moving: Boolean get() = drag != null || paintingStroke || measureRay != null || brimRay != null
+    val moving: Boolean get() = drag != null || paintingStroke || measureRay != null || brimRay != null || textureAdjustDrag != null
 
     /** Whether a finger holds an object it has not moved yet, which a long press turns into its context menu. */
     val holdsObject: Boolean
@@ -2904,6 +2974,8 @@ internal class PlateViewController(private val surface: GLSurfaceView, private v
             onBrimEars(BrimEarsTouch.Explore(ray.a.toVector(), (ray.b - ray.a).toVector()))
             return true
         }
+        // GLGizmoTextureDisplacement::on_mouse() with "Adjust placement" on: the handle, never a stroke.
+        textureAdjust?.let { view -> return pressTextureAdjust(view, x, y, grabberRadius) }
         if (painting) {
             // GLGizmoPainterBase::gizmo_event(): a press on the painted object
             // starts a stroke there, and the engine finds the triangle under
@@ -3020,6 +3092,17 @@ internal class PlateViewController(private val surface: GLSurfaceView, private v
      * in the plane of the screen when the camera looks along the plate.
      */
     fun moveTo(x: Float, y: Float) {
+        textureAdjustDrag?.let { held ->
+            // on_mouse_adjust_texture()'s Dragging: the offset from the planar delta since the press.
+            val view = textureAdjust ?: return
+            if (held.pinched) return
+            val planar = camera.mouseRay(x.toDouble(), y.toDouble())?.let { TextureAdjustGizmo.planarAt(view, it) } ?: return
+            val (offsetU, offsetV) = TextureAdjustGizmo.offsetFor(view, held, planar)
+            held.moved = true
+            held.touch = held.touch.copy(offsetU = offsetU, offsetV = offsetV)
+            onTextureAdjust(held.touch)
+            return
+        }
         if (brimRay != null) {
             camera.mouseRay(x.toDouble(), y.toDouble())?.let { ray ->
                 brimRay = ray
@@ -3248,10 +3331,18 @@ internal class PlateViewController(private val surface: GLSurfaceView, private v
             onMeasure(if (cancelled) MeasureTouch.Leave else measureTouch(ray, select = true))
             return
         }
+        textureAdjustDrag?.let { held ->
+            // LeftUp: the placement is kept, and the view rebuilt from it.
+            textureAdjustDrag = null
+            if (held.moved) onTextureAdjust(held.touch.copy(finished = true))
+            invalidate()
+            return
+        }
         if (paintingStroke) {
             paintingStroke = false
             clearPaintCursor()
             invalidate()
+            onPaintEnd()
             return
         }
         val drag = drag ?: return
@@ -4876,6 +4967,7 @@ internal class PlateViewController(private val surface: GLSurfaceView, private v
     private fun gizmoFrame(): GizmoFrame? {
         measure?.let { open -> return measureFrame(open, pixel(), measureMeshes) }
         brimEars?.let { open -> return brimEarsFrame(open) }
+        textureAdjust?.let { view -> return TextureAdjustGizmo.frame(view, textureAdjustDrag?.handle, density) }
         cutGizmo()?.let { gizmo ->
             val open = cut ?: return null
             val dragging = drag as? CutDrag

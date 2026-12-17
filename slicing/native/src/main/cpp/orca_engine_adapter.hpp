@@ -2544,6 +2544,12 @@ struct TextureLayerSettings {
     // view_project_projective: placed by the projection frame; set false it
     // goes back to the axes (the frame's "Clear").
     bool view_projective{false};
+    // color_enabled: the layer prints the painted area in its image's colours
+    // ("Colors").
+    bool color{false};
+    // offset: where the texture lies, in uv, as "Adjust placement" drags it.
+    double offset_u{0.0};
+    double offset_v{0.0};
 };
 
 // TextureDisplacementOptions of the stack, as the panel shows and edits
@@ -2559,6 +2565,11 @@ struct TextureStackOptions {
     bool pipeline_v2{true};
     int panel_mode{0};
     int active_slot{0};
+    // The colours of the colouring layers: "Mix filaments" (color_mix_enabled),
+    // "Mixed colors" (color_mix_count) and "Denoise" (color_despeckle).
+    bool color_mix{true};
+    int color_mix_count{8};
+    int color_despeckle{2};
 };
 
 // A texture layer as the tool shows it: its settings, its height map written
@@ -2569,6 +2580,13 @@ struct TextureLayerState {
     std::string image;
     bool painted{false};
     bool has_color{false};
+    // "Adjust placement"'s anchor in the first model part's own coordinates
+    // (update_adjust_anchor()): the plane a drag is measured against
+    // (adjust_plane_point()), the patch's u and v axes (adjust_tangent_basis())
+    // and its normal, three values each; empty when nothing is painted.
+    std::vector<double> anchor;
+    // layer_texture_aspect(): the image's width over its height.
+    double aspect{1.0};
 };
 
 // The texture displacement of an object (GLGizmoTextureDisplacement): the
@@ -2599,6 +2617,17 @@ struct TextureDisplacementState {
     double painted_area_mm2{0.0};
     bool has_model_uv{false};
     std::vector<SettingsDialog> notices;
+    // any_layer_colors(): some layer colours what it paints.
+    bool colors{false};
+    // The colour card's "%1% printable colors %2%" (cached_palette()) and the
+    // most "Mixed colors" there are slots for.
+    int printable_colors{0};
+    int color_filaments{0};
+    int max_mixes{1};
+    // The volume of the first model part (ModelObject::volumes), and the half
+    // size of "Adjust placement"'s panel there (bbox_size * 0.04 + 1).
+    int owner_volume{0};
+    double handle_half{1.0};
 };
 
 // What an edit of the layer stack does, as the gizmo's controls do it:
@@ -2621,6 +2650,9 @@ enum class TextureLayerEditKind : std::int64_t {
     select_whole_model = 7,
     project_view = 8,
     adjust_image = 9,
+    // move_texture_layer(): the layer at slot dragged to the place other_slot
+    // names in the stack's order, those between shifting over by one.
+    move = 10,
 };
 
 // TextureAdjustments of the image-adjustment panel: brightness and contrast
@@ -2709,6 +2741,18 @@ struct TextureJob {
     int subdiv_budget_k{750};
     int adjust_slot{-1};
     TextureImageAdjust adjust;
+    // m_subdivide_color_mm: the edge where two colours meet (0 ignores colour).
+    double subdiv_color_mm{0.0};
+    // The bake's "Normal" view with a layer's settings as a slider shows them
+    // before they are kept ("Auto"), when layer.slot is a layer's; and with
+    // the stack's options and the quality so, when has_options and
+    // has_quality.
+    TextureLayerSettings layer;
+    bool has_options{false};
+    TextureStackOptions options;
+    bool has_quality{false};
+    double refine_mm{0.0};
+    int budget_k{-1};
 };
 
 // The gizmo's "Normal" view: every painted model part displaced as Bake
@@ -2727,6 +2771,12 @@ struct TextureDisplacementPreview {
     std::vector<int> volumes;
     int triangles{-1};
     std::string image;
+    // group_preview_by_color(): the triangles of each displaced part a colour
+    // of the palette prints in, a mesh file each with its volume and its
+    // colour ("#RRGGBB").
+    std::vector<std::string> color_meshes;
+    std::vector<int> color_volumes;
+    std::vector<std::string> color_values;
 };
 
 TextureDisplacementPreview preview_texture_displacement(
@@ -3102,6 +3152,10 @@ struct ImportedModels {
     // (Model::plates_custom_gcodes), as the belt temperature provini do; none for
     // any other load.
     std::vector<LayerGcode> layer_gcodes;
+    // TextureDisplacementBakeJob's ensure_mixed_filament(): the mixes its colours
+    // print in that the plate has no slot for yet, which join it, in order,
+    // after its last filament before the object takes the paint naming them.
+    std::vector<MixedFilament> mixed_filaments;
 };
 
 // What saving a project came to.

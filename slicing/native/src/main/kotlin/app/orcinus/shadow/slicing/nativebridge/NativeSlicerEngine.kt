@@ -226,6 +226,7 @@ import app.orcinus.shadow.core.model.TextHorizontalAlign
 import app.orcinus.shadow.core.model.TextStyle
 import app.orcinus.shadow.core.model.TextStylesOutcome
 import app.orcinus.shadow.core.model.TextVerticalAlign
+import app.orcinus.shadow.core.model.TextureAnchor
 import app.orcinus.shadow.core.model.TextureBlend
 import app.orcinus.shadow.core.model.TextureDisplacementOutcome
 import app.orcinus.shadow.core.model.TextureDisplacementPreviewOutcome
@@ -243,6 +244,7 @@ import app.orcinus.shadow.core.model.TextureLayerState
 import app.orcinus.shadow.core.model.TextureLibraryEntry
 import app.orcinus.shadow.core.model.TexturePaintingOutcome
 import app.orcinus.shadow.core.model.TexturePaintingRequest
+import app.orcinus.shadow.core.model.TexturePreviewColor
 import app.orcinus.shadow.core.model.TextureProjection
 import app.orcinus.shadow.core.model.TextureStackOptions
 import app.orcinus.shadow.core.model.TextureTileMethod
@@ -1252,6 +1254,9 @@ class NativeSlicerEngine(context: Context) :
                 volumes = preview.volumes.toList(),
                 triangles = preview.triangles,
                 image = preview.image.takeIf(String::isNotEmpty)?.let(::ScenePath),
+                colors = preview.colorMeshes.indices.map { index ->
+                    TexturePreviewColor(preview.colorVolumes[index], ScenePath(preview.colorMeshes[index]), preview.colorValues[index])
+                },
             )
         }
     }
@@ -1314,6 +1319,8 @@ class NativeSlicerEngine(context: Context) :
                             image = layer.image.takeIf(String::isNotEmpty)?.let(::ScenePath),
                             painted = layer.painted,
                             hasColor = layer.hasColor,
+                            anchor = layer.anchor.toTextureAnchor(),
+                            aspect = layer.aspect,
                         )
                     },
                     refineMm = refineMm,
@@ -1328,6 +1335,12 @@ class NativeSlicerEngine(context: Context) :
                     paintedAreaMm2 = paintedAreaMm2,
                     hasModelUv = hasModelUv,
                     notices = notices.map { it.toDialog() },
+                    colors = colors,
+                    printableColors = printableColors,
+                    colorFilaments = colorFilaments,
+                    maxMixes = maxMixes,
+                    ownerVolume = ownerVolume,
+                    handleHalf = handleHalf,
                 ),
             )
         }
@@ -1356,6 +1369,7 @@ class NativeSlicerEngine(context: Context) :
             instance = instance,
         )
         is TextureLayerEdit.AdjustImage -> NativeTextureLayerEdit(NativeTextureLayerEdit.ADJUST_IMAGE, slot = slot, adjust = adjust.toNative())
+        is TextureLayerEdit.Move -> NativeTextureLayerEdit(NativeTextureLayerEdit.MOVE, slot = slot, otherSlot = to)
     }
 
     private suspend fun layerEditing(call: () -> NativeLayerEditing): LayerEditingOutcome = withContext(Dispatchers.IO) {
@@ -3699,6 +3713,7 @@ class NativeSlicerEngine(context: Context) :
                 splitToObjects = splitToObjects,
                 failed = failed.toList(),
                 layerGcodes = layerGcodes.toProjectPlate().layerGcodes,
+                mixedFilaments = mixedFilaments.map { it.toMix() },
             )
         }
     }
@@ -4123,6 +4138,9 @@ private fun TextureLayerSettings.toNative() = NativeTextureLayerSettings(
     projection = projection.ordinal,
     blend = blend.ordinal,
     viewProjective = viewProjective,
+    color = color,
+    offsetU = offsetU,
+    offsetV = offsetV,
 )
 
 private fun NativeTextureLayerSettings.toSettings() = TextureLayerSettings(
@@ -4141,7 +4159,14 @@ private fun NativeTextureLayerSettings.toSettings() = TextureLayerSettings(
     projection = TextureProjection.entries.getOrElse(projection) { TextureProjection.TRIPLANAR },
     blend = TextureBlend.entries.getOrElse(blend) { TextureBlend.ADD },
     viewProjective = viewProjective,
+    color = color,
+    offsetU = offsetU,
+    offsetV = offsetV,
 )
+
+/** TextureLayerState's anchor: its plane point, u, v and normal, three values each; none when it is empty. */
+private fun DoubleArray.toTextureAnchor(): TextureAnchor? =
+    takeIf { it.size >= 12 }?.let { TextureAnchor(Vector3(it[0], it[1], it[2]), Vector3(it[3], it[4], it[5]), Vector3(it[6], it[7], it[8]), Vector3(it[9], it[10], it[11])) }
 
 private fun TextureStackOptions.toNative() = NativeTextureStackOptions(
     displaceBorder = displaceBorder,
@@ -4152,6 +4177,9 @@ private fun TextureStackOptions.toNative() = NativeTextureStackOptions(
     pipelineV2 = pipelineV2,
     panelMode = panelMode,
     activeSlot = activeSlot,
+    colorMix = colorMix,
+    colorMixCount = colorMixCount,
+    colorDespeckle = colorDespeckle,
 )
 
 private fun NativeTextureStackOptions.toOptions() = TextureStackOptions(
@@ -4163,6 +4191,9 @@ private fun NativeTextureStackOptions.toOptions() = TextureStackOptions(
     pipelineV2 = pipelineV2,
     panelMode = panelMode,
     activeSlot = activeSlot,
+    colorMix = colorMix,
+    colorMixCount = colorMixCount,
+    colorDespeckle = colorDespeckle,
 )
 
 /** TextureImageAdjust as the bridge takes it: brightness, contrast, sharpness, blur, hue. */
@@ -4170,7 +4201,16 @@ private fun TextureImageAdjust.toNative() = doubleArrayOf(brightness, contrast, 
 
 /** TextureJob as the bridge takes it (TextureJobKind). */
 private fun TextureJob.toNative(): NativeTextureJob = when (this) {
-    is TextureJob.Bake -> NativeTextureJob(NativeTextureJob.BAKE, adjustSlot = adjustSlot, adjust = adjust.toNative())
+    is TextureJob.Bake -> NativeTextureJob(
+        NativeTextureJob.BAKE,
+        adjustSlot = adjustSlot,
+        adjust = adjust.toNative(),
+        layer = layer?.toNative(),
+        options = options?.toNative(),
+        hasQuality = refineMm != null || budgetK != null,
+        refineMm = refineMm ?: 0.0,
+        budgetK = budgetK ?: -1,
+    )
     is TextureJob.Remesh -> NativeTextureJob(NativeTextureJob.REMESH, remeshEdgeMm = edgeMm, remeshSharpDeg = sharpDeg)
     is TextureJob.Subdivide -> NativeTextureJob(NativeTextureJob.SUBDIVIDE, subdivideCount = count)
     is TextureJob.SubdivideAdaptive -> NativeTextureJob(
@@ -4181,6 +4221,7 @@ private fun TextureJob.toNative(): NativeTextureJob = when (this) {
         subdivBorderMm = borderMm,
         subdivFeature = feature,
         subdivBudgetK = budgetK,
+        subdivColorMm = colorMm,
     )
     TextureJob.Smooth -> NativeTextureJob(NativeTextureJob.SMOOTH)
     is TextureJob.AdjustImage -> NativeTextureJob(NativeTextureJob.ADJUST_IMAGE, adjustSlot = slot, adjust = adjust.toNative())

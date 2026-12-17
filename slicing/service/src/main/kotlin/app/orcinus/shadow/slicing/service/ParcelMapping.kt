@@ -172,6 +172,7 @@ import app.orcinus.shadow.core.model.TextureFilamentKind
 import app.orcinus.shadow.core.model.TextureImportAnswer
 import app.orcinus.shadow.core.model.TextureImportChoice
 import app.orcinus.shadow.core.model.TextureImportQuestion
+import app.orcinus.shadow.core.model.TextureAnchor
 import app.orcinus.shadow.core.model.TextureBlend
 import app.orcinus.shadow.core.model.TextureDisplacementOutcome
 import app.orcinus.shadow.core.model.TextureDisplacementPreviewOutcome
@@ -185,6 +186,7 @@ import app.orcinus.shadow.core.model.TextureLayerSettings
 import app.orcinus.shadow.core.model.TextureLayerState
 import app.orcinus.shadow.core.model.TextureLibraryEntry
 import app.orcinus.shadow.core.model.TexturePaintingOutcome
+import app.orcinus.shadow.core.model.TexturePreviewColor
 import app.orcinus.shadow.core.model.TextureProjection
 import app.orcinus.shadow.core.model.TextureStackOptions
 import app.orcinus.shadow.core.model.TextureTileMethod
@@ -626,6 +628,9 @@ internal fun TextureLayerSettings.toParcel() = TextureLayerSettingsParcel().also
     it.projection = projection.name
     it.blend = blend.name
     it.viewProjective = viewProjective
+    it.color = color
+    it.offsetU = offsetU
+    it.offsetV = offsetV
 }
 
 internal fun TextureLayerSettingsParcel.toSettings() = TextureLayerSettings(
@@ -644,6 +649,9 @@ internal fun TextureLayerSettingsParcel.toSettings() = TextureLayerSettings(
     projection = TextureProjection.valueOf(projection),
     blend = TextureBlend.valueOf(blend),
     viewProjective = viewProjective,
+    color = color,
+    offsetU = offsetU,
+    offsetV = offsetV,
 )
 
 internal fun TextureStackOptions.toParcel() = TextureStackOptionsParcel().also {
@@ -655,6 +663,9 @@ internal fun TextureStackOptions.toParcel() = TextureStackOptionsParcel().also {
     it.pipelineV2 = pipelineV2
     it.panelMode = panelMode
     it.activeSlot = activeSlot
+    it.colorMix = colorMix
+    it.colorMixCount = colorMixCount
+    it.colorDespeckle = colorDespeckle
 }
 
 internal fun TextureStackOptionsParcel.toOptions() = TextureStackOptions(
@@ -666,6 +677,9 @@ internal fun TextureStackOptionsParcel.toOptions() = TextureStackOptions(
     pipelineV2 = pipelineV2,
     panelMode = panelMode,
     activeSlot = activeSlot,
+    colorMix = colorMix,
+    colorMixCount = colorMixCount,
+    colorDespeckle = colorDespeckle,
 )
 
 /** TextureImageAdjust as its five values: brightness, contrast, sharpness, blur, hue. */
@@ -682,6 +696,11 @@ internal fun TextureJob.toParcel() = TextureJobParcel().also {
             it.kind = "BAKE"
             it.adjustSlot = adjustSlot
             it.adjust = adjust.toValues()
+            it.layer = layer?.toParcel()
+            it.options = options?.toParcel()
+            it.hasQuality = refineMm != null || budgetK != null
+            it.refineMm = refineMm ?: 0.0
+            it.budgetK = budgetK ?: -1
         }
         is TextureJob.Remesh -> {
             it.kind = "REMESH"
@@ -700,6 +719,7 @@ internal fun TextureJob.toParcel() = TextureJobParcel().also {
             it.subdivBorderMm = borderMm
             it.subdivFeature = feature
             it.subdivBudgetK = budgetK
+            it.subdivColorMm = colorMm
         }
         TextureJob.Smooth -> it.kind = "SMOOTH"
         is TextureJob.AdjustImage -> {
@@ -713,10 +733,17 @@ internal fun TextureJob.toParcel() = TextureJobParcel().also {
 internal fun TextureJobParcel.toJob(): TextureJob = when (kind) {
     "REMESH" -> TextureJob.Remesh(remeshEdgeMm, remeshSharpDeg)
     "SUBDIVIDE" -> TextureJob.Subdivide(subdivideCount)
-    "SUBDIVIDE_ADAPTIVE" -> TextureJob.SubdivideAdaptive(subdivTargetMm, subdivDetailMm, subdivMinEdgeMm, subdivBorderMm, subdivFeature, subdivBudgetK)
+    "SUBDIVIDE_ADAPTIVE" -> TextureJob.SubdivideAdaptive(subdivTargetMm, subdivDetailMm, subdivMinEdgeMm, subdivBorderMm, subdivFeature, subdivBudgetK, subdivColorMm)
     "SMOOTH" -> TextureJob.Smooth
     "ADJUST_IMAGE" -> TextureJob.AdjustImage(adjustSlot, adjust.toTextureImageAdjust())
-    else -> TextureJob.Bake(adjustSlot, adjust.toTextureImageAdjust())
+    else -> TextureJob.Bake(
+        adjustSlot,
+        adjust.toTextureImageAdjust(),
+        layer?.toSettings(),
+        options?.toOptions(),
+        refineMm.takeIf { hasQuality },
+        budgetK.takeIf { hasQuality },
+    )
 }
 
 internal fun TextureDisplacementOutcome.toParcel() = TextureDisplacementStateParcel().also {
@@ -729,6 +756,10 @@ internal fun TextureDisplacementOutcome.toParcel() = TextureDisplacementStatePar
                     parcel.image = layer.image?.value
                     parcel.painted = layer.painted
                     parcel.hasColor = layer.hasColor
+                    parcel.anchor = layer.anchor?.let { anchor ->
+                        listOf(anchor.plane, anchor.u, anchor.v, anchor.normal).flatMap { v -> listOf(v.x, v.y, v.z) }.toDoubleArray()
+                    }
+                    parcel.aspect = layer.aspect
                 }
             }.toTypedArray()
             it.refineMm = refineMm
@@ -743,6 +774,12 @@ internal fun TextureDisplacementOutcome.toParcel() = TextureDisplacementStatePar
             it.paintedAreaMm2 = paintedAreaMm2
             it.hasModelUv = hasModelUv
             it.notices = notices.map { dialog -> dialog.toParcel() }.toTypedArray()
+            it.colors = colors
+            it.printableColors = printableColors
+            it.colorFilaments = colorFilaments
+            it.maxMixes = maxMixes
+            it.ownerVolume = ownerVolume
+            it.handleHalf = handleHalf
         }
     }
 }
@@ -757,6 +794,10 @@ internal fun TextureDisplacementStateParcel.toTextureDisplacementOutcome(): Text
                         image = parcel.image?.let(::ScenePath),
                         painted = parcel.painted,
                         hasColor = parcel.hasColor,
+                        anchor = parcel.anchor?.takeIf { it.size >= 12 }?.let { a ->
+                            TextureAnchor(Vector3(a[0], a[1], a[2]), Vector3(a[3], a[4], a[5]), Vector3(a[6], a[7], a[8]), Vector3(a[9], a[10], a[11]))
+                        },
+                        aspect = parcel.aspect,
                     )
                 },
                 refineMm = refineMm,
@@ -771,6 +812,12 @@ internal fun TextureDisplacementStateParcel.toTextureDisplacementOutcome(): Text
                 paintedAreaMm2 = paintedAreaMm2,
                 hasModelUv = hasModelUv,
                 notices = notices.orEmpty().map { it.toDialog() },
+                colors = colors,
+                printableColors = printableColors,
+                colorFilaments = colorFilaments,
+                maxMixes = maxMixes,
+                ownerVolume = ownerVolume,
+                handleHalf = handleHalf,
             ),
         )
 
@@ -828,6 +875,11 @@ internal fun TextureLayerEdit.toParcel() = TextureLayerEditParcel().also {
             it.slot = slot
             it.adjust = adjust.toValues()
         }
+        is TextureLayerEdit.Move -> {
+            it.kind = "MOVE"
+            it.slot = slot
+            it.otherSlot = to
+        }
     }
 }
 
@@ -850,6 +902,7 @@ internal fun TextureLayerEditParcel.toEdit(): TextureLayerEdit = when (kind) {
         frameRect = frameRect?.toList(),
     )
     "ADJUST_IMAGE" -> TextureLayerEdit.AdjustImage(slot, adjust.toTextureImageAdjust())
+    "MOVE" -> TextureLayerEdit.Move(slot, otherSlot)
     else -> throw IllegalArgumentException("Unknown texture layer edit $kind")
 }
 
@@ -862,6 +915,9 @@ internal fun TextureDisplacementPreviewOutcome.toParcel() = TextureDisplacementP
             it.volumes = volumes.toIntArray()
             it.triangles = triangles
             it.image = image?.value
+            it.colorMeshes = colors.map { color -> color.mesh.value }.toTypedArray()
+            it.colorVolumes = colors.map(TexturePreviewColor::volume).toIntArray()
+            it.colorValues = colors.map(TexturePreviewColor::color).toTypedArray()
         }
     }
 }
@@ -874,6 +930,9 @@ internal fun TextureDisplacementPreviewParcel.toTextureDisplacementPreviewOutcom
             volumes?.toList().orEmpty(),
             triangles,
             image?.let(::ScenePath),
+            colorMeshes.orEmpty().indices.map { index ->
+                TexturePreviewColor(colorVolumes?.getOrNull(index) ?: 0, ScenePath(colorMeshes!![index]), colorValues?.getOrNull(index).orEmpty())
+            },
         )
     }
 
@@ -906,6 +965,7 @@ internal fun ModelLoadOutcome.toParcel() = ModelLoadParcel().also {
     it.plateCount = (this as? ModelLoadOutcome.Success)?.plateCount ?: 0
     it.splitToObjects = this is ModelLoadOutcome.Success && splitToObjects
     it.failed = (this as? ModelLoadOutcome.Success)?.failed?.toTypedArray()
+    it.mixedFilaments = (this as? ModelLoadOutcome.Success)?.mixedFilaments?.map { mix -> mix.toParcel() }?.toTypedArray()
     it.calibrationPlate = (this as? ModelLoadOutcome.Success)?.layerGcodes?.takeIf { codes -> codes.isNotEmpty() }
         ?.let { codes -> ProjectPlate(layerGcodes = codes).toParcel() }
     (this as? ModelLoadOutcome.Success)?.project?.let { project ->
@@ -1004,6 +1064,7 @@ internal fun ModelLoadParcel.toModelLoadOutcome(): ModelLoadOutcome {
         splitToObjects = splitToObjects,
         failed = failed.orEmpty().toList(),
         layerGcodes = calibrationPlate?.toProjectPlate()?.layerGcodes.orEmpty(),
+        mixedFilaments = mixedFilaments.orEmpty().map { it.toMix() },
     )
 }
 

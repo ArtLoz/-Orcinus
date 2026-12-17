@@ -41,6 +41,7 @@ import app.orcinus.shadow.core.model.MeshBooleanPicks
 import app.orcinus.shadow.core.model.ModelInspection
 import app.orcinus.shadow.core.model.ObjectPartId
 import app.orcinus.shadow.core.model.PaintKind
+import app.orcinus.shadow.core.model.PaintedMesh
 import app.orcinus.shadow.core.model.PaintState
 import app.orcinus.shadow.core.model.PaintTool
 import app.orcinus.shadow.core.model.PaintedFacets
@@ -75,6 +76,7 @@ import app.orcinus.shadow.core.model.TextureImageAdjust
 import app.orcinus.shadow.core.model.TextureJob
 import app.orcinus.shadow.core.model.TextureLayerState
 import app.orcinus.shadow.core.model.TextureLibraryEntry
+import app.orcinus.shadow.core.model.TexturePreviewColor
 import app.orcinus.shadow.core.model.TextureStackOptions
 import app.orcinus.shadow.core.model.Transform3
 import app.orcinus.shadow.core.model.Vector3
@@ -131,6 +133,7 @@ import app.orcinus.shadow.render.scene.PaintSectionView
 import app.orcinus.shadow.render.scene.PlateClearance
 import app.orcinus.shadow.render.scene.PlateExclusion
 import app.orcinus.shadow.render.scene.PlateGizmo
+import app.orcinus.shadow.render.scene.TextureAdjustView
 import app.orcinus.shadow.render.scene.VolumeScaleFrame
 import app.orcinus.shadow.render.scene.WIPE_TOWER_INDEX
 import kotlin.math.abs
@@ -284,6 +287,8 @@ data class PrepareUiState(
     val simplify: SimplifyMode? = null,
     /** The meshes the 3D view draws with their triangle edges over them (the gizmo's "Show wireframe"). */
     val wireframes: Set<ScenePath> = emptySet(),
+    /** The texture tool's "Adjust placement" handle while it is on. */
+    val textureAdjust: TextureAdjustView? = null,
     /** The canvas's "Overhangs": slope.normal_z, which the support settings give; null until the engine answered. */
     val overhangNormalZ: Float? = null,
     /** The copies of the current plate, by their index among [sceneCopies], which the canvas's labels name. */
@@ -670,7 +675,14 @@ data class PaintingMode(
  * it, and [subdivision] the subdivision's preview while it is shown
  * (m_subdivide_editing). [projectOnlyVisible] is the "From view" mapping's
  * "Project only on visible", [frame] the projection frame while it is open,
- * and [adjusting] the image-adjustment panel while it is open.
+ * and [adjusting] the image-adjustment panel while it is open. [normalView]
+ * is the "Normal" view turned on, which [autoUpdate] ("Auto") rebuilds as a
+ * slider moves rather than once it is let go; [previewColors] are what that
+ * view prints in colour. [wireframe] is the View row's "Wireframe",
+ * [adjustPlacement] "Adjust placement" (m_adjust_texture_mode), and
+ * [adjustNeedsPaint] that it was asked for on a layer with nothing painted.
+ * [colors] to [maxMixes] are the colour card's; [ownerVolume] and
+ * [handleHalf] where the handle of "Adjust placement" lies and its size.
  */
 data class TextureToolMode(
     val layers: List<TextureLayerState> = emptyList(),
@@ -695,6 +707,18 @@ data class TextureToolMode(
     val projectOnlyVisible: Boolean = false,
     val frame: TextureProjectionFrame? = null,
     val adjusting: TextureImageAdjusting? = null,
+    val normalView: Boolean = false,
+    val autoUpdate: Boolean = true,
+    val previewColors: List<TexturePreviewColor> = emptyList(),
+    val wireframe: Boolean = false,
+    val adjustPlacement: Boolean = false,
+    val adjustNeedsPaint: Boolean = false,
+    val colors: Boolean = false,
+    val printableColors: Int = 0,
+    val colorFilaments: Int = 0,
+    val maxMixes: Int = 1,
+    val ownerVolume: Int = 0,
+    val handleHalf: Double = 1.0,
 ) {
     val active: TextureLayerState? get() = layers.firstOrNull { it.settings.slot == activeSlot }
 
@@ -707,9 +731,10 @@ data class TextureToolMode(
  * m_subdivide_* and m_remesh_*, not kept with the object): the subdivision of
  * [count] uniform steps or, [adaptive], of the painted area down to [targetMm]
  * - following the texture's detail ([feature]: [detailMm], [minEdgeMm]) - with
- * the paint's outline at [borderMm] and at most [budgetK] thousand triangles
- * added; and the remesh to [remeshEdgeMm], keeping edges sharper than
- * [sharpAngleDeg] when [keepSharpEdges]. A length of 0 is not yet seeded.
+ * the paint's outline at [borderMm], where colours meet at [colorMm] (0 for
+ * colour ignored), and at most [budgetK] thousand triangles added; and the
+ * remesh to [remeshEdgeMm], keeping edges sharper than [sharpAngleDeg] when
+ * [keepSharpEdges]. A length of 0 is not yet seeded.
  */
 data class TextureMeshControls(
     val adaptive: Boolean = false,
@@ -723,6 +748,7 @@ data class TextureMeshControls(
     val remeshEdgeMm: Double = 0.0,
     val keepSharpEdges: Boolean = true,
     val sharpAngleDeg: Double = 40.0,
+    val colorMm: Double = 0.3,
 ) {
     /** apply_standard_mode_presets(): Standard mode's fixed recipe (the STD_* values); the budget and the steps are the user's. */
     fun pinned() = copy(
@@ -735,11 +761,12 @@ data class TextureMeshControls(
         remeshEdgeMm = 1.0,
         keepSharpEdges = true,
         sharpAngleDeg = 40.0,
+        colorMm = 0.25,
     )
 
     /** The subdivision the controls ask for: subdivide_model_adaptive()'s or subdivide_model()'s. */
     fun subdivisionJob(): TextureJob =
-        if (adaptive) TextureJob.SubdivideAdaptive(targetMm, detailMm, minEdgeMm, borderMm, feature, budgetK) else TextureJob.Subdivide(count)
+        if (adaptive) TextureJob.SubdivideAdaptive(targetMm, detailMm, minEdgeMm, borderMm, feature, budgetK, colorMm) else TextureJob.Subdivide(count)
 
     companion object {
         fun standard() = TextureMeshControls().pinned()
@@ -1505,7 +1532,9 @@ internal fun PlateState.toPrepareUiState(view: PrepareViewState): PrepareUiState
         },
         simplify = view.simplify?.takeIf { mode -> objects.any { it.mesh == mode.volume.mesh } },
         wireframes = view.simplify?.takeIf { it.wireframe }?.preview?.let { setOf(it.mesh) }.orEmpty() +
-            view.painting?.texture?.subdivision?.mesh?.let { setOf(it) }.orEmpty(),
+            view.painting?.texture?.subdivision?.mesh?.let { setOf(it) }.orEmpty() +
+            textureWireframe(view.painting),
+        textureAdjust = textureAdjustView(view.painting, copies.getOrNull(selectedObject ?: -1)),
         overhangNormalZ = overhangNormalZ,
         currentPlateCopies = copies.indices.filterTo(mutableSetOf()) { plateOf(copies[it].instance) == currentPlate },
         printSequence = validation?.sequence.orEmpty(),
@@ -1758,8 +1787,69 @@ private fun List<PlateObject>.withSimplified(mode: SimplifyMode, selected: Plate
 }
 
 /**
+ * GLGizmoTextureDisplacement::refresh_wireframe(): with "Wireframe" on, the
+ * edges of the first model part as it is on screen - its displaced preview
+ * in the "Normal" view, else its own mesh.
+ */
+private fun PlateState.textureWireframe(painting: PaintingMode?): Set<ScenePath> {
+    val texture = painting?.texture?.takeIf { it.wireframe } ?: return emptySet()
+    texture.preview?.get(texture.ownerVolume)?.let { return setOf(it) }
+    val owner = objects.firstOrNull { it.mesh == painting.mesh } ?: return emptySet()
+    return if (texture.ownerVolume == 0) {
+        owner.instances.map { it.inspection.mesh }.toSet()
+    } else {
+        owner.parts.getOrNull(texture.ownerVolume - 1)?.mesh?.let(::setOf).orEmpty()
+    }
+}
+
+/**
+ * render_adjust_texture_gizmo()'s handle while "Adjust placement" is on: the
+ * active layer's anchor and placement, on the first model part of the copy
+ * the tool paints (the copy's placement times the part's own).
+ */
+private fun PlateState.textureAdjustView(painting: PaintingMode?, copy: SceneCopy?): TextureAdjustView? {
+    val texture = painting?.texture?.takeIf { it.adjustPlacement } ?: return null
+    val layer = texture.active ?: return null
+    val anchor = layer.anchor ?: return null
+    val owner = objects.firstOrNull { it.mesh == painting.mesh } ?: return null
+    val instance = owner.instances.getOrNull(copy?.takeIf { it.id.mesh == owner.mesh }?.id?.instance ?: 0) ?: return null
+    val placement = instance.inspection.placement
+    val world = if (texture.ownerVolume == 0) {
+        placement
+    } else {
+        val part = owner.parts.getOrNull(texture.ownerVolume - 1) ?: return null
+        multiply(placement, part.placement)
+    }
+    val settings = layer.settings
+    return TextureAdjustView(
+        world = world,
+        plane = anchor.plane,
+        u = anchor.u,
+        v = anchor.v,
+        normal = anchor.normal,
+        handleHalf = texture.handleHalf,
+        tileSize = settings.tileSize,
+        rotation = settings.rotation,
+        offsetU = settings.offsetU,
+        offsetV = settings.offsetV,
+        aspect = layer.aspect,
+    )
+}
+
+/** [a] after [b], both column-major. */
+private fun multiply(a: Transform3, b: Transform3): Transform3 = Transform3(
+    List(16) { index ->
+        val column = index / 4
+        val row = index % 4
+        (0 until 4).sumOf { k -> a.columns[k * 4 + row] * b.columns[column * 4 + k] }
+    },
+)
+
+/**
  * GLGizmoTextureDisplacement::render_preview_mesh(): the painted parts of the
- * object drawn as Bake would leave them, in every copy, without the paint.
+ * object drawn as Bake would leave them, in every copy, without the paint;
+ * with a colouring layer, each triangle in the colour it prints in
+ * (group_preview_by_color()).
  * render_subdivide_preview(): while the subdivision's preview is shown, the
  * first model part is drawn subdivided with its wireframe, the paint kept.
  */
@@ -1789,7 +1879,8 @@ private fun List<PlateObject>.withTexturePreview(painting: PaintingMode?): List<
             }
         }
         val parts = shown.parts.mapIndexed { index, part -> preview[index + 1]?.let { part.copy(mesh = it) } ?: part }
-        shown.withParts(parts).withPainted(shown.painted, emptyList())
+        val colors = painting.texture?.previewColors.orEmpty().map { run -> PaintedMesh(state = 0, mesh = run.mesh, kind = PaintKind.COLOR, volume = run.volume, color = run.color) }
+        shown.withParts(parts).withPainted(shown.painted, colors)
     }
 }
 

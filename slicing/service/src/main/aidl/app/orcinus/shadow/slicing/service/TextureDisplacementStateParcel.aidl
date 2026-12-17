@@ -21,4 +21,10 @@ parcelable TextureDisplacementStateParcel {
     double paintedAreaMm2;
     boolean hasModelUv;
     @nullable SettingsDialogParcel[] notices;
+    boolean colors;
+    int printableColors;
+    int colorFilaments;
+    int maxMixes = 1;
+    int ownerVolume;
+    double handleHalf = 1.0;
 }

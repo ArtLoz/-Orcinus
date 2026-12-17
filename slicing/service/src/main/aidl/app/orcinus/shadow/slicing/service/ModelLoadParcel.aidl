@@ -2,6 +2,7 @@ package app.orcinus.shadow.slicing.service;
 
 import app.orcinus.shadow.slicing.service.CalibrationParcel;
 import app.orcinus.shadow.slicing.service.LoadedObjectParcel;
+import app.orcinus.shadow.slicing.service.MixedFilamentParcel;
 import app.orcinus.shadow.slicing.service.ProjectPlateParcel;
 import app.orcinus.shadow.slicing.service.SettingsDialogParcel;
 import app.orcinus.shadow.slicing.service.TextureImportQuestionParcel;
@@ -41,4 +42,6 @@ parcelable ModelLoadParcel {
     boolean cancelled;
     /** ModelLoadOutcome.Success.layerGcodes, as a plate of them. */
     @nullable ProjectPlateParcel calibrationPlate;
+    /** ModelLoadOutcome.Success.mixedFilaments */
+    @nullable MixedFilamentParcel[] mixedFilaments;
 }

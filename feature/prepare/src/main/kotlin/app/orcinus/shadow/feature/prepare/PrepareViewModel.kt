@@ -221,6 +221,7 @@ import app.orcinus.shadow.render.scene.MeasureTouch
 import app.orcinus.shadow.render.scene.ObjectTransforms
 import app.orcinus.shadow.render.scene.PlateGizmo
 import app.orcinus.shadow.render.scene.SurfaceHit
+import app.orcinus.shadow.render.scene.TextureAdjustTouch
 import app.orcinus.shadow.render.scene.WIPE_TOWER_INDEX
 import java.io.File
 import kotlin.math.abs
@@ -1868,8 +1869,8 @@ class PrepareViewModel(
         // The texture tool paints its active layer's mask, while nothing else has the painting closed;
         // a stroke puts the "Normal" view away, as it no longer shows the paint.
         mode.texture?.let { texture ->
-            if (texture.busy || texture.active == null) return
-            if (texture.preview != null) updateTexture { it.copy(preview = null) }
+            if (texture.busy || texture.active == null || texture.adjustPlacement) return
+            if (texture.preview != null) updateTexture { it.copy(preview = null, previewColors = emptyList()) }
         }
         val touch = rays.firstOrNull() ?: return
         if (starts) {
@@ -1886,7 +1887,7 @@ class PrepareViewModel(
         val joined = rays.drop(1) + droppedPath
         droppedPath = emptyList()
         val path = joined.filterIndexed { index, ray -> index == 0 || ray != joined[index - 1] }
-        viewModelScope.launch {
+        strokeJob = viewModelScope.launch {
             try {
                 paintObject.stroke(
                     PaintStroke(
@@ -1917,6 +1918,19 @@ class PrepareViewModel(
     /** The texture tool's edit, view or bake, which closes the mask's painting while it runs. */
     private var textureJob: Job? = null
 
+    /** The stroke being painted, which the end of the stroke waits for. */
+    private var strokeJob: Job? = null
+
+    /**
+     * m_preview_generation: raised by every build of the "Normal" view, so a
+     * view that finishes after a later one was asked for is not shown.
+     */
+    private var textureViewGeneration = 0L
+
+    /** queue_preview_job()'s one run in flight with "Auto", and whether another was asked for meanwhile. */
+    private var liveTextureJob: Job? = null
+    private var liveTexturePending = false
+
     private fun updateTexture(change: (TextureToolMode) -> TextureToolMode) = view.update { state ->
         val open = state.painting?.takeIf { it.kind == PaintKind.TEXTURE_DISPLACEMENT } ?: return@update state
         state.copy(painting = open.copy(texture = change(open.texture ?: TextureToolMode())))
@@ -1928,6 +1942,8 @@ class PrepareViewModel(
     private fun showTexture(state: TextureDisplacementState, active: Int? = null) = updateTexture { mode ->
         val slots = state.layers.map { it.settings.slot }
         val slot = active?.takeIf { it in slots } ?: mode.activeSlot.takeIf { it in slots } ?: slots.firstOrNull() ?: -1
+        // "Adjust placement" has a handle only while the active layer has paint to anchor it on.
+        val anchored = state.layers.firstOrNull { it.settings.slot == slot }?.anchor != null
         mode.copy(
             layers = state.layers,
             activeSlot = slot,
@@ -1942,6 +1958,14 @@ class PrepareViewModel(
             hasModelUv = state.hasModelUv,
             // The adjustment panel goes with its layer (render_image_adjust_window()).
             adjusting = mode.adjusting?.takeIf { it.slot in slots },
+            colors = state.colors,
+            printableColors = state.printableColors,
+            colorFilaments = state.colorFilaments,
+            maxMixes = state.maxMixes,
+            ownerVolume = state.ownerVolume,
+            handleHalf = state.handleHalf,
+            adjustPlacement = mode.adjustPlacement && anchored,
+            adjustNeedsPaint = false,
         ).seeded()
     }
 
@@ -2024,15 +2048,24 @@ class PrepareViewModel(
         }
     }
 
+    /**
+     * The [edit] of the stack; with the "Normal" view shown, the view is built
+     * anew from what it left ([refresh]: rebuild_preview(), which the panel's
+     * own place needs not).
+     */
     private suspend fun editTexture(
         mesh: ScenePath,
         edit: TextureLayerEdit,
         record: Boolean = true,
+        refresh: Boolean = record,
         active: (TextureDisplacementState) -> Int? = { null },
     ): ScenePath? {
         val tool = textureDisplacement ?: return null
         when (val outcome = tool.edit(mesh, edit, record)) {
-            is TextureDisplacementOutcome.Success -> showTexture(outcome.state, active(outcome.state))
+            is TextureDisplacementOutcome.Success -> {
+                showTexture(outcome.state, active(outcome.state))
+                if (refresh) buildTextureNormalView(mesh)
+            }
             is TextureDisplacementOutcome.Failure -> textureFailed(outcome.message)
         }
         return null
@@ -2052,20 +2085,50 @@ class PrepareViewModel(
     /** remove_texture_layer() */
     fun removeTextureLayer(slot: Int) = withTexturePaintingClosed { mesh -> editTexture(mesh, TextureLayerEdit.Remove(slot)) }
 
-    /** "Move up" (applied earlier) and "Move down": the layer changes places with its neighbour, and stays the active one. */
+    /** "Move up" (applied earlier) and "Move down": move_to the place before its neighbour above, or after the one below. */
     fun moveTextureLayer(slot: Int, up: Boolean) {
         val slots = textureOpen()?.texture?.layers?.map { it.settings.slot } ?: return
         val at = slots.indexOf(slot)
-        val other = slots.getOrNull(if (up) at - 1 else at + 1) ?: return
-        withTexturePaintingClosed { mesh -> editTexture(mesh, TextureLayerEdit.Swap(slot, other)) { other } }
+        if (at < 0) return
+        moveTextureLayerTo(slot, if (up) at - 1 else at + 2)
+    }
+
+    /**
+     * move_texture_layer(): the layer at [slot] goes to the place [to] in the
+     * stack's order (an insertion index, so a layer dropped on one below it
+     * lands after it), as the arrows and a drag in the list move it; the
+     * active layer follows its mask from slot to slot.
+     */
+    fun moveTextureLayerTo(slot: Int, to: Int) {
+        val texture = textureOpen()?.texture ?: return
+        val slots = texture.layers.map { it.settings.slot }.sorted()
+        val from = slots.indexOf(slot)
+        if (from < 0) return
+        val target = (if (to > from) to - 1 else to).coerceIn(0, slots.lastIndex)
+        if (target == from) return
+        // swap_layer_slots() walked one neighbour at a time: the active slot goes where its layer goes.
+        var active = texture.activeSlot
+        val step = if (target > from) 1 else -1
+        var i = from
+        while (i != target) {
+            val a = slots[i]
+            val b = slots[i + step]
+            if (active == a) active = b else if (active == b) active = a
+            i += step
+        }
+        val follows = active
+        withTexturePaintingClosed { mesh -> editTexture(mesh, TextureLayerEdit.Move(slot, to)) { follows } }
     }
 
     /** The layer whose mask the finger paints. */
     fun selectTextureLayer(slot: Int) {
         val open = textureOpen() ?: return
         if (open.texture?.activeSlot == slot || open.texture?.busy == true) return
-        // The painting still open on the layer before keeps its strokes for it as it closes.
-        updateTexture { it.copy(activeSlot = slot) }
+        // The painting still open on the layer before keeps its strokes for it as it closes;
+        // "Adjust placement" goes on with the layer's own anchor (update_adjust_anchor()).
+        updateTexture { mode ->
+            mode.copy(activeSlot = slot, adjustPlacement = mode.adjustPlacement && mode.layers.any { it.settings.slot == slot && it.anchor != null })
+        }
         withTexturePaintingClosed { mesh ->
             storeTexturePanel(mesh)
             null
@@ -2114,8 +2177,8 @@ class PrepareViewModel(
      * (a slider let go, a switch flipped), as the gizmo applies them.
      */
     fun setTextureLayer(settings: TextureLayerSettings, commit: Boolean = true) {
-        updateTexture { mode -> mode.copy(layers = mode.layers.map { if (it.settings.slot == settings.slot) it.copy(settings = settings) else it }, preview = null) }
-        if (!commit) return
+        updateTexture { mode -> mode.copy(layers = mode.layers.map { if (it.settings.slot == settings.slot) it.copy(settings = settings) else it }) }
+        if (!commit) return refreshTextureLive()
         withTexturePaintingClosed { mesh -> editTexture(mesh, TextureLayerEdit.SetSettings(settings)) }
     }
 
@@ -2134,39 +2197,144 @@ class PrepareViewModel(
     /** "Quality": the resolution (0 automatic) and the budget (-1 automatic). */
     fun setTextureQuality(refineMm: Double, budgetK: Int, commit: Boolean = true) {
         updateTexture { it.copy(refineMm = refineMm, budgetK = budgetK) }
-        if (!commit) return
+        if (!commit) return refreshTextureLive()
         withTexturePaintingClosed { mesh -> editTexture(mesh, TextureLayerEdit.SetQuality(refineMm, budgetK)) }
     }
 
-    /** The "Normal" view, shown or put away. */
+    /** The "Normal" view, shown or put away; once shown, every change builds it anew. */
     fun toggleTexturePreview() {
         val open = textureOpen() ?: return
-        if (open.texture?.preview != null) return updateTexture { it.copy(preview = null) }
+        if (open.texture?.normalView == true) return updateTexture { it.copy(normalView = false, preview = null, previewColors = emptyList()) }
+        // The subdivision's preview and the Normal view stand in for the same part: one at a time.
+        updateTexture { it.copy(normalView = true, subdivision = null) }
         showTextureNormalView()
     }
 
+    /** The "Normal" view built anew, the painting's strokes kept with the object first. */
+    private fun showTextureNormalView() = withTexturePaintingClosed { mesh ->
+        buildTextureNormalView(mesh)
+        null
+    }
+
     /**
-     * The "Normal" view built anew; with the image-adjustment panel open, its
-     * layer shows the adjustment (preview_adjust).
+     * rebuild_preview() while the "Normal" view is on: every painted model part
+     * displaced as Bake would, in its colours; with the image-adjustment panel
+     * open, its layer shows the adjustment (preview_adjust).
      */
-    private fun showTextureNormalView() {
+    private suspend fun buildTextureNormalView(mesh: ScenePath) {
         val tool = textureDisplacement ?: return
-        val adjusting = textureOpen()?.texture?.adjusting
+        val texture = textureOpen()?.texture?.takeIf { it.normalView } ?: return
+        val generation = ++textureViewGeneration
+        val adjusting = texture.adjusting
         val job = adjusting?.let { TextureJob.Bake(it.slot, it.adjust) } ?: TextureJob.Bake()
-        // The subdivision's preview and the Normal view stand in for the same part: one at a time.
-        updateTexture { it.copy(subdivision = null) }
-        withTexturePaintingClosed { mesh ->
-            updateTexture { it.copy(progress = 0) }
-            when (val outcome = tool.preview(mesh, { percent -> updateTexture { it.copy(progress = percent) } }, job)) {
-                is TextureDisplacementPreviewOutcome.Success -> updateTexture { it.copy(preview = outcome.volumes.zip(outcome.meshes).toMap(), progress = null) }
-                TextureDisplacementPreviewOutcome.Cancelled -> updateTexture { it.copy(progress = null) }
-                is TextureDisplacementPreviewOutcome.Failure -> {
-                    updateTexture { it.copy(progress = null) }
-                    textureFailed(outcome.message)
+        updateTexture { it.copy(progress = 0) }
+        when (val outcome = tool.preview(mesh, { percent -> updateTexture { it.copy(progress = percent) } }, job)) {
+            is TextureDisplacementPreviewOutcome.Success -> updateTexture {
+                if (generation != textureViewGeneration || !it.normalView) {
+                    it.copy(progress = null)
+                } else {
+                    it.copy(preview = outcome.volumes.zip(outcome.meshes).toMap(), previewColors = outcome.colors, progress = null)
                 }
             }
+            TextureDisplacementPreviewOutcome.Cancelled -> updateTexture { it.copy(progress = null) }
+            is TextureDisplacementPreviewOutcome.Failure -> {
+                updateTexture { it.copy(progress = null) }
+                textureFailed(outcome.message)
+            }
+        }
+    }
+
+    /**
+     * "Auto": with the "Normal" view on, a slider being dragged (or the
+     * placement handle) rebuilds the view from the values it shows before they
+     * are kept. One run at a time; whatever changes meanwhile collapses into
+     * one more run once it is done (queue_preview_job()). An edit, the view or
+     * a bake that has the painting closed builds the view itself.
+     */
+    private fun refreshTextureLive() {
+        val texture = textureOpen()?.texture ?: return
+        if (!texture.normalView || !texture.autoUpdate) return
+        if (liveTextureJob?.isActive == true) {
+            liveTexturePending = true
+            return
+        }
+        val tool = textureDisplacement ?: return
+        liveTextureJob = viewModelScope.launch {
+            do {
+                liveTexturePending = false
+                val open = textureOpen() ?: return@launch
+                val mode = open.texture?.takeIf { it.normalView && it.autoUpdate && !it.busy } ?: return@launch
+                val generation = ++textureViewGeneration
+                val job = TextureJob.Bake(
+                    adjustSlot = mode.adjusting?.slot ?: -1,
+                    adjust = mode.adjusting?.adjust ?: TextureImageAdjust(),
+                    layer = mode.active?.settings,
+                    options = mode.options,
+                    refineMm = mode.refineMm,
+                    budgetK = mode.budgetK,
+                )
+                val outcome = tool.preview(open.mesh, job = job)
+                if (outcome is TextureDisplacementPreviewOutcome.Success) {
+                    updateTexture {
+                        if (generation != textureViewGeneration || !it.normalView || it.busy) it
+                        else it.copy(preview = outcome.volumes.zip(outcome.meshes).toMap(), previewColors = outcome.colors)
+                    }
+                }
+            } while (liveTexturePending)
+        }
+    }
+
+    /**
+     * The finger that painted let go: with the "Normal" view on, it is built
+     * anew from the stroke (rebuild_preview() on a stroke's end).
+     */
+    fun endTextureStroke() {
+        if (textureOpen()?.texture?.normalView != true) return
+        val stroke = strokeJob
+        viewModelScope.launch {
+            stroke?.join()
+            if (textureOpen()?.texture?.normalView == true) showTextureNormalView()
+        }
+    }
+
+    /** The View row's "Auto": turned on, the view catches up on what changed while it was off. */
+    fun setTextureAutoUpdate(on: Boolean) {
+        updateTexture { it.copy(autoUpdate = on) }
+        if (on && textureOpen()?.texture?.normalView == true) showTextureNormalView()
+    }
+
+    /** The View row's "Wireframe": the edges over the mesh on screen, whatever the view (refresh_wireframe()). */
+    fun toggleTextureWireframe() = updateTexture { it.copy(wireframe = !it.wireframe) }
+
+    /**
+     * "Adjust placement": turned on, the strokes are kept with the object and
+     * the handle anchored on the active layer's paint (update_adjust_anchor());
+     * with nothing painted with it, it stays off and says so.
+     */
+    fun toggleTextureAdjust() {
+        val texture = textureOpen()?.texture ?: return
+        if (texture.adjustPlacement) return updateTexture { it.copy(adjustPlacement = false, adjustNeedsPaint = false) }
+        val tool = textureDisplacement ?: return
+        withTexturePaintingClosed { mesh ->
+            when (val outcome = tool.state(mesh)) {
+                is TextureDisplacementOutcome.Success -> showTexture(outcome.state)
+                is TextureDisplacementOutcome.Failure -> textureFailed(outcome.message)
+            }
+            val anchored = textureOpen()?.texture?.active?.anchor != null
+            updateTexture { it.copy(adjustPlacement = anchored, adjustNeedsPaint = !anchored) }
             null
         }
+    }
+
+    /**
+     * The handle dragged, pinched or twisted: the active layer takes the
+     * placement at once, and keeps it once the fingers let go
+     * (on_mouse_adjust_texture()'s LeftUp).
+     */
+    fun adjustTexture(touch: TextureAdjustTouch) {
+        val layer = textureOpen()?.texture?.active ?: return
+        val settings = layer.settings.copy(offsetU = touch.offsetU, offsetV = touch.offsetV, tileSize = touch.tileSize, rotation = touch.rotation)
+        setTextureLayer(settings, commit = touch.finished)
     }
 
     /** Bake: the relief becomes the object's geometry, and the tool goes on on the baked object. */
@@ -2184,7 +2352,7 @@ class PrepareViewModel(
         val tool = textureDisplacement ?: return
         val subdividing = textureOpen()?.texture?.subdivision != null
         withTexturePaintingClosed { mesh ->
-            updateTexture { it.copy(baking = job is TextureJob.Bake, progress = 0, preview = null) }
+            updateTexture { it.copy(baking = job is TextureJob.Bake, progress = 0, preview = null, previewColors = emptyList()) }
             val changed = tool.bake(mesh, { percent -> updateTexture { it.copy(progress = percent) } }, job)
             updateTexture { after(it.copy(baking = false, progress = null)) }
             val now = changed ?: mesh
@@ -2193,6 +2361,8 @@ class PrepareViewModel(
                 is TextureDisplacementOutcome.Failure -> textureFailed(outcome.message)
             }
             if (subdividing) previewSubdivision(now)
+            // The post-bake refresh of the "Normal" view.
+            buildTextureNormalView(now)
             changed
         }
     }
@@ -2209,13 +2379,14 @@ class PrepareViewModel(
                 subdivision = if (pro) mode.subdivision else null,
             ).seeded()
         }
-        withTexturePaintingClosed { mesh -> editTexture(mesh, TextureLayerEdit.SetOptions(options), record = false) }
+        // apply_standard_mode_presets() changes what the view shows.
+        withTexturePaintingClosed { mesh -> editTexture(mesh, TextureLayerEdit.SetOptions(options), record = false, refresh = true) }
     }
 
-    /** Pro mode's "Result": the stack's options, kept with the object once [commit]. */
+    /** Pro mode's "Result" and the colour card: the stack's options, kept with the object once [commit]. */
     fun setTextureOptions(options: TextureStackOptions, commit: Boolean = true) {
-        updateTexture { it.copy(options = options, preview = null) }
-        if (!commit) return
+        updateTexture { it.copy(options = options) }
+        if (!commit) return refreshTextureLive()
         withTexturePaintingClosed { mesh -> editTexture(mesh, TextureLayerEdit.SetOptions(options)) }
     }
 
@@ -2241,7 +2412,7 @@ class PrepareViewModel(
     fun toggleSubdivisionPreview() {
         val texture = textureOpen()?.texture ?: return
         if (texture.subdivision != null) return updateTexture { it.copy(subdivision = null) }
-        updateTexture { it.copy(subdivision = TextureSubdivision(), preview = null) }
+        updateTexture { it.copy(subdivision = TextureSubdivision(), normalView = false, preview = null, previewColors = emptyList()) }
         rebuildSubdivisionPreview()
     }
 
@@ -2364,12 +2535,12 @@ class PrepareViewModel(
         if (texture.adjusting == null) return
         updateTexture { mode -> mode.copy(adjusting = mode.adjusting?.copy(adjust = adjust)) }
         refreshTextureAdjustImage()
-        if (commit && texture.preview != null) showTextureNormalView()
+        if (commit && texture.normalView) showTextureNormalView() else if (!commit) refreshTextureLive()
     }
 
     /** A panel slider let go: the model follows when its "Normal" view shows. */
     fun commitTextureAdjust() {
-        if (textureOpen()?.texture?.preview != null) showTextureNormalView()
+        if (textureOpen()?.texture?.normalView == true) showTextureNormalView()
     }
 
     /** Cancel, or the panel closed: the layer is as it was (close_image_adjust()). */
@@ -2377,7 +2548,7 @@ class PrepareViewModel(
         val texture = textureOpen()?.texture ?: return
         val adjusted = texture.adjusting?.adjust?.identity == false
         updateTexture { it.copy(adjusting = null) }
-        if (adjusted && texture.preview != null) showTextureNormalView()
+        if (adjusted && texture.normalView) showTextureNormalView()
     }
 
     /** "Save as copy" (commit_image_adjust()): the adjusted image joins the user's textures and the layer takes it. */
@@ -2386,7 +2557,7 @@ class PrepareViewModel(
         val adjusting = texture.adjusting ?: return
         if (adjusting.adjust.identity) return closeTextureAdjust()
         val tool = textureDisplacement ?: return
-        updateTexture { it.copy(adjusting = null, preview = null) }
+        updateTexture { it.copy(adjusting = null) }
         withTexturePaintingClosed { mesh ->
             editTexture(mesh, TextureLayerEdit.AdjustImage(adjusting.slot, adjusting.adjust))
             val library = tool.library()

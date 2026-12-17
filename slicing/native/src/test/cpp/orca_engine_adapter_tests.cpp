@@ -47,7 +47,10 @@
 #include "toolpaths_file.hpp"
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/I18N.hpp"
+#include "libslic3r/PNGReadWrite.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/TextureDisplacement.hpp"
+#include "libslic3r/TriangleSelector.hpp"
 #include "libslic3r/Utils.hpp"
 
 namespace orca = orcinus::orca;
@@ -10616,6 +10619,247 @@ TEST_CASE("Texture displacement's Pro mode subdivides the cube and a layer's ima
     REQUIRE(copy != library.end());
     std::string error;
     CHECK(orca::remove_user_texture(copy->path, error));
+}
+
+TEST_CASE("Texture displacement colours a layer in the filaments and the mixes its image needs", "[Adapter][TextureDisplacement][Mixed]")
+{
+    require_engine();
+    // Catch runs the cases in random order: the case installs its printer and starts from one red and one
+    // blue filament, which the gradient below needs mixes of.
+    const orca::PresetState installed = orca::apply_setup({"Bambu Lab A1"}, {"Bambu PLA Basic @BBL A1"});
+    INFO(installed.message);
+    REQUIRE(installed.status == orca::SceneStatus::success);
+    REQUIRE(orca::select_preset(orca::PresetChoice::printer, "Bambu Lab A1 0.4 nozzle").status == orca::SceneStatus::success);
+    for (std::size_t count = orca::describe_presets().selection.filaments.size(); count > 1; --count) {
+        REQUIRE(orca::remove_filament(std::int64_t(count) - 1).status == orca::SceneStatus::success);
+    }
+    REQUIRE(orca::select_preset(orca::PresetChoice::filament, "Bambu PLA Basic @BBL A1").status == orca::SceneStatus::success);
+    REQUIRE(orca::set_filament_color(0, {"#FF0000"}, false).status == orca::SceneStatus::success);
+    REQUIRE(orca::add_filament("#0000FF", "Bambu PLA Basic @BBL A1").status == orca::SceneStatus::success);
+    const orca::ProfileSelection profiles = orca::describe_presets().selection;
+    REQUIRE(profiles.filaments.size() == 2);
+
+    const orca::ModelInspection cube = orca::inspect_model({}, profiles, output_path("texture-color-cube.mesh"), {});
+    REQUIRE(cube.status == orca::SceneStatus::success);
+    std::vector<orca::PlateObject> plate = plate_of({}, matrix_of(cube));
+
+    // A colour image: red fading across it and blue rising down it, the purples between them no
+    // single filament prints. It spreads over many colour bins, as a photograph does: a gradient
+    // along one axis only falls in a handful and counts as flat colours (analyze_texture_detail()),
+    // which take no mixes.
+    const std::string gradient = output_path("texture-color-gradient.png");
+    std::vector<uint8_t> rgb;
+    for (int y = 0; y < 64; ++y) {
+        for (int x = 0; x < 64; ++x) {
+            rgb.insert(rgb.end(), {uint8_t(255 - x * 4), 0, uint8_t(y * 4)});
+        }
+    }
+    REQUIRE(Slic3r::png::write_rgb_to_file(gradient, 64, 64, rgb));
+
+    orca::TextureLayerEdit add;
+    add.kind = orca::TextureLayerEditKind::add;
+    add.texture = gradient;
+    const orca::TextureDisplacementState added = orca::edit_texture_displacement(plate.front(), add, profiles, output_path("texture-color-add"));
+    INFO(added.message);
+    REQUIRE(added.layers.size() == 1);
+    CHECK(added.layers.front().has_color);
+    // Nothing colours yet: the palette is the filaments.
+    CHECK_FALSE(added.colors);
+    CHECK(added.color_filaments == 2);
+    CHECK(added.max_mixes == int(Slic3r::EnforcerBlockerType::ExtruderMax) - 2);
+    CHECK(added.options.color_mix);
+    CHECK(added.options.color_mix_count == 8);
+    CHECK(added.options.color_despeckle == 2);
+    plate.front().painted = added.facets;
+
+    // "Colors" on, and the whole model painted with the layer.
+    orca::TextureLayerEdit colored;
+    colored.kind = orca::TextureLayerEditKind::set_settings;
+    colored.settings = added.layers.front().settings;
+    colored.settings.color = true;
+    const orca::TextureDisplacementState coloring = orca::edit_texture_displacement(plate.front(), colored, profiles, output_path("texture-color-on"));
+    REQUIRE(coloring.layers.front().settings.color);
+    plate.front().painted = coloring.facets;
+    orca::TextureLayerEdit whole;
+    whole.kind = orca::TextureLayerEditKind::select_whole_model;
+    whole.slot = 0;
+    const orca::TextureDisplacementState painted = orca::edit_texture_displacement(plate.front(), whole, profiles, output_path("texture-color-whole"));
+    plate.front().painted = painted.facets;
+    // cached_palette(): the two filaments and the purples between them (rank_mixes()), at most "Mixed colors".
+    CHECK(painted.colors);
+    CHECK(painted.printable_colors > 2);
+    CHECK(painted.printable_colors <= 2 + 8);
+
+    // "Mix filaments" off: the filaments alone.
+    orca::TextureLayerEdit unmixed;
+    unmixed.kind = orca::TextureLayerEditKind::set_options;
+    unmixed.options = painted.options;
+    unmixed.options.color_mix = false;
+    const orca::TextureDisplacementState single = orca::edit_texture_displacement(plate.front(), unmixed, profiles, output_path("texture-color-single"));
+    CHECK(single.printable_colors == 2);
+    orca::TextureLayerEdit mixed = unmixed;
+    mixed.options.color_mix = true;
+    mixed.options.color_mix_count = 2;
+    const orca::TextureDisplacementState two = orca::edit_texture_displacement(plate.front(), mixed, profiles, output_path("texture-color-two"));
+    CHECK(two.printable_colors == 4);
+    plate.front().painted = two.facets;
+
+    // The "Normal" view: the triangles of each colour, in the colour they print in.
+    const orca::TextureDisplacementPreview preview = orca::preview_texture_displacement(plate.front(), profiles, output_path("texture-color-preview"));
+    INFO(preview.message);
+    REQUIRE(preview.status == orca::SceneStatus::success);
+    REQUIRE_FALSE(preview.color_meshes.empty());
+    CHECK(preview.color_meshes.size() == preview.color_values.size());
+    CHECK(preview.color_meshes.size() == preview.color_volumes.size());
+    CHECK(std::find(preview.color_values.begin(), preview.color_values.end(), "#FF0000") != preview.color_values.end());
+    CHECK(std::find(preview.color_values.begin(), preview.color_values.end(), "#0000FF") != preview.color_values.end());
+
+    // Bake: the mixes it painted with are the slots the plate is to add, red and blue blended.
+    const orca::ImportedModels baked = orca::bake_texture_displacement(plate, 0, profiles, import_prefix("texture-color-baked"));
+    INFO(baked.message);
+    REQUIRE(baked.status == orca::SceneStatus::success);
+    REQUIRE(baked.objects.size() == 1);
+    REQUIRE_FALSE(baked.mixed_filaments.empty());
+    CHECK(baked.mixed_filaments.size() <= 2);
+    for (const orca::MixedFilament& mix : baked.mixed_filaments) {
+        CHECK(mix.components == std::vector<int>{1, 2});
+        REQUIRE(mix.ratios.size() == 2);
+        CHECK(mix.ratios[0] + mix.ratios[1] == 100);
+        CHECK(orca::add_mixed_filament(mix).status == orca::SceneStatus::success);
+    }
+    // The slots joined where the bake's paint names them: after the two filaments.
+    const orca::ProfileSelection with_mixes = orca::describe_presets().selection;
+    REQUIRE(with_mixes.filaments.size() == 2 + baked.mixed_filaments.size());
+    const orca::PaintingState colors = orca::painted_colors(plate_object_of(baked.objects.front()), with_mixes, output_path("texture-color-painted"));
+    REQUIRE(colors.status == orca::SceneStatus::success);
+    CHECK(std::find(colors.states.begin(), colors.states.end(), 1) != colors.states.end());
+    CHECK(std::find(colors.states.begin(), colors.states.end(), 2) != colors.states.end());
+    CHECK(std::find(colors.states.begin(), colors.states.end(), 3) != colors.states.end());
+
+    for (std::size_t count = orca::describe_presets().selection.filaments.size(); count > 1; --count) {
+        REQUIRE(orca::remove_filament(std::int64_t(count) - 1).status == orca::SceneStatus::success);
+    }
+    REQUIRE(orca::set_filament_color(0, {"#808080"}, false).status == orca::SceneStatus::success);
+}
+
+TEST_CASE("Texture displacement's Adjust placement anchors on the paint and a dragged layer moves in the stack", "[Adapter][TextureDisplacement]")
+{
+    require_engine();
+    const orca::ProfileSelection profiles = k2_plus_profiles();
+    const orca::ModelInspection cube = orca::inspect_model({}, profiles, output_path("texture-place-cube.mesh"), {});
+    REQUIRE(cube.status == orca::SceneStatus::success);
+    std::vector<orca::PlateObject> plate = plate_of({}, matrix_of(cube));
+
+    // Three layers, told apart by their depth.
+    orca::TextureDisplacementState state;
+    for (const double depth : {0.5, 0.6, 0.7}) {
+        orca::TextureLayerEdit add;
+        add.kind = orca::TextureLayerEditKind::add;
+        state = orca::edit_texture_displacement(plate.front(), add, profiles, output_path("texture-place-add"));
+        REQUIRE(state.status == orca::SceneStatus::success);
+        plate.front().painted = state.facets;
+        orca::TextureLayerEdit deeper;
+        deeper.kind = orca::TextureLayerEditKind::set_settings;
+        deeper.settings = state.layers.back().settings;
+        deeper.settings.depth = depth;
+        state = orca::edit_texture_displacement(plate.front(), deeper, profiles, output_path("texture-place-depth"));
+        plate.front().painted = state.facets;
+    }
+    REQUIRE(state.layers.size() == 3);
+    CHECK(state.layers[0].anchor.empty());
+
+    // The first layer painted on the top face, as the bucket fill paints it.
+    orca::PaintPlacement placement;
+    placement.texture_slot = 0;
+    REQUIRE(orca::begin_painting(plate.front(), orca::PaintKind::texture_displacement, profiles, output_path("texture-place-paint"), placement).status ==
+            orca::SceneStatus::success);
+    orca::PaintStroke stroke;
+    const std::vector<double> center = matrix_of(cube);
+    stroke.origin[0] = center[12];
+    stroke.origin[1] = center[13];
+    stroke.origin[2] = 100.0;
+    stroke.direction[2] = -1.0;
+    stroke.state = 1;
+    stroke.tool = orca::PaintTool::bucket;
+    stroke.starts = true;
+    CHECK(orca::paint(stroke, output_path("texture-place-paint")).hit);
+    plate.front().painted = orca::end_painting().facets;
+
+    // update_adjust_anchor(): the top's centre lifted clear of it, its normal up, and the box axes of an
+    // upward face - u along x, v down the image (-y).
+    state = orca::texture_displacement_state(plate.front(), profiles, output_path("texture-place-state"));
+    REQUIRE(state.layers.size() == 3);
+    const std::vector<double>& anchor = state.layers[0].anchor;
+    REQUIRE(anchor.size() == 12);
+    CHECK(anchor[2] > 10.0 + 0.2);
+    CHECK(anchor[9] == Catch::Approx(0.0).margin(1e-5));
+    CHECK(anchor[10] == Catch::Approx(0.0).margin(1e-5));
+    CHECK(anchor[11] == Catch::Approx(1.0));
+    CHECK(anchor[3] == Catch::Approx(1.0));
+    CHECK(anchor[7] == Catch::Approx(-1.0));
+    CHECK(state.layers[0].aspect == Catch::Approx(1.0));
+    CHECK(state.layers[1].anchor.empty());
+    CHECK(state.handle_half > 1.0);
+
+    // on_mouse_adjust_texture(): the offset a drag of the handle by d (in the patch's plane) leaves is
+    // offset - R(d / tiling_scale), v scaled by the aspect - so the texel that was under p is under p + d.
+    Slic3r::TextureDisplacementLayer layer;
+    layer.tiling_scale = 10.f;
+    layer.rotation_deg = 30.f;
+    layer.offset = Slic3r::Vec2f(0.1f, -0.2f);
+    const float aspect = 2.f;
+    const Slic3r::Vec3f normal(0.f, 0.f, 1.f);
+    const Slic3r::Vec3f p(3.f, 4.f, 10.f);
+    const Slic3r::Vec2f d(2.5f, -1.5f);
+    const Slic3r::Vec2f before = Slic3r::apply_uv_transform(Slic3r::project_planar(p, normal), layer, aspect);
+    const float rad = layer.rotation_deg * float(M_PI) / 180.f;
+    Slic3r::Vec2f moved((d.x() * std::cos(rad) - d.y() * std::sin(rad)) / layer.tiling_scale,
+                        (d.x() * std::sin(rad) + d.y() * std::cos(rad)) / layer.tiling_scale * aspect);
+    Slic3r::TextureDisplacementLayer dragged = layer;
+    dragged.offset = layer.offset - moved;
+    Slic3r::Vec3f u_axis;
+    Slic3r::Vec3f v_axis;
+    Slic3r::box_projection_axes(normal, u_axis, v_axis);
+    const Slic3r::Vec2f after = Slic3r::apply_uv_transform(Slic3r::project_planar(p + u_axis * d.x() + v_axis * d.y(), normal), dragged, aspect);
+    CHECK(after.x() == Catch::Approx(before.x()).margin(1e-5));
+    CHECK(after.y() == Catch::Approx(before.y()).margin(1e-5));
+
+    // The offset is the layer's, kept with the object.
+    orca::TextureLayerEdit offset;
+    offset.kind = orca::TextureLayerEditKind::set_settings;
+    offset.settings = state.layers[0].settings;
+    offset.settings.offset_u = 0.25;
+    offset.settings.offset_v = -0.5;
+    state = orca::edit_texture_displacement(plate.front(), offset, profiles, output_path("texture-place-offset"));
+    REQUIRE(state.layers.size() == 3);
+    CHECK(state.layers[0].settings.offset_u == Catch::Approx(0.25));
+    CHECK(state.layers[0].settings.offset_v == Catch::Approx(-0.5));
+    plate.front().painted = state.facets;
+
+    // move_texture_layer(): the first layer dropped below the last takes its place, the others shift up,
+    // and its paint goes with it.
+    orca::TextureLayerEdit move;
+    move.kind = orca::TextureLayerEditKind::move;
+    move.slot = 0;
+    move.other_slot = 3;
+    state = orca::edit_texture_displacement(plate.front(), move, profiles, output_path("texture-place-move"));
+    REQUIRE(state.layers.size() == 3);
+    CHECK(state.layers[0].settings.depth == Catch::Approx(0.6));
+    CHECK(state.layers[1].settings.depth == Catch::Approx(0.7));
+    CHECK(state.layers[2].settings.depth == Catch::Approx(0.5));
+    CHECK_FALSE(state.layers[0].painted);
+    CHECK(state.layers[2].painted);
+    CHECK(state.layers[2].settings.offset_u == Catch::Approx(0.25));
+    plate.front().painted = state.facets;
+
+    // Back up to the top: dropped on the first layer it lands above it.
+    move.slot = 2;
+    move.other_slot = 0;
+    state = orca::edit_texture_displacement(plate.front(), move, profiles, output_path("texture-place-back"));
+    CHECK(state.layers[0].settings.depth == Catch::Approx(0.5));
+    CHECK(state.layers[1].settings.depth == Catch::Approx(0.6));
+    CHECK(state.layers[2].settings.depth == Catch::Approx(0.7));
+    CHECK(state.layers[0].painted);
 }
 
 // An IDEX printer of the Vivedino profiles: the modes its plates take

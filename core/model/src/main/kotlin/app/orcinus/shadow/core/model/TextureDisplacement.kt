@@ -32,13 +32,19 @@ data class TextureLayerSettings(
     val blend: TextureBlend = TextureBlend.ADD,
     /** view_project_projective: placed by the projection frame; false goes back to the view's axes ("Clear"). */
     val viewProjective: Boolean = false,
+    /** color_enabled ("Colors"): the painted area prints in the image's colours as well as its relief. */
+    val color: Boolean = false,
+    /** offset: where the texture lies, in uv, as "Adjust placement" drags it. */
+    val offsetU: Double = 0.0,
+    val offsetV: Double = 0.0,
 )
 
 /**
  * TextureDisplacementOptions of the stack: Pro mode's "Result" (whether the
  * relief runs to the border of the paint, the smoothing with its strength in
- * 0..1, its passes and the outer ring), which pipeline bakes, and where the
- * panel was left ([panelMode] 0 Standard, 1 Pro, and the [activeSlot]).
+ * 0..1, its passes and the outer ring), which pipeline bakes, where the panel
+ * was left ([panelMode] 0 Standard, 1 Pro, and the [activeSlot]), and the
+ * colouring layers' "Mix filaments", "Mixed colors" and "Denoise".
  */
 data class TextureStackOptions(
     val displaceBorder: Boolean = true,
@@ -49,6 +55,9 @@ data class TextureStackOptions(
     val pipelineV2: Boolean = true,
     val panelMode: Int = 0,
     val activeSlot: Int = 0,
+    val colorMix: Boolean = true,
+    val colorMixCount: Int = 8,
+    val colorDespeckle: Int = 2,
 ) {
     val pro: Boolean get() = panelMode != 0
 }
@@ -76,14 +85,26 @@ data class TextureCamera(val view: List<Double>, val projection: List<Double>, v
 /**
  * A texture layer as the tool shows it: its settings, its height map as a
  * PNG file (null when it has none), whether some model part is painted with
- * it, and whether its image has colours.
+ * it, whether its image has colours, where "Adjust placement" anchors its
+ * handle (null while nothing is painted with it), and its image's width over
+ * its height (layer_texture_aspect()).
  */
 data class TextureLayerState(
     val settings: TextureLayerSettings,
     val image: ScenePath? = null,
     val painted: Boolean = false,
     val hasColor: Boolean = false,
+    val anchor: TextureAnchor? = null,
+    val aspect: Double = 1.0,
 )
+
+/**
+ * update_adjust_anchor() of a layer, in the first model part's own
+ * coordinates: the plane a drag is measured against (adjust_plane_point(),
+ * the paint's centroid lifted clear of the surface), the paint's u and v
+ * axes (adjust_tangent_basis()) and its mean normal.
+ */
+data class TextureAnchor(val plane: Vector3, val u: Vector3, val v: Vector3, val normal: Vector3)
 
 /**
  * The texture displacement of an object: the layer stack of its first model
@@ -111,6 +132,15 @@ data class TextureDisplacementState(
     val hasModelUv: Boolean = false,
     /** What the edit told (show_error()). */
     val notices: List<SettingsDialog> = emptyList(),
+    /** any_layer_colors(): some layer colours what it paints. */
+    val colors: Boolean = false,
+    /** The colour card's printable colours of the palette, the filaments it is made of, and the most "Mixed colors". */
+    val printableColors: Int = 0,
+    val colorFilaments: Int = 0,
+    val maxMixes: Int = 1,
+    /** The volume of the first model part (ModelObject::volumes), and the half size of "Adjust placement"'s panel there. */
+    val ownerVolume: Int = 0,
+    val handleHalf: Double = 1.0,
 )
 
 sealed interface TextureDisplacementOutcome {
@@ -165,6 +195,13 @@ sealed interface TextureLayerEdit {
 
     /** commit_image_adjust(): the adjusted image saved among the user's textures, the layer at [slot] on it. */
     data class AdjustImage(val slot: Int, val adjust: TextureImageAdjust) : TextureLayerEdit
+
+    /**
+     * move_texture_layer(): the layer at [slot] dragged to the place [to] in
+     * the stack's order (an insertion index), the layers between shifting
+     * over by one.
+     */
+    data class Move(val slot: Int, val to: Int) : TextureLayerEdit
 }
 
 /**
@@ -174,7 +211,19 @@ sealed interface TextureLayerEdit {
  * not -1, is the layer the open image-adjustment panel shows [adjust] on.
  */
 sealed interface TextureJob {
-    data class Bake(val adjustSlot: Int = -1, val adjust: TextureImageAdjust = TextureImageAdjust()) : TextureJob
+    /**
+     * [layer], [options], [refineMm] and [budgetK]: the "Normal" view of the
+     * active layer, the stack's options and the quality as their sliders show
+     * them before they are kept ("Auto"); null for what is kept.
+     */
+    data class Bake(
+        val adjustSlot: Int = -1,
+        val adjust: TextureImageAdjust = TextureImageAdjust(),
+        val layer: TextureLayerSettings? = null,
+        val options: TextureStackOptions? = null,
+        val refineMm: Double? = null,
+        val budgetK: Int? = null,
+    ) : TextureJob
 
     /** remesh_model(): [sharpDeg] 0 keeps no edge. */
     data class Remesh(val edgeMm: Double, val sharpDeg: Double) : TextureJob
@@ -182,7 +231,7 @@ sealed interface TextureJob {
     /** subdivide_model() */
     data class Subdivide(val count: Int) : TextureJob
 
-    /** subdivide_model_adaptive(), its budget in thousands of triangles added. */
+    /** subdivide_model_adaptive(), its budget in thousands of triangles added; [colorMm] where colours meet, 0 for none. */
     data class SubdivideAdaptive(
         val targetMm: Double,
         val detailMm: Double,
@@ -190,6 +239,7 @@ sealed interface TextureJob {
         val borderMm: Double,
         val feature: Boolean,
         val budgetK: Int,
+        val colorMm: Double = 0.0,
     ) : TextureJob
 
     /** smooth_model() */
@@ -201,18 +251,26 @@ sealed interface TextureJob {
 
 /** The "Normal" view: each painted model part displaced as Bake would, a mesh file per volume (ModelObject::volumes). */
 sealed interface TextureDisplacementPreviewOutcome {
-    /** [triangles]: of a subdivision's preview; [image]: the image-adjustment panel's picture. */
+    /**
+     * [triangles]: of a subdivision's preview; [image]: the image-adjustment
+     * panel's picture; [colors]: the triangles of each colour a colouring
+     * layer prints in (group_preview_by_color()).
+     */
     data class Success(
         val meshes: List<ScenePath>,
         val volumes: List<Int>,
         val triangles: Int = -1,
         val image: ScenePath? = null,
+        val colors: List<TexturePreviewColor> = emptyList(),
     ) : TextureDisplacementPreviewOutcome
 
     data object Cancelled : TextureDisplacementPreviewOutcome
 
     data class Failure(val message: String) : TextureDisplacementPreviewOutcome
 }
+
+/** The triangles of the [volume]'s preview that print in [color] ("#RRGGBB"), as the [mesh] file. */
+data class TexturePreviewColor(val volume: Int, val mesh: ScenePath, val color: String)
 
 /** A texture of TextureLibrary: shipped, or the user's own ([user]). */
 data class TextureLibraryEntry(val name: String, val path: String, val user: Boolean)

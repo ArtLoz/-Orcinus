@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -26,21 +27,32 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import app.orcinus.shadow.core.designsystem.component.OrcaButton
 import app.orcinus.shadow.core.designsystem.component.OrcaButtonSize
 import app.orcinus.shadow.core.designsystem.component.OrcaButtonStyle
@@ -62,6 +74,7 @@ import app.orcinus.shadow.core.model.TextureStackOptions
 import app.orcinus.shadow.core.model.TextureTileMethod
 import app.orcinus.shadow.core.ui.orca.orcaString
 import app.orcinus.shadow.core.ui.orca.orcaText
+import app.orcinus.shadow.render.scene.TextureAdjustTouch
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.pow
@@ -124,6 +137,16 @@ internal class TextureActions(
     val commitAdjust: () -> Unit = {},
     val closeAdjust: () -> Unit = {},
     val saveAdjust: () -> Unit = {},
+    /** A layer dragged in the list to the place [to] in the stack's order (move_texture_layer()). */
+    val moveTo: (slot: Int, to: Int) -> Unit = { _, _ -> },
+    /** The View row's "Auto" and "Wireframe". */
+    val setAutoUpdate: (Boolean) -> Unit = {},
+    val toggleWireframe: () -> Unit = {},
+    /** "Adjust placement", and the placement its handle on the model leaves the texture in. */
+    val toggleAdjustPlacement: () -> Unit = {},
+    val adjustPlacement: (TextureAdjustTouch) -> Unit = {},
+    /** The finger that painted let go. */
+    val endStroke: () -> Unit = {},
 ) {
     companion object {
         val NONE = TextureActions()
@@ -135,9 +158,11 @@ internal class TextureActions(
  * paints the active layer or erases it, with the brush (circle or sphere),
  * faces or a connected area, "Select whole model" and "Erase whole model";
  * the texture layers, each with its texture, how far it is painted, Move up /
- * Move down and Remove, and "+ Add layer"; the active layer's settings with
- * its mapping (the view projection and its frame) and "Adjust image"; the
- * "Normal" view; in Pro mode the mesh preparation (Subdivision, Remeshing)
+ * Move down and Remove, a long press and drag to put it elsewhere in the
+ * stack, and "+ Add layer"; the active layer's settings with its colours,
+ * its mapping (the view projection and its frame), "Adjust placement" and
+ * "Adjust image"; the View row ("Normal", "Wireframe" and "Auto"); in Pro
+ * mode the mesh preparation (Subdivision, Remeshing)
  * and the stack's Result; the default pipeline's quality; and Bake with its
  * progress, Stop and what it will make. Settings apply once a slider is let
  * go, as the gizmo bakes them. [camera] is the 3D view's, which the view
@@ -216,16 +241,7 @@ internal fun TextureDisplacementPanel(
         }
 
         Heading(orcaString("Texture layers"))
-        texture.layers.forEachIndexed { index, layer ->
-            LayerRow(
-                layer = layer,
-                active = layer.settings.slot == texture.activeSlot,
-                first = index == 0,
-                last = index == texture.layers.lastIndex,
-                enabled = !busy,
-                actions = actions,
-            )
-        }
+        LayerList(texture, enabled = !busy, actions = actions)
         OrcaButton(
             text = "+  " + orcaString("Add layer"),
             size = OrcaButtonSize.Compact,
@@ -237,14 +253,25 @@ internal fun TextureDisplacementPanel(
             LayerSettings(texture, active, base = texture.layers.firstOrNull()?.settings?.slot == active.settings.slot, enabled = !busy, actions = actions, camera = camera)
         }
 
+        // The View row: the real geometry ("Normal"), the mesh's edges over what is on screen
+        // ("Wireframe", independent of the view), and whether the view follows a slider as it moves ("Auto").
         Heading(orcaString("View"))
-        OrcaButton(
-            text = orcaString("Normal"),
-            size = OrcaButtonSize.Compact,
-            style = if (texture.preview != null) OrcaButtonStyle.Confirm else OrcaButtonStyle.Regular,
-            enabled = (!busy || texture.preview != null) && texture.painted,
-            onClick = actions.togglePreview,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OrcaButton(
+                text = orcaString("Normal"),
+                size = OrcaButtonSize.Compact,
+                style = if (texture.normalView) OrcaButtonStyle.Confirm else OrcaButtonStyle.Regular,
+                enabled = (!busy || texture.normalView) && (texture.painted || texture.normalView),
+                onClick = actions.togglePreview,
+            )
+            OrcaButton(
+                text = orcaString("Wireframe"),
+                size = OrcaButtonSize.Compact,
+                style = if (texture.wireframe) OrcaButtonStyle.Confirm else OrcaButtonStyle.Regular,
+                onClick = actions.toggleWireframe,
+            )
+        }
+        PaintingCheck(orcaString("Auto"), texture.autoUpdate) { actions.setAutoUpdate(it) }
         // Mesh preparation: Pro only. Standard pins all of it and runs it from Bake.
         if (texture.options.pro) MeshPreparation(texture, enabled = !busy, actions = actions)
         Quality(texture, enabled = !busy, actions = actions)
@@ -305,14 +332,112 @@ private fun Dimmed(text: String) {
     Text(text, color = OrcaTheme.colors.textDimmed, style = OrcaTheme.typography.body12)
 }
 
+/**
+ * The layer list: each layer a row. A long press picks a row up and a drag
+ * carries it; dropped on another layer it takes that layer's place and the
+ * layers between shift over by one (move_texture_layer()), so it lands above
+ * the layer when it moves up and below it when it moves down - a line on that
+ * side shows where. The arrows move it the same way.
+ */
+@Composable
+private fun LayerList(texture: TextureToolMode, enabled: Boolean, actions: TextureActions) {
+    val layers = texture.layers
+    val accent = OrcaTheme.colors.accent
+    // The row picked up, by its place in the list, and how far the finger has carried it.
+    var dragged by remember { mutableStateOf<Int?>(null) }
+    var carried by remember { mutableFloatStateOf(0f) }
+    // Where each row stands in the list and how tall it is, as laid out.
+    val tops = remember { mutableStateMapOf<Int, Float>() }
+    val heights = remember { mutableStateMapOf<Int, Int>() }
+    val current by rememberUpdatedState(layers)
+    val move by rememberUpdatedState(actions.moveTo)
+    // The layer under the middle of the row carried, the one it is dropped on.
+    fun targetOf(from: Int): Int? {
+        val middle = (tops[from] ?: return null) + carried + (heights[from] ?: 0) / 2f
+        return current.indices.firstOrNull { index ->
+            val top = tops[index] ?: return@firstOrNull false
+            middle >= top && middle < top + (heights[index] ?: 0)
+        }
+    }
+    val target = dragged?.let(::targetOf)
+    Column(Modifier.fillMaxWidth()) {
+        layers.forEachIndexed { index, layer ->
+            val lifted = dragged == index
+            val from = dragged
+            // The line on the side the carried layer lands: below the target when it moves down, above when up.
+            val dropLine = if (from != null && target == index && target != from) (if (from < index) 1 else -1) else 0
+            LayerRow(
+                layer = layer,
+                active = layer.settings.slot == texture.activeSlot,
+                first = index == 0,
+                last = index == layers.lastIndex,
+                enabled = enabled,
+                actions = actions,
+                modifier = Modifier
+                    .onGloballyPositioned { coordinates ->
+                        if (!lifted) {
+                            tops[index] = coordinates.positionInParent().y
+                            heights[index] = coordinates.size.height
+                        }
+                    }
+                    .zIndex(if (lifted) 1f else 0f)
+                    .graphicsLayer {
+                        translationY = if (lifted) carried else 0f
+                        alpha = if (lifted) 0.65f else 1f
+                    }
+                    .drawWithContent {
+                        drawContent()
+                        if (dropLine != 0) {
+                            val y = if (dropLine > 0) size.height + 1.dp.toPx() else -1.dp.toPx()
+                            drawLine(accent, Offset(0f, y), Offset(size.width, y), 2.dp.toPx())
+                        }
+                    }
+                    .pointerInput(enabled, index) {
+                        if (!enabled) return@pointerInput
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = {
+                                dragged = index
+                                carried = 0f
+                            },
+                            onDragEnd = {
+                                val to = targetOf(index)
+                                val slot = current.getOrNull(index)?.settings?.slot
+                                dragged = null
+                                carried = 0f
+                                // Dropped on another layer: move_to = its index, plus one when moving down.
+                                if (to != null && to != index && slot != null) move(slot, to + if (index < to) 1 else 0)
+                            },
+                            onDragCancel = {
+                                dragged = null
+                                carried = 0f
+                            },
+                            onDrag = { change, amount ->
+                                change.consume()
+                                carried += amount.y
+                            },
+                        )
+                    },
+            )
+        }
+    }
+}
+
 /** A layer of the stack: its texture, name and depth (or "not painted"), and its buttons; a tap makes it the one painted. */
 @Composable
-private fun LayerRow(layer: TextureLayerState, active: Boolean, first: Boolean, last: Boolean, enabled: Boolean, actions: TextureActions) {
+private fun LayerRow(
+    layer: TextureLayerState,
+    active: Boolean,
+    first: Boolean,
+    last: Boolean,
+    enabled: Boolean,
+    actions: TextureActions,
+    modifier: Modifier = Modifier,
+) {
     val colors = OrcaTheme.colors
     val slot = layer.settings.slot
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(vertical = 2.dp)
             .border(1.dp, if (active) colors.accent else colors.border, OrcaTheme.shapes.control)
@@ -408,6 +533,16 @@ private fun LayerSettings(
         LayerSlider("", settings.edgeFadeAmount, 0.02..1.0, "%.2f", enabled, { set(settings.copy(edgeFadeAmount = it)) }, commit)
     }
     PaintingCheck(orcaString("Invert"), settings.invert) { actions.setLayer(settings.copy(invert = it), true) }
+    // "Colors": only a texture that has colour has any to give - offered, but faded, with the reason, on a grey one.
+    Box(Modifier.alpha(if (layer.hasColor) 1f else 0.4f)) {
+        PaintingCheck(orcaString("Colors"), settings.color && layer.hasColor) { if (enabled && layer.hasColor) actions.setLayer(settings.copy(color = it), true) }
+    }
+    if (!layer.hasColor) {
+        Dimmed(orcaString("This texture is a grayscale height map, so it has no colors to apply. Import a color image to use this."))
+    } else if (settings.color) {
+        // The rest of colour belongs to the whole stack, so it shows under the layer that turned colour on.
+        ColorMixing(texture, enabled, actions)
+    }
     Text(orcaString("Mapping", "Texture Displacement"), color = OrcaTheme.colors.textDimmed, style = OrcaTheme.typography.body12)
     // One choice per TextureProjectionMethod, in the enum's order; only a model with a UV channel can be mapped by it.
     PaintingChoices(
@@ -447,6 +582,57 @@ private fun LayerSettings(
             onSelect = { actions.setLayer(settings.copy(blend = it), true) },
         )
     }
+    // Placement on the model: a handle on the active layer's paint moves the texture; two fingers on it scale and turn it.
+    OrcaButton(
+        text = orcaString("Adjust placement"),
+        size = OrcaButtonSize.Compact,
+        style = if (texture.adjustPlacement) OrcaButtonStyle.Confirm else OrcaButtonStyle.Regular,
+        enabled = enabled || texture.adjustPlacement,
+        onClick = actions.toggleAdjustPlacement,
+    )
+    if (texture.adjustPlacement) Dimmed(orcaString("Adjust placement - drag the handle on the model to move the texture"))
+    if (texture.adjustNeedsPaint) Warning(orcaString("Paint something with this layer first."))
+}
+
+/**
+ * The colour card of a colouring layer: "Mix filaments", how many "Mixed
+ * colors" a bake may add (as many as there are filament slots left) with the
+ * printable colours they make, and "Denoise". Each is the stack's.
+ */
+@Composable
+private fun ColorMixing(texture: TextureToolMode, enabled: Boolean, actions: TextureActions) {
+    val options = texture.options
+    PaintingCheck(orcaString("Mix filaments"), options.colorMix) { if (enabled) actions.setOptions(options.copy(colorMix = it), true) }
+    if (options.colorMix) {
+        val most = texture.maxMixes.coerceAtLeast(1)
+        PaintingSlider(
+            label = orcaString("Mixed colors"),
+            value = options.colorMixCount.coerceIn(1, most).toFloat(),
+            range = 1f..max(2, most).toFloat(),
+            text = options.colorMixCount.toString(),
+            onChange = { actions.setOptions(options.copy(colorMixCount = it.roundToInt().coerceIn(1, most)), false) },
+            enabled = enabled,
+            onFinished = actions.commitOptions,
+        )
+        val filaments = texture.colorFilaments
+        val printable = texture.printableColors
+        // TRN The %2% part of "%1% printable colors %2%"; %1% is the number of filaments.
+        val fromFilaments = orcaText(OrcaText("from %1% filament", listOf(filaments.toString()), msgidPlural = "from %1% filaments", count = filaments.toLong()))
+        Dimmed(
+            orcaText(
+                OrcaText("%1% printable color %2%", listOf(printable.toString(), fromFilaments), msgidPlural = "%1% printable colors %2%", count = printable.toLong()),
+            ),
+        )
+    }
+    PaintingSlider(
+        label = orcaString("Denoise"),
+        value = options.colorDespeckle.toFloat(),
+        range = 0f..6f,
+        text = options.colorDespeckle.toString(),
+        onChange = { actions.setOptions(options.copy(colorDespeckle = it.roundToInt()), false) },
+        enabled = enabled,
+        onFinished = actions.commitOptions,
+    )
 }
 
 /**
@@ -565,6 +751,10 @@ private fun MeshPreparation(texture: TextureToolMode, enabled: Boolean, actions:
             LayerSlider(orcaString("Min edge"), mesh.minEdgeMm, 0.001..20.0, "%.3f mm", enabled, { set(mesh.copy(minEdgeMm = it)) }, actions.commitMesh, log = true)
         }
         LayerSlider(orcaString("Edge detail"), mesh.borderMm, 0.0..5.0, "%.3f mm", enabled, { set(mesh.copy(borderMm = it)) }, actions.commitMesh)
+        // Triangle size where two colours meet: only while a layer colours.
+        if (texture.colors) {
+            LayerSlider(orcaString("Color detail"), mesh.colorMm, 0.0..5.0, "%.3f mm", enabled, { set(mesh.copy(colorMm = it)) }, actions.commitMesh)
+        }
         Dimmed(orcaString("Triangle budget: set with Triangles, below."))
         texture.subdivision?.triangles?.takeIf { it > 0 }?.let { triangles ->
             Text(

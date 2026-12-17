@@ -8,4 +8,7 @@ parcelable TextureLayerStateParcel {
     @nullable String image;
     boolean painted;
     boolean hasColor;
+    /** TextureAnchor: plane point, u, v and normal; null for none. */
+    @nullable double[] anchor;
+    double aspect = 1.0;
 }

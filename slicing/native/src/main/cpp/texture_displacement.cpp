@@ -14,8 +14,10 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <numeric>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <boost/algorithm/string/case_conv.hpp>
@@ -29,16 +31,22 @@
 #include "engine_context.hpp"
 #include "libslic3r/AABBMesh.hpp"
 #include "libslic3r/AABBTreeIndirect.hpp"
+#include "libslic3r/Color.hpp"
+#include "libslic3r/FilamentMixer.hpp"
 #include "libslic3r/Geometry.hpp"
 #include "libslic3r/MeshBoolean.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PNGReadWrite.hpp"
+#include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/TextureDisplacement.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/TriangleSelector.hpp"
 #include "libslic3r/Utils.hpp"
 #include "orca_engine_adapter.hpp"
 #include "settings_dialogs.hpp"
+
+// DeltaE00() of slic3r/Utils/ColorSpaceConvert.cpp, carried over in color_space.cpp.
+float DeltaE00(float l1, float a1, float b1, float l2, float a2, float b2);
 
 namespace orcinus::orca {
 
@@ -198,6 +206,9 @@ TextureLayerSettings settings_of(const Slic3r::TextureDisplacementLayer& layer)
     settings.projection = int(layer.projection_method);
     settings.blend = int(layer.blend_mode);
     settings.view_projective = layer.view_project_projective;
+    settings.color = layer.color_enabled;
+    settings.offset_u = layer.offset.x();
+    settings.offset_v = layer.offset.y();
     return settings;
 }
 
@@ -216,6 +227,8 @@ void apply_settings(const TextureLayerSettings& settings, Slic3r::TextureDisplac
     layer.tile_method = static_cast<Slic3r::TextureTileMethod>(settings.tile_method);
     layer.projection_method = static_cast<Slic3r::TextureProjectionMethod>(settings.projection);
     layer.blend_mode = static_cast<Slic3r::TextureBlendMode>(settings.blend);
+    layer.color_enabled = settings.color;
+    layer.offset = Slic3r::Vec2f(float(settings.offset_u), float(settings.offset_v));
     // The projection frame's "Clear": back to the plain axis projection.
     if (!settings.view_projective) {
         layer.view_project_projective = false;
@@ -235,6 +248,463 @@ bool set_layer_texture(Slic3r::TextureDisplacementLayer& layer, const std::strin
     return true;
 }
 
+// The colour part of GLGizmoTextureDisplacement.cpp (cached_palette(),
+// filament_palette(), mix_targets(), rank_mixes(), pick_mixes(),
+// make_palette(), palette_filaments(), make_palette_quantizer(),
+// color_settings_for()) and Sidebar::ensure_mixed_filament() of Plater.cpp,
+// which the desktop app keeps in its GUI library.
+namespace palette {
+
+using Slic3r::ColorRGBA;
+using Slic3r::Vec3f;
+using PaletteEntry = Slic3r::PrintableColor;
+
+// Edge of the RGB lookup cube make_palette_quantizer() builds.
+constexpr int PALETTE_LUT_EDGE = 24;
+// A mix is spent only where it beats the nearest single filament by this much (CIEDE2000).
+constexpr float PREFER_PURE_DE = 2.f;
+// mix_targets(): the most pixels read per layer, and the histogram bins kept over all layers.
+constexpr std::size_t MIX_TARGET_SAMPLES = std::size_t(1) << 20;
+constexpr std::size_t MIX_TARGET_BINS = 256;
+// rank_mixes() stops once the best remaining mix would improve the match by less than this.
+constexpr float MIN_MIX_GAIN = 0.05f;
+
+// MixTarget: a bin of the textures' colour histogram, in CIELAB, and its share of the pixels.
+struct MixTarget {
+    Vec3f lab;
+    float weight;
+};
+
+// srgb_to_lab(): sRGB (0..1) to CIELAB, D65.
+Vec3f srgb_to_lab(const Vec3f& c)
+{
+    const auto lin = [](float v) { return v > 0.04045f ? std::pow((v + 0.055f) / 1.055f, 2.4f) : v / 12.92f; };
+    const float r = lin(c.x()), g = lin(c.y()), b = lin(c.z());
+    const float x = (0.4124f * r + 0.3576f * g + 0.1805f * b) / 0.95047f;
+    const float y = (0.2126f * r + 0.7152f * g + 0.0722f * b);
+    const float z = (0.0193f * r + 0.1192f * g + 0.9505f * b) / 1.08883f;
+    const auto f = [](float t) { return t > 0.008856f ? std::cbrt(t) : 7.787f * t + 16.f / 116.f; };
+    const float fx = f(x), fy = f(y), fz = f(z);
+    return Vec3f(116.f * fy - 16.f, 500.f * (fx - fy), 200.f * (fy - fz));
+}
+
+float delta_e(const Vec3f& l, const Vec3f& r)
+{
+    return DeltaE00(l.x(), l.y(), l.z(), r.x(), r.y(), r.z());
+}
+
+// filament_palette(): the loaded physical filaments (get_extruders_colors() without the mixed
+// slots), clamped to the states mmu_segmentation_facets can address; filament i is extruder i.
+std::vector<ColorRGBA> filament_palette(const Slic3r::DynamicPrintConfig& project_config, const std::size_t filament_count)
+{
+    const auto* colours = project_config.option<Slic3r::ConfigOptionStrings>("filament_colour");
+    const auto* is_mixed = project_config.option<Slic3r::ConfigOptionBools>("filament_is_mixed");
+    std::vector<ColorRGBA> palette;
+    for (std::size_t i = 0; i < filament_count; ++i) {
+        if (is_mixed != nullptr && i < is_mixed->values.size() && is_mixed->values[i]) {
+            continue;
+        }
+        ColorRGBA colour = ColorRGBA::GRAY();
+        if (colours != nullptr && i < colours->values.size()) {
+            Slic3r::decode_color(colours->values[i], colour);
+        }
+        palette.push_back(colour);
+    }
+    if (palette.size() > std::size_t(Slic3r::EnforcerBlockerType::ExtruderMax)) {
+        palette.resize(std::size_t(Slic3r::EnforcerBlockerType::ExtruderMax));
+    }
+    return palette;
+}
+
+// mix_targets(): the colours worth mixing for - those of the colouring layers whose image is not
+// made of flat colours - as a 16-level histogram per layer, the layers weighing the same.
+std::vector<MixTarget> mix_targets(const std::vector<Slic3r::TextureDisplacementLayer>& layers)
+{
+    std::vector<std::vector<MixTarget>> per_layer;
+    for (const Slic3r::TextureDisplacementLayer& layer : layers) {
+        if (!layer.color_enabled || layer.empty() || Slic3r::analyze_texture_detail(layer).flat_colors) {
+            continue;
+        }
+        Slic3r::TextureDisplacementLayer raw = layer;
+        raw.smoothing = 0.f;
+        const Slic3r::DecodedHeightTexture tex = Slic3r::decode_height_texture(raw);
+        if (!tex.has_color()) {
+            continue;
+        }
+        struct Bin {
+            double r = 0., g = 0., b = 0.;
+            uint32_t n = 0;
+        };
+        std::vector<Bin> bins(std::size_t(16 * 16 * 16));
+        // Past the budget, one pixel from each run of `stride`, at an offset jittered by a fixed-seed generator.
+        const std::size_t npx = std::size_t(tex.width) * std::size_t(tex.height);
+        const std::size_t stride = std::max<std::size_t>(1, npx / MIX_TARGET_SAMPLES);
+        uint64_t state = 0x9E3779B97F4A7C15ull;
+        std::size_t sampled = 0;
+        for (std::size_t start = 0; start < npx; start += stride) {
+            state = state * 6364136223846793005ull + 1442695040888963407ull;
+            const std::size_t i = start + std::size_t((uint64_t(uint32_t(state >> 32)) * uint64_t(stride)) >> 32);
+            if (i >= npx) {
+                break;
+            }
+            const uint8_t* px = &tex.rgb[i * 3];
+            Bin& bin = bins[std::size_t(px[0] >> 4) * 256 + std::size_t(px[1] >> 4) * 16 + std::size_t(px[2] >> 4)];
+            bin.r += px[0];
+            bin.g += px[1];
+            bin.b += px[2];
+            ++bin.n;
+            ++sampled;
+        }
+        std::vector<MixTarget> targets;
+        for (const Bin& bin : bins) {
+            if (bin.n > 0) {
+                const double inv = 1. / (255. * double(bin.n));
+                targets.push_back({srgb_to_lab(Vec3f(float(bin.r * inv), float(bin.g * inv), float(bin.b * inv))), float(double(bin.n) / double(sampled))});
+            }
+        }
+        per_layer.push_back(std::move(targets));
+    }
+    std::vector<MixTarget> out;
+    for (std::vector<MixTarget>& targets : per_layer) {
+        for (MixTarget& t : targets) {
+            t.weight /= float(per_layer.size());
+            out.push_back(t);
+        }
+    }
+    if (out.size() > MIX_TARGET_BINS) {
+        std::partial_sort(out.begin(), out.begin() + std::ptrdiff_t(MIX_TARGET_BINS), out.end(),
+                          [](const MixTarget& l, const MixTarget& r) { return l.weight > r.weight; });
+        out.resize(MIX_TARGET_BINS);
+    }
+    return out;
+}
+
+// rank_mixes(): mixes of pairs of filaments at the short-cycle ratios (k/d for d up to 6), best
+// first and at most `limit` of them, each the one that most lowers the weighted error of the targets
+// where it beats the nearest single filament by PREFER_PURE_DE; stops when another would barely help.
+std::vector<PaletteEntry> rank_mixes(const std::vector<ColorRGBA>& filaments, const std::vector<MixTarget>& targets, const int limit)
+{
+    const int n = int(filaments.size());
+    if (n < 2 || targets.empty() || limit <= 0) {
+        return {};
+    }
+    std::vector<std::string> hex(filaments.size());
+    for (int i = 0; i < n; ++i) {
+        hex[std::size_t(i)] = Slic3r::encode_color(filaments[std::size_t(i)]);
+    }
+    std::vector<PaletteEntry> candidates;
+    for (int i = 0; i < n; ++i) {
+        for (int j = i + 1; j < n; ++j) {
+            for (int den = 2; den <= 6; ++den) {
+                for (int num = 1; num < den; ++num) {
+                    if (std::gcd(num, den) != 1) {
+                        continue;
+                    }
+                    PaletteEntry e{Vec3f::Zero(), i, j, num, den};
+                    Slic3r::ColorRGB blended;
+                    if (!Slic3r::decode_color(Slic3r::blend_color_multi({hex[std::size_t(i)], hex[std::size_t(j)]}, {e.a_percent(), 100 - e.a_percent()}), blended)) {
+                        continue;
+                    }
+                    e.rgb = Vec3f(blended.r(), blended.g(), blended.b());
+                    candidates.push_back(e);
+                }
+            }
+        }
+    }
+    const std::size_t nt = targets.size(), nc = candidates.size();
+    std::vector<Vec3f> filament_lab(std::size_t(n), Vec3f::Zero());
+    for (int i = 0; i < n; ++i) {
+        filament_lab[std::size_t(i)] = srgb_to_lab(Vec3f(filaments[std::size_t(i)].r(), filaments[std::size_t(i)].g(), filaments[std::size_t(i)].b()));
+    }
+    std::vector<float> pure_d(nt, std::numeric_limits<float>::max());
+    for (std::size_t t = 0; t < nt; ++t) {
+        for (const Vec3f& lab : filament_lab) {
+            pure_d[t] = std::min(pure_d[t], delta_e(targets[t].lab, lab));
+        }
+    }
+    std::vector<float> dist(nc * nt);
+    tbb::parallel_for(tbb::blocked_range<std::size_t>(0, nc), [&](const tbb::blocked_range<std::size_t>& range) {
+        for (std::size_t c = range.begin(); c < range.end(); ++c) {
+            const Vec3f lab = srgb_to_lab(candidates[c].rgb);
+            for (std::size_t t = 0; t < nt; ++t) {
+                dist[c * nt + t] = delta_e(targets[t].lab, lab);
+            }
+        }
+    });
+    std::vector<float> current = pure_d;
+    std::vector<char> taken(nc, 0);
+    std::vector<PaletteEntry> out;
+    const auto counts = [&](const std::size_t c, const std::size_t t) {
+        const float d = dist[c * nt + t];
+        return d < current[t] && d <= pure_d[t] - PREFER_PURE_DE;
+    };
+    while (int(out.size()) < limit) {
+        std::size_t best = nc;
+        double best_gain = 0.;
+        for (std::size_t c = 0; c < nc; ++c) {
+            if (taken[c]) {
+                continue;
+            }
+            double gain = 0.;
+            for (std::size_t t = 0; t < nt; ++t) {
+                if (counts(c, t)) {
+                    gain += double(targets[t].weight) * double(current[t] - dist[c * nt + t]);
+                }
+            }
+            if (gain > best_gain) {
+                best_gain = gain;
+                best = c;
+            }
+        }
+        if (best == nc || best_gain < double(MIN_MIX_GAIN)) {
+            break;
+        }
+        taken[best] = 1;
+        out.push_back(candidates[best]);
+        for (std::size_t t = 0; t < nt; ++t) {
+            if (counts(best, t)) {
+                current[t] = dist[best * nt + t];
+            }
+        }
+    }
+    return out;
+}
+
+// pick_mixes(): the first `count` mixes of the ranking the project can give a slot to - one it
+// already has a fixed slot for, or a new one while there are free slots.
+std::vector<PaletteEntry> pick_mixes(const std::vector<PaletteEntry>& ranking, const int count, int free_slots,
+                                     const std::function<bool(const PaletteEntry&)>& reusable)
+{
+    std::vector<PaletteEntry> out;
+    for (const PaletteEntry& e : ranking) {
+        if (int(out.size()) >= count) {
+            break;
+        }
+        if (reusable && reusable(e)) {
+            out.push_back(e);
+        } else if (free_slots > 0) {
+            out.push_back(e);
+            --free_slots;
+        }
+    }
+    return out;
+}
+
+// make_palette(): the loaded filaments, entry i being filament i, followed by the mixes.
+std::vector<PaletteEntry> make_palette(const std::vector<ColorRGBA>& filaments, const std::vector<PaletteEntry>& mixes)
+{
+    std::vector<PaletteEntry> out;
+    out.reserve(filaments.size() + mixes.size());
+    for (int i = 0; i < int(filaments.size()); ++i) {
+        out.push_back({Vec3f(filaments[std::size_t(i)].r(), filaments[std::size_t(i)].g(), filaments[std::size_t(i)].b()), i, i, 1, 1});
+    }
+    out.insert(out.end(), mixes.begin(), mixes.end());
+    return out;
+}
+
+// palette_filaments(): the filament (0-based) each palette entry prints in - a single filament is
+// itself, a mix the bake used is the slot `slot_for_mix` gives it, or its dominant component when it
+// gets none; a mix nothing uses maps to -1.
+std::vector<int> palette_filaments(const std::vector<PaletteEntry>& palette, const std::vector<uint8_t>& triangle_color,
+                                   const std::function<int(const PaletteEntry&)>& slot_for_mix)
+{
+    std::vector<char> used(palette.size(), 0);
+    for (const uint8_t v : triangle_color) {
+        if (v > 0 && std::size_t(v) <= palette.size()) {
+            used[std::size_t(v) - 1] = 1;
+        }
+    }
+    std::vector<int> out(palette.size(), -1);
+    for (std::size_t i = 0; i < palette.size(); ++i) {
+        const PaletteEntry& e = palette[i];
+        if (!e.is_mix()) {
+            out[i] = e.a;
+        } else if (used[i]) {
+            const int slot = slot_for_mix ? slot_for_mix(e) : -1;
+            out[i] = slot >= 0 ? slot : (e.num * 2 >= e.den ? e.a : e.b);
+        }
+    }
+    return out;
+}
+
+// make_palette_quantizer(): an image colour to the perceptually closest palette entry (CIEDE2000),
+// a mix only where it beats the nearest single filament by PREFER_PURE_DE, precomputed into a cube.
+Slic3r::ColorQuantizeFn make_palette_quantizer(const std::vector<PaletteEntry>& palette)
+{
+    if (palette.empty()) {
+        return nullptr;
+    }
+    std::vector<Vec3f> palette_lab(palette.size());
+    for (std::size_t i = 0; i < palette.size(); ++i) {
+        palette_lab[i] = srgb_to_lab(palette[i].rgb);
+    }
+    constexpr int E = PALETTE_LUT_EDGE;
+    auto lut = std::make_shared<std::vector<uint8_t>>(std::size_t(E) * E * E, 0);
+    tbb::parallel_for(tbb::blocked_range<int>(0, E), [&](const tbb::blocked_range<int>& range) {
+        for (int r = range.begin(); r < range.end(); ++r) {
+            for (int g = 0; g < E; ++g) {
+                for (int b = 0; b < E; ++b) {
+                    const Vec3f lab0 = srgb_to_lab(Vec3f((r + 0.5f) / E, (g + 0.5f) / E, (b + 0.5f) / E));
+                    int best = 0, best_pure = -1;
+                    float best_d = std::numeric_limits<float>::max(), best_pure_d = best_d;
+                    for (std::size_t i = 0; i < palette_lab.size(); ++i) {
+                        const float d = delta_e(lab0, palette_lab[i]);
+                        if (d < best_d) {
+                            best_d = d;
+                            best = int(i);
+                        }
+                        if (!palette[i].is_mix() && d < best_pure_d) {
+                            best_pure_d = d;
+                            best_pure = int(i);
+                        }
+                    }
+                    if (best_pure >= 0 && palette[std::size_t(best)].is_mix() && best_pure_d - best_d < PREFER_PURE_DE) {
+                        best = best_pure;
+                    }
+                    (*lut)[(std::size_t(r) * E + std::size_t(g)) * E + std::size_t(b)] = uint8_t(best);
+                }
+            }
+        }
+    });
+    return [lut](const Vec3f& rgb) -> int {
+        constexpr int E = PALETTE_LUT_EDGE;
+        const int r = std::clamp(int(rgb.x() * E), 0, E - 1);
+        const int g = std::clamp(int(rgb.y() * E), 0, E - 1);
+        const int b = std::clamp(int(rgb.z() * E), 0, E - 1);
+        return int((*lut)[(std::size_t(r) * E + std::size_t(g)) * E + std::size_t(b)]);
+    };
+}
+
+// any_layer_colors(): colour turned on, on a texture that has colour to give.
+bool any_layer_colors(const Slic3r::ModelVolume& mv)
+{
+    for (const Slic3r::TextureDisplacementLayer& layer : mv.texture_displacement_layers) {
+        if (layer.color_enabled && !layer.empty() && Slic3r::height_texture_has_color(layer)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The palette and the filaments it is made of (m_palette_cache and m_palette_filaments).
+struct Palette {
+    std::vector<ColorRGBA> filaments;
+    std::vector<PaletteEntry> entries;
+};
+
+// The ranking cached on what it depends on: the filaments and the colouring layers' images, which
+// are read anew with every request, so they are known by their bytes.
+struct RankingCache {
+    std::vector<ColorRGBA> filaments;
+    std::vector<std::size_t> images;
+    std::optional<std::vector<PaletteEntry>> ranking;
+};
+std::mutex ranking_mutex;
+RankingCache ranking_cache;
+
+// cached_palette(): the printable palette of the owner's stack - the filaments, then as many of
+// the ranked mixes as "Mixed colors" asks for and the project has slots for.
+Palette cached_palette(const Slic3r::ModelVolume& owner, const Slic3r::PresetBundle& bundle)
+{
+    const Slic3r::TextureDisplacementOptions& options = owner.texture_displacement_options;
+    const bool mixing = options.color_mix_enabled;
+    const int mix_count = std::max(0, options.color_mix_count);
+    Palette out;
+    out.filaments = filament_palette(bundle.project_config, bundle.filament_presets.size());
+    std::vector<std::size_t> images;
+    for (const Slic3r::TextureDisplacementLayer& layer : owner.texture_displacement_layers) {
+        if (layer.color_enabled && !layer.empty()) {
+            images.push_back(std::hash<std::string_view>{}(
+                std::string_view(reinterpret_cast<const char*>(layer.image_data->data()), layer.image_data->size())));
+        }
+    }
+    std::vector<PaletteEntry> mixes;
+    if (mixing) {
+        std::vector<PaletteEntry> ranking;
+        {
+            const std::lock_guard<std::mutex> lock(ranking_mutex);
+            if (!ranking_cache.ranking || ranking_cache.filaments != out.filaments || ranking_cache.images != images) {
+                ranking_cache.filaments = out.filaments;
+                ranking_cache.images = images;
+                ranking_cache.ranking = rank_mixes(out.filaments, mix_targets(owner.texture_displacement_layers),
+                                                   int(Slic3r::EnforcerBlockerType::ExtruderMax) - int(out.filaments.size()));
+            }
+            ranking = *ranking_cache.ranking;
+        }
+        const int free_slots = std::max(0, int(Slic3r::EnforcerBlockerType::ExtruderMax) - int(bundle.filament_presets.size()));
+        mixes = pick_mixes(ranking, mix_count, free_slots, [&bundle](const PaletteEntry& e) {
+            return Slic3r::find_fixed_mixed_filament(bundle.project_config, {unsigned(e.a + 1), unsigned(e.b + 1)},
+                                                     {e.a_percent(), 100 - e.a_percent()}) >= 0;
+        });
+    }
+    out.entries = make_palette(out.filaments, mixes);
+    return out;
+}
+
+// color_settings_for(): what the jobs colour with - empty when no layer is colouring.
+Slic3r::TextureColorSettings color_settings_for(const Slic3r::ModelVolume& owner, const Slic3r::PresetBundle& bundle)
+{
+    Slic3r::TextureColorSettings out;
+    if (!any_layer_colors(owner)) {
+        return out;
+    }
+    const Palette palette = cached_palette(owner, bundle);
+    out.palette = palette.entries;
+    out.palette_pure = make_palette(palette.filaments, {});
+    out.despeckle_passes = owner.texture_displacement_options.color_despeckle;
+    return out;
+}
+
+// The bake's TextureColorRequest: the quantizers built once for every part.
+struct ColorRequest {
+    Slic3r::TextureColorRequest request;
+    bool active{false};
+
+    explicit ColorRequest(const Slic3r::TextureColorSettings& color)
+    {
+        if (color.empty()) {
+            return;
+        }
+        request.quantize = make_palette_quantizer(color.palette);
+        if (!color.palette_pure.empty()) {
+            request.quantize_pure = make_palette_quantizer(color.palette_pure);
+        }
+        request.despeckle_passes = color.despeckle_passes;
+        active = bool(request.quantize);
+    }
+};
+
+// Sidebar::ensure_mixed_filament(): the fixed slot the project already has for a mix, else the one
+// the app adds it in after its last filament (create_mixed_filament_from_result() appends), recorded
+// in `created`; -1 when there is no room or fewer than two physical filaments.
+struct MixSlots {
+    const Slic3r::PresetBundle& bundle;
+    std::vector<MixedFilament> created;
+
+    int operator()(const PaletteEntry& mix)
+    {
+        const std::vector<unsigned int> components{unsigned(mix.a + 1), unsigned(mix.b + 1)};
+        const std::vector<int> ratios{mix.a_percent(), 100 - mix.a_percent()};
+        if (filament_palette(bundle.project_config, bundle.filament_presets.size()).size() < 2) {
+            return -1;
+        }
+        if (const int existing = Slic3r::find_fixed_mixed_filament(bundle.project_config, components, ratios); existing >= 0) {
+            return existing;
+        }
+        const std::size_t created_at = bundle.filament_presets.size() + created.size();
+        if (created_at >= std::size_t(Slic3r::EnforcerBlockerType::ExtruderMax)) {
+            return -1;
+        }
+        MixedFilament added;
+        added.components = {mix.a + 1, mix.b + 1};
+        added.ratios = ratios;
+        created.push_back(added);
+        return int(created_at);
+    }
+};
+
+}  // namespace palette
+
 namespace prep {
 double painted_area_mm2(const Slic3r::ModelVolume& mv);
 double mean_edge_mm(const indexed_triangle_set& its);
@@ -252,12 +722,32 @@ TextureDisplacementState state_of(Slic3r::ModelObject& object, const std::string
     }
     std::vector<Slic3r::TextureDisplacementLayer> layers = owner->texture_displacement_layers;
     std::sort(layers.begin(), layers.end(), [](const auto& a, const auto& b) { return a.slot < b.slot; });
+    // render_adjust_texture_gizmo()'s sizes: they scale with the volume.
+    const float bbox_size = float(owner->mesh().bounding_box().size().norm());
     for (const Slic3r::TextureDisplacementLayer& layer : layers) {
         TextureLayerState state;
         state.settings = settings_of(layer);
         state.painted = layer.slot >= 0 && layer.slot < int(Slic3r::TEXTURE_DISPLACEMENT_MAX_LAYERS) && slot_painted(object, layer.slot);
+        // update_adjust_anchor(): the centroid and mean normal of the layer's paint on the first model part,
+        // with adjust_plane_point()'s lift clear of the surface and adjust_tangent_basis()'s axes.
+        Slic3r::Vec3f anchor_pos;
+        Slic3r::Vec3f anchor_normal;
+        if (layer.slot >= 0 && layer.slot < int(Slic3r::TEXTURE_DISPLACEMENT_MAX_LAYERS) &&
+            Slic3r::compute_layer_paint_anchor(owner->mesh().its, owner->texture_displacement_facet(layer.slot).get_data(), anchor_pos, anchor_normal)) {
+            const float lift = bbox_size * 0.01f + 0.2f;
+            const Slic3r::Vec3f plane = anchor_pos + anchor_normal * lift;
+            Slic3r::Vec3f u_axis;
+            Slic3r::Vec3f v_axis;
+            Slic3r::box_projection_axes(anchor_normal, u_axis, v_axis);
+            for (const Slic3r::Vec3f& value : {plane, u_axis, v_axis, anchor_normal}) {
+                state.anchor.insert(state.anchor.end(), {double(value.x()), double(value.y()), double(value.z())});
+            }
+        }
         if (!layer.empty()) {
             state.has_color = Slic3r::height_texture_has_color(layer);
+            // layer_texture_aspect()
+            const Slic3r::DecodedHeightTexture tex = Slic3r::decode_height_texture(layer);
+            state.aspect = tex.width > 0 && tex.height > 0 ? double(tex.width) / double(tex.height) : 1.0;
             state.image = output_prefix + "-texture-" + std::to_string(layer.slot) + ".png";
             std::ofstream out(state.image, std::ios::binary | std::ios::trunc);
             out.write(reinterpret_cast<const char*>(layer.image_data->data()), std::streamsize(layer.image_data->size()));
@@ -295,6 +785,24 @@ TextureDisplacementState state_of(Slic3r::ModelObject& object, const std::string
     result.options.pipeline_v2 = options.pipeline_v2;
     result.options.panel_mode = std::clamp(options.panel_mode, 0, 1);
     result.options.active_slot = options.active_slot;
+    result.options.color_mix = options.color_mix_enabled;
+    result.options.color_mix_count = options.color_mix_count;
+    result.options.color_despeckle = options.color_despeckle;
+    // The colour card: "%1% printable colors %2%" of cached_palette(), and every mix can become a
+    // filament slot, of which there are only so many beside the physical filaments.
+    const Slic3r::PresetBundle& bundle = *detail::engine().bundle;
+    result.colors = palette::any_layer_colors(*owner);
+    if (result.colors) {
+        const palette::Palette shown = palette::cached_palette(*owner, bundle);
+        result.printable_colors = int(shown.entries.size());
+        result.color_filaments = int(shown.filaments.size());
+    } else {
+        result.color_filaments = int(palette::filament_palette(bundle.project_config, bundle.filament_presets.size()).size());
+        result.printable_colors = result.color_filaments;
+    }
+    result.max_mixes = std::max(1, int(Slic3r::EnforcerBlockerType::ExtruderMax) - result.color_filaments);
+    result.owner_volume = int(std::find(object.volumes.begin(), object.volumes.end(), owner) - object.volumes.begin());
+    result.handle_half = bbox_size * 0.04 + 1.0;
     result.mean_edge_mm = prep::mean_edge_mm(owner->mesh().its);
     result.painted_area_mm2 = prep::painted_area_mm2(*owner);
     result.has_model_uv = owner->has_texture_uv();
@@ -384,14 +892,25 @@ std::vector<BakeVolume> bake_volumes(Slic3r::ModelObject& object)
 
 // TextureDisplacementBakeJob::process(): each part displaced in turn, each
 // taking its share of the progress.
-std::vector<indexed_triangle_set> bake(const std::vector<BakeVolume>& volumes, const std::function<void(int)>& progress,
-                                       std::vector<Slic3r::TextureBakeStats>& stats)
+// Colour, when any layer asks for it, is computed in the same pass (TextureColorRequest), the
+// quantizers built once for the whole run; triangle_colors gets each part's palette entry per
+// triangle, 0 for none.
+std::vector<indexed_triangle_set> bake(const std::vector<BakeVolume>& volumes, const Slic3r::TextureColorSettings& color,
+                                       const std::function<void(int)>& progress, std::vector<Slic3r::TextureBakeStats>& stats,
+                                       std::vector<std::vector<uint8_t>>& triangle_colors)
 {
     std::vector<indexed_triangle_set> meshes(volumes.size());
     stats.assign(volumes.size(), Slic3r::TextureBakeStats{});
+    triangle_colors.assign(volumes.size(), {});
+    palette::ColorRequest color_request(color);
     const std::size_t count = volumes.size();
     for (std::size_t i = 0; i < count; ++i) {
         const BakeVolume& volume = volumes[i];
+        Slic3r::TextureColorRequest* request = nullptr;
+        if (color_request.active) {
+            color_request.request.out_triangle = &triangle_colors[i];
+            request = &color_request.request;
+        }
         meshes[i] = Slic3r::build_texture_displacement(
             volume.base_mesh, volume.layers, volume.facets_data, volume.options,
             [&progress, i, count](const int percent) {
@@ -403,7 +922,7 @@ std::vector<indexed_triangle_set> bake(const std::vector<BakeVolume>& volumes, c
                 }
                 return true;
             },
-            nullptr, volume.volume_to_world, nullptr, &stats[i], volume.model_uv.empty() ? nullptr : &volume.model_uv,
+            request, volume.volume_to_world, nullptr, &stats[i], volume.model_uv.empty() ? nullptr : &volume.model_uv,
             &volume.texture_anchor, volume.resting_drop);
         if (cancel_flag.load()) {
             break;
@@ -767,13 +1286,12 @@ bool plan_remesh(const indexed_triangle_set& src, float target_edge_mm, const fl
 
 // prepare_mesh(): remesh, carry the paint across, refine where the texture
 // bends and cut it along its steps, as one pure function. The colour
-// criterion needs the palette of a colouring layer (color_settings_for()),
-// which the app does not make, so it runs as with an empty one. An empty
-// result means nothing needed doing.
+// criterion takes the palette of a colouring layer (color_settings_for()). An
+// empty result means nothing needed doing.
 TextureDisplacementPrepareResult prepare_mesh(const indexed_triangle_set& base, const TextureDisplacementFacetsData& masks,
                                               const std::vector<TextureDisplacementLayer>& layers, const std::vector<Vec2f>& model_uv,
                                               const Transform3d& texture_frame, const TextureDisplacementPrepareParams& params,
-                                              const DisplacementProgressFn& progress)
+                                              const TextureColorSettings& color_settings, const DisplacementProgressFn& progress)
 {
     TextureDisplacementPrepareResult out;
     const auto report = [&progress](int pct) { return !progress || progress(pct); };
@@ -851,7 +1369,12 @@ TextureDisplacementPrepareResult prepare_mesh(const indexed_triangle_set& base, 
             if (params.subdiv_feature) {
                 sampler = sample_in_frame(make_combined_displacement_sampler(sampled, layers, current, uv_ptr));
             }
+            // Colour boundaries need triangles of their own: the chord test cannot see them.
             ColorFieldSampler color;
+            if (params.subdiv_color_edge_mm > 0.f && !color_settings.empty()) {
+                color = sample_in_frame(make_combined_color_sampler(sampled, layers, current, palette::make_palette_quantizer(color_settings.palette),
+                                                                    palette::make_palette_quantizer(color_settings.palette_pure), uv_ptr));
+            }
             const float tol = params.subdiv_feature ? params.subdiv_detail_mm : 0.f;
             const float floor = params.subdiv_feature ? params.subdiv_min_edge_mm : 0.f;
             float texel_mm = std::numeric_limits<float>::max();
@@ -1333,6 +1856,22 @@ TextureDisplacementState edit_texture_displacement(
             return found == layers.end() ? nullptr : &*found;
         };
         const auto valid_slot = [](const int slot) { return slot >= 0 && slot < int(Slic3r::TEXTURE_DISPLACEMENT_MAX_LAYERS); };
+        // swap_layer_slots(): the two layers and their paint on every model part change places.
+        const auto swap_layer_slots = [&](const int slot_a, const int slot_b) {
+            for (Slic3r::ModelVolume* part : texture_parts(loaded)) {
+                Slic3r::TriangleSelector::TriangleSplittingData a = part->texture_displacement_facet(slot_a).get_data();
+                Slic3r::TriangleSelector::TriangleSplittingData b = part->texture_displacement_facet(slot_b).get_data();
+                part->texture_displacement_facet(slot_a).set_data(std::move(b));
+                part->texture_displacement_facet(slot_b).set_data(std::move(a));
+            }
+            for (Slic3r::TextureDisplacementLayer& layer : layers) {
+                if (layer.slot == slot_a) {
+                    layer.slot = slot_b;
+                } else if (layer.slot == slot_b) {
+                    layer.slot = slot_a;
+                }
+            }
+        };
         switch (edit.kind) {
         case TextureLayerEditKind::add: {
             // add_texture_layer(): the first free slot, on the first library
@@ -1377,23 +1916,29 @@ TextureDisplacementState edit_texture_displacement(
                 }
             }
             break;
-        case TextureLayerEditKind::swap: {
-            // swap_layer_slots(): the two layers and their paint on every model part change places.
-            if (!valid_slot(edit.slot) || !valid_slot(edit.other_slot) || edit.slot == edit.other_slot) {
+        case TextureLayerEditKind::swap:
+            if (valid_slot(edit.slot) && valid_slot(edit.other_slot) && edit.slot != edit.other_slot) {
+                swap_layer_slots(edit.slot, edit.other_slot);
+            }
+            break;
+        case TextureLayerEditKind::move: {
+            // move_texture_layer(): an insertion index counts the moved layer's own position, which is
+            // gone once it is lifted out; walked one neighbour at a time, so every layer in between
+            // shifts by one and keeps its order.
+            std::vector<int> slots;
+            for (const Slic3r::TextureDisplacementLayer& layer : layers) {
+                slots.push_back(layer.slot);
+            }
+            std::sort(slots.begin(), slots.end());
+            const auto it = std::find(slots.begin(), slots.end(), edit.slot);
+            if (it == slots.end()) {
                 break;
             }
-            for (Slic3r::ModelVolume* part : texture_parts(loaded)) {
-                Slic3r::TriangleSelector::TriangleSplittingData a = part->texture_displacement_facet(edit.slot).get_data();
-                Slic3r::TriangleSelector::TriangleSplittingData b = part->texture_displacement_facet(edit.other_slot).get_data();
-                part->texture_displacement_facet(edit.slot).set_data(std::move(b));
-                part->texture_displacement_facet(edit.other_slot).set_data(std::move(a));
-            }
-            for (Slic3r::TextureDisplacementLayer& layer : layers) {
-                if (layer.slot == edit.slot) {
-                    layer.slot = edit.other_slot;
-                } else if (layer.slot == edit.other_slot) {
-                    layer.slot = edit.slot;
-                }
+            const int from = int(it - slots.begin());
+            const int to = std::clamp(edit.other_slot > from ? edit.other_slot - 1 : edit.other_slot, 0, int(slots.size()) - 1);
+            const int step = to > from ? 1 : -1;
+            for (int i = from; i != to; i += step) {
+                swap_layer_slots(slots[std::size_t(i)], slots[std::size_t(i + step)]);
             }
             break;
         }
@@ -1423,6 +1968,10 @@ TextureDisplacementState edit_texture_displacement(
             options.smooth_skip_border = edit.options.smooth_skip_border;
             options.panel_mode = std::clamp(edit.options.panel_mode, 0, 1);
             options.active_slot = edit.options.active_slot;
+            // The colour card: "Mix filaments", "Mixed colors" (1 to as many as there are slots) and "Denoise" (0 to 6).
+            options.color_mix_enabled = edit.options.color_mix;
+            options.color_mix_count = std::clamp(edit.options.color_mix_count, 1, int(Slic3r::EnforcerBlockerType::ExtruderMax));
+            options.color_despeckle = std::clamp(edit.options.color_despeckle, 0, 6);
             // apply_standard_mode_presets(): Standard pins what it hides.
             if (options.panel_mode == 0) {
                 options.displace_border = true;
@@ -1535,6 +2084,8 @@ TextureDisplacementPreview preview_texture_displacement(
     indexed_triangle_set owner_mesh;
     std::vector<Slic3r::TextureDisplacementLayer> owner_layers;
     Slic3r::TextureDisplacementFacetsData owner_facets{};
+    // The palette the preview colours with (TextureDisplacementPreviewInput::color).
+    Slic3r::TextureColorSettings color;
     {
         const std::lock_guard<std::mutex> engine_lock(detail::engine().mutex);
         if (detail::engine().bundle == nullptr) {
@@ -1548,8 +2099,35 @@ TextureDisplacementPreview preview_texture_displacement(
                 return result;
             }
             Slic3r::ModelObject& loaded = *model.objects.front();
+            // "Auto": the layer, the stack's options and the quality as their sliders show them, before they are kept.
+            if (Slic3r::ModelVolume* shown = texture_volume(loaded); shown != nullptr) {
+                for (Slic3r::TextureDisplacementLayer& layer : shown->texture_displacement_layers) {
+                    if (job.layer.slot >= 0 && layer.slot == job.layer.slot) {
+                        apply_settings(job.layer, layer);
+                    }
+                }
+                Slic3r::TextureDisplacementOptions& options = shown->texture_displacement_options;
+                if (job.has_options) {
+                    options.displace_border = job.options.displace_border;
+                    options.smooth_enabled = job.options.smooth_enabled;
+                    options.smooth_strength = std::clamp(float(job.options.smooth_strength), 0.01f, 1.f);
+                    options.smooth_iterations = std::clamp(job.options.smooth_iterations, 1, 10);
+                    options.smooth_skip_border = job.options.smooth_skip_border;
+                    options.color_mix_enabled = job.options.color_mix;
+                    options.color_mix_count = std::clamp(job.options.color_mix_count, 1, int(Slic3r::EnforcerBlockerType::ExtruderMax));
+                    options.color_despeckle = std::clamp(job.options.color_despeckle, 0, 6);
+                }
+                if (job.has_quality) {
+                    options.v2_refine_mm = float(std::max(0.0, job.refine_mm));
+                    options.v2_max_triangles_k = std::max(-1, job.budget_k);
+                }
+            }
             volumes = bake_volumes(loaded);
             if (const Slic3r::ModelVolume* owner = texture_volume(loaded)) {
+                // Only the subdivision's colour criterion and the bake's view colour.
+                if (job.kind == TextureJobKind::bake || job.subdiv_color_mm > 0.0) {
+                    color = palette::color_settings_for(*owner, *detail::engine().bundle);
+                }
                 owner_index = std::size_t(std::find(loaded.volumes.begin(), loaded.volumes.end(), owner) - loaded.volumes.begin());
                 owner_mesh = owner->mesh().its;
                 owner_layers = owner->texture_displacement_layers;
@@ -1574,9 +2152,15 @@ TextureDisplacementPreview preview_texture_displacement(
                     }
                     const float tol = job.subdiv_feature ? float(job.subdiv_detail_mm) : 0.f;
                     const float floor = job.subdiv_feature ? float(job.subdiv_min_edge_mm) : 0.f;
+                    // The same colour criterion Subdivide will use, so the previewed wireframe is the mesh that commits.
+                    Slic3r::ColorFieldSampler color_sampler;
+                    if (job.subdiv_color_mm > 0.0 && !color.empty()) {
+                        color_sampler = Slic3r::make_combined_color_sampler(owner_mesh, owner_layers, owner_facets, palette::make_palette_quantizer(color.palette),
+                                                                            palette::make_palette_quantizer(color.palette_pure));
+                    }
                     its = Slic3r::subdivide_mesh_adaptive(owner_mesh, region, float(job.subdiv_target_mm),
                                                           int(owner_mesh.indices.size()) + job.subdiv_budget_k * 1000, nullptr, sampler, tol, floor,
-                                                          float(job.subdiv_border_mm));
+                                                          float(job.subdiv_border_mm), nullptr, color_sampler, float(job.subdiv_color_mm));
                 }
             } else if (job.subdivide_count >= 1) {
                 its = Slic3r::subdivide_mesh_uniform(owner_mesh, 0.f, job.subdivide_count);
@@ -1637,14 +2221,15 @@ TextureDisplacementPreview preview_texture_displacement(
     cancel_flag = false;
     try {
         std::vector<Slic3r::TextureBakeStats> stats;
-        const std::vector<indexed_triangle_set> meshes = bake(volumes, [&](const int percent) {
+        std::vector<std::vector<uint8_t>> triangle_colors;
+        const std::vector<indexed_triangle_set> meshes = bake(volumes, color, [&](const int percent) {
             if (cancel && cancel()) {
                 cancel_flag = true;
             }
             if (progress) {
                 progress(percent);
             }
-        }, stats);
+        }, stats, triangle_colors);
         if (cancel_flag.load()) {
             result.status = SceneStatus::success;
             result.cancelled = true;
@@ -1662,6 +2247,44 @@ TextureDisplacementPreview preview_texture_displacement(
             }
             result.meshes.push_back(path);
             result.volumes.push_back(int(volumes[i].index));
+            // group_preview_by_color(): the triangles of each palette entry, in the colour it prints in.
+            const std::vector<uint8_t>& colors = triangle_colors[i];
+            if (colors.size() != meshes[i].indices.size()) {
+                continue;
+            }
+            for (std::size_t entry = 1; entry <= color.palette.size(); ++entry) {
+                indexed_triangle_set run;
+                std::vector<int> remap(meshes[i].vertices.size(), -1);
+                for (std::size_t t = 0; t < colors.size(); ++t) {
+                    if (colors[t] != entry) {
+                        continue;
+                    }
+                    Slic3r::Vec3i32 face;
+                    for (int k = 0; k < 3; ++k) {
+                        const int v = meshes[i].indices[t][k];
+                        if (remap[std::size_t(v)] < 0) {
+                            remap[std::size_t(v)] = int(run.vertices.size());
+                            run.vertices.push_back(meshes[i].vertices[std::size_t(v)]);
+                        }
+                        face[k] = remap[std::size_t(v)];
+                    }
+                    run.indices.push_back(face);
+                }
+                if (run.indices.empty()) {
+                    continue;
+                }
+                const std::string run_path =
+                    output_prefix + "-texture-preview-" + std::to_string(volumes[i].index) + "-color-" + std::to_string(entry) + ".mesh";
+                if (!detail::write_mesh(run, run_path)) {
+                    result.status = SceneStatus::model_read_failed;
+                    result.message = "The preview could not be written";
+                    return result;
+                }
+                const Slic3r::Vec3f& rgb = color.palette[entry - 1].rgb;
+                result.color_meshes.push_back(run_path);
+                result.color_volumes.push_back(int(volumes[i].index));
+                result.color_values.push_back(Slic3r::encode_color(Slic3r::ColorRGB(rgb.x(), rgb.y(), rgb.z())));
+            }
         }
         result.status = SceneStatus::success;
         return result;
@@ -1717,6 +2340,7 @@ ImportedModels run_mesh_job(
     };
     std::vector<PrepareVolume> volumes;
     Slic3r::TextureDisplacementPrepareParams params;
+    Slic3r::TextureColorSettings color;
     std::string unchanged;
     {
         const std::lock_guard<std::mutex> engine_lock(detail::engine().mutex);
@@ -1863,6 +2487,10 @@ ImportedModels run_mesh_job(
                 params.subdiv_border_mm = float(job.subdiv_border_mm);
                 params.subdiv_feature = job.subdiv_feature;
                 params.subdiv_added_triangles = job.subdiv_budget_k * 1000;
+                params.subdiv_color_edge_mm = float(std::max(0.0, job.subdiv_color_mm));
+                if (params.subdiv_color_edge_mm > 0.f) {
+                    color = palette::color_settings_for(*owner, *detail::engine().bundle);
+                }
                 unchanged = "Nothing to subdivide - the painted area already meets the target edge length and detail tolerance, or the triangle "
                             "budget is already used up.";
                 break;
@@ -1896,7 +2524,7 @@ ImportedModels run_mesh_job(
         const std::size_t count = volumes.size();
         for (std::size_t i = 0; i < count; ++i) {
             const PrepareVolume& volume = volumes[i];
-            results[i] = prep::prepare_mesh(volume.base_mesh, volume.masks, volume.layers, volume.model_uv, volume.texture_frame, params,
+            results[i] = prep::prepare_mesh(volume.base_mesh, volume.masks, volume.layers, volume.model_uv, volume.texture_frame, params, color,
                                             [&](const int percent) {
                                                 if (cancel && cancel()) {
                                                     cancel_flag = true;
@@ -1990,6 +2618,7 @@ ImportedModels bake_texture_displacement(
     ImportedModels result;
     Slic3r::Model model;
     std::vector<BakeVolume> volumes;
+    Slic3r::TextureColorSettings color;
     {
         const std::lock_guard<std::mutex> engine_lock(detail::engine().mutex);
         if (detail::engine().bundle == nullptr) {
@@ -2011,6 +2640,9 @@ ImportedModels bake_texture_displacement(
                 return result;
             }
             volumes = bake_volumes(*model.objects[object_index]);
+            if (const Slic3r::ModelVolume* owner = texture_volume(*model.objects[object_index])) {
+                color = palette::color_settings_for(*owner, *detail::engine().bundle);
+            }
         } catch (const std::exception& error) {
             result.message = error.what();
             return result;
@@ -2026,15 +2658,16 @@ ImportedModels bake_texture_displacement(
     cancel_flag = false;
     std::vector<Slic3r::TextureBakeStats> stats;
     std::vector<indexed_triangle_set> meshes;
+    std::vector<std::vector<uint8_t>> triangle_colors;
     try {
-        meshes = bake(volumes, [&](const int percent) {
+        meshes = bake(volumes, color, [&](const int percent) {
             if (cancel && cancel()) {
                 cancel_flag = true;
             }
             if (progress) {
                 progress(percent);
             }
-        }, stats);
+        }, stats, triangle_colors);
     } catch (const std::exception& error) {
         result.message = error.what();
         return result;
@@ -2061,6 +2694,27 @@ ImportedModels bake_texture_displacement(
             return !unchanged;
         };
         Slic3r::ModelObject& object = *model.objects[object_index];
+        // filaments_for_palette(): the filament each palette entry prints in, decided once for the
+        // whole bake over the entries every moved part used, so the same mix cannot end up in two
+        // slots; a mix becomes a mixed filament slot only when the bake painted with it.
+        palette::MixSlots slots{*detail::engine().bundle, {}};
+        std::vector<int> filament_of;
+        if (!color.empty()) {
+            std::vector<char> seen(color.palette.size() + 1, 0);
+            std::vector<uint8_t> used;
+            for (std::size_t i = 0; i < volumes.size(); ++i) {
+                if (!moved(i)) {
+                    continue;
+                }
+                for (const uint8_t entry : triangle_colors[i]) {
+                    if (entry > 0 && std::size_t(entry) < seen.size() && !seen[std::size_t(entry)]) {
+                        seen[std::size_t(entry)] = 1;
+                        used.push_back(entry);
+                    }
+                }
+            }
+            filament_of = palette::palette_filaments(color.palette, used, std::ref(slots));
+        }
         bool committed = false;
         for (std::size_t i = 0; i < volumes.size(); ++i) {
             if (!moved(i)) {
@@ -2104,6 +2758,23 @@ ImportedModels bake_texture_displacement(
                     }
                 }
             }
+            // Colour lands in mmu_segmentation_facets, merged over what is already painted there: a
+            // triangle the texture does not colour keeps its filament, and one never painted stays NONE.
+            const std::vector<uint8_t>& colors = triangle_colors[i];
+            if (!colors.empty() && colors.size() == volume.mesh().its.indices.size()) {
+                Slic3r::TriangleSelector selector(volume.mesh());
+                const Slic3r::TriangleSelector::TriangleSplittingData& existing = volume.mmu_segmentation_facets.get_data();
+                if (!existing.bitstream.empty()) {
+                    selector.deserialize(existing, false);
+                }
+                for (std::size_t t = 0; t < colors.size(); ++t) {
+                    const std::size_t entry = std::size_t(colors[t]);
+                    if (entry > 0 && entry <= filament_of.size() && filament_of[entry - 1] >= 0) {
+                        selector.set_facet(int(t), Slic3r::EnforcerBlockerType(filament_of[entry - 1] + 1));
+                    }
+                }
+                volume.mmu_segmentation_facets.set(selector);
+            }
             // The baked layers' paint goes, and on a rebuilt mesh every layer's.
             for (int slot = 0; slot < int(Slic3r::TEXTURE_DISPLACEMENT_MAX_LAYERS); ++slot) {
                 const auto it = std::find_if(input.layers.begin(), input.layers.end(), [slot](const auto& layer) { return layer.slot == slot; });
@@ -2130,6 +2801,7 @@ ImportedModels bake_texture_displacement(
         if (!detail::write_objects({&object}, output_prefix, result)) {
             return result;
         }
+        result.mixed_filaments = std::move(slots.created);
         // The triangle budget took detail back out of the refinement.
         std::size_t refined = 0;
         std::size_t budget = 0;

@@ -1339,6 +1339,8 @@ internal class NativeImportedModels(
     @JvmField val cancelled: Boolean,
     /** A calibration's load: the codes it puts on the current plate's layers, as a plate of them. */
     @JvmField val layerGcodes: NativeProjectPlate,
+    /** The texture displacement bake: the mixes its colours print in that the plate has no slot for yet. */
+    @JvmField val mixedFilaments: Array<NativeMixedFilament>,
 )
 
 /** Constructed by the native bridge; see TextureFilamentEntry in orca_engine_adapter.hpp. */
@@ -1394,6 +1396,9 @@ internal class NativeTextureLayerSettings(
     @JvmField val projection: Int,
     @JvmField val blend: Int,
     @JvmField val viewProjective: Boolean = false,
+    @JvmField val color: Boolean = false,
+    @JvmField val offsetU: Double = 0.0,
+    @JvmField val offsetV: Double = 0.0,
 )
 
 /** Constructed by the native bridge and read by it; see TextureStackOptions in orca_engine_adapter.hpp. */
@@ -1406,11 +1411,15 @@ internal class NativeTextureStackOptions(
     @JvmField val pipelineV2: Boolean = true,
     @JvmField val panelMode: Int = 0,
     @JvmField val activeSlot: Int = 0,
+    @JvmField val colorMix: Boolean = true,
+    @JvmField val colorMixCount: Int = 8,
+    @JvmField val colorDespeckle: Int = 2,
 )
 
 /**
  * Read by the native bridge; see TextureJob in orca_engine_adapter.hpp. [kind]
- * is TextureJobKind; [adjust] the five values of TextureImageAdjust.
+ * is TextureJobKind; [adjust] the five values of TextureImageAdjust; [layer]
+ * the settings a bake's view shows a layer with, null for those kept.
  */
 internal class NativeTextureJob(
     @JvmField val kind: Long = BAKE,
@@ -1425,6 +1434,13 @@ internal class NativeTextureJob(
     @JvmField val subdivBudgetK: Int = 750,
     @JvmField val adjustSlot: Int = -1,
     @JvmField val adjust: DoubleArray = DoubleArray(0),
+    @JvmField val subdivColorMm: Double = 0.0,
+    @JvmField val layer: NativeTextureLayerSettings? = null,
+    /** The stack's options and the quality a bake's view shows, null and false for those kept. */
+    @JvmField val options: NativeTextureStackOptions? = null,
+    @JvmField val hasQuality: Boolean = false,
+    @JvmField val refineMm: Double = 0.0,
+    @JvmField val budgetK: Int = -1,
 ) {
     /** TextureJobKind in orca_engine_adapter.hpp. */
     companion object {
@@ -1437,12 +1453,17 @@ internal class NativeTextureJob(
     }
 }
 
-/** Constructed by the native bridge; see TextureLayerState in orca_engine_adapter.hpp. The image is empty for none. */
+/**
+ * Constructed by the native bridge; see TextureLayerState in orca_engine_adapter.hpp.
+ * The image is empty for none; the anchor is its plane point, u, v and normal, empty for none.
+ */
 internal class NativeTextureLayerState(
     @JvmField val settings: NativeTextureLayerSettings,
     @JvmField val image: String,
     @JvmField val painted: Boolean,
     @JvmField val hasColor: Boolean,
+    @JvmField val anchor: DoubleArray,
+    @JvmField val aspect: Double,
 )
 
 /** Constructed by the native bridge; see TextureDisplacementState in orca_engine_adapter.hpp. */
@@ -1462,6 +1483,12 @@ internal class NativeTextureDisplacementState(
     @JvmField val paintedAreaMm2: Double,
     @JvmField val hasModelUv: Boolean,
     @JvmField val notices: Array<NativeSettingsDialog>,
+    @JvmField val colors: Boolean,
+    @JvmField val printableColors: Int,
+    @JvmField val colorFilaments: Int,
+    @JvmField val maxMixes: Int,
+    @JvmField val ownerVolume: Int,
+    @JvmField val handleHalf: Double,
 )
 
 /**
@@ -1501,6 +1528,7 @@ internal class NativeTextureLayerEdit(
         const val SELECT_WHOLE_MODEL = 7L
         const val PROJECT_VIEW = 8L
         const val ADJUST_IMAGE = 9L
+        const val MOVE = 10L
     }
 }
 
@@ -1513,6 +1541,10 @@ internal class NativeTextureDisplacementPreview(
     @JvmField val volumes: IntArray,
     @JvmField val triangles: Int,
     @JvmField val image: String,
+    /** group_preview_by_color(): the colour runs' mesh files, volumes and colours. */
+    @JvmField val colorMeshes: Array<String>,
+    @JvmField val colorVolumes: IntArray,
+    @JvmField val colorValues: Array<String>,
 )
 
 /** Constructed by the native bridge; see TextureLibraryEntry in orca_engine_adapter.hpp. */

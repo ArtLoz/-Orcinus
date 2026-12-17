@@ -347,6 +347,13 @@ sealed interface ModelLoadOutcome {
          * do; none for any other load.
          */
         val layerGcodes: List<LayerGcode> = emptyList(),
+        /**
+         * The texture displacement bake: the mixes its colours print in that
+         * the plate has no slot for yet (ensure_mixed_filament()), which join
+         * it, in order, after its last filament before the object takes the
+         * paint naming them.
+         */
+        val mixedFilaments: List<MixedFilament> = emptyList(),
     ) : ModelLoadOutcome
 
     /** The load asks [question] before it adds anything; it is requested again with the answer. */

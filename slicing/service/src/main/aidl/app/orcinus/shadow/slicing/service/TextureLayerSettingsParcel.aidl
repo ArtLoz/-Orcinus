@@ -17,4 +17,7 @@ parcelable TextureLayerSettingsParcel {
     String projection;
     String blend;
     boolean viewProjective;
+    boolean color;
+    double offsetU;
+    double offsetV;
 }

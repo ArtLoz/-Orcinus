@@ -10,4 +10,7 @@ parcelable TextureStackOptionsParcel {
     boolean pipelineV2 = true;
     int panelMode;
     int activeSlot;
+    boolean colorMix = true;
+    int colorMixCount = 8;
+    int colorDespeckle = 2;
 }
