@@ -2706,8 +2706,10 @@ internal fun PlateSidebarContent(
     val modelTab = rememberSettingsTab(state.modelSettings, settings, enabled)
     val tab = if (global) processTab else modelTab
     // The settings of the plate and of an object are described for what the
-    // plate has selected, and again when the user picks other objects.
-    LaunchedEffect(global, state.modelKind, state.selectedInstances, state.selectedParts, state.selectedRanges, enabled) {
+    // plate has selected, and again when the user picks other objects, or
+    // another plate (ObjectList::on_plate_selected() refreshes the panel with
+    // part_selection_changed(), so Plate Settings show the plate picked in the 3D view).
+    LaunchedEffect(global, state.modelKind, state.selectedInstances, state.selectedParts, state.selectedRanges, state.currentPlate, enabled) {
         if (!global && enabled) settings.request(state.modelKind, SettingsRequest.Describe)
     }
     // The filament column of the object list is painted with the colours of the

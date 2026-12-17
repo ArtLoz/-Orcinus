@@ -935,19 +935,25 @@ data class FlashforgeMapping(
 /**
  * What FlashforgePrintHostSendDialog adds for the local API: level the bed
  * first, record a time-lapse, print from the material station (IFS) with the
- * slot every filament is fed from.
+ * slot every filament is fed from, and calibrate the flow first (a Creator 5
+ * only, [FLOW_CALIBRATION_MODELS]).
  */
 data class FlashforgeOptions(
     val levelingBeforePrint: Boolean = false,
     val timeLapseVideo: Boolean = false,
     val useMaterialStation: Boolean = false,
     val mappings: List<FlashforgeMapping> = emptyList(),
+    /** m_flow_calibration: off whenever the dialog opens; OrcaSlicer.conf does not keep it. */
+    val flowCalibration: Boolean = false,
 ) {
     companion object {
         /** FlashforgePrintHostSendDialog's CONFIG_KEY_*: the switches OrcaSlicer.conf keeps in "recent". */
         const val LEVELING_KEY = "flashforge_leveling_before_print"
         const val TIMELAPSE_KEY = "flashforge_timelapse_video"
         const val IFS_KEY = "flashforge_use_material_station"
+
+        /** FlashforgePrintHostSendDialog::init(): the printer_model values the "Flow calibration" check box shows for. */
+        val FLOW_CALIBRATION_MODELS = setOf("Flashforge Creator 5", "Flashforge Creator 5 Pro")
     }
 }
 

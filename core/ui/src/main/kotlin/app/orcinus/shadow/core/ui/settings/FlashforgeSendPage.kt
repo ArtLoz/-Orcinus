@@ -43,7 +43,8 @@ import app.orcinus.shadow.core.ui.orca.orcaText
  * the printer's material station is read first (Plater::send_gcode_legacy()
  * gives up with "Unable to log in" when it cannot be), then the dialog's three
  * switches — level the bed, record a time-lapse, print from the station (IFS),
- * on when the printer has one — and, with the station, the slot every filament
+ * on when the printer has one — a fourth on a Creator 5 that calibrates the
+ * flow first, off by default, and, with the station, the slot every filament
  * of the slice is fed from, the loaded slot of its kind nearest in colour
  * first. The desktop's slot picker offers only loaded slots of the filament's
  * kind; so does the list here. The choices are checked as the dialog checks
@@ -67,6 +68,8 @@ internal fun FlashforgeSendPage(
     var leveling by remember { mutableStateOf(false) }
     var timeLapse by remember { mutableStateOf(false) }
     var useStation by remember { mutableStateOf(false) }
+    // m_flow_calibration{false}: off whenever the dialog opens.
+    var flowCalibration by remember { mutableStateOf(false) }
     var assigned by remember { mutableStateOf<List<Int?>>(emptyList()) }
     var problem by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(printer) {
@@ -118,6 +121,9 @@ internal fun FlashforgeSendPage(
                 Option(orcaString("Leveling before print"), leveling) { leveling = it }
                 Option(orcaString("Time-lapse"), timeLapse) { timeLapse = it }
                 Option(orcaString("Enable IFS"), useStation, enabled = answer.supportsMaterialStation) { useStation = it }
+                // init(): a Creator 5 or Creator 5 Pro, by the printer preset's printer_model, also calibrates the flow.
+                val calibratesFlow = printer.printerModel in FlashforgeOptions.FLOW_CALIBRATION_MODELS
+                if (calibratesFlow) Option(orcaString("Flow calibration"), flowCalibration) { flowCalibration = it }
                 Text(
                     text = if (answer.supportsMaterialStation) {
                         orcaText(
@@ -195,6 +201,7 @@ internal fun FlashforgeSendPage(
                                         timeLapseVideo = timeLapse,
                                         useMaterialStation = useStation,
                                         mappings = FlashforgeSend.mappings(used, assigned, slots),
+                                        flowCalibration = calibratesFlow && flowCalibration,
                                     ),
                                 )
                             }
