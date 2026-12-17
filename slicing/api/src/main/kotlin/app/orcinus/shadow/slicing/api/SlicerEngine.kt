@@ -957,6 +957,20 @@ interface PresetManager {
      */
     suspend fun selectBedType(value: String): PresetsOutcome = presets()
 
+    /**
+     * combo_flow of a sidebar extruder card (TabPrinter::set_extruder_volume_type()):
+     * [extruder], -1 for the card of a printer that is not a dual one, takes
+     * the nozzle volume type [volumeType] (NozzleVolumeType), which OrcaSlicer
+     * remembers for the printer.
+     */
+    suspend fun selectNozzleVolumeType(extruder: Int, volumeType: Int): PresetsOutcome = presets()
+
+    /**
+     * AMSCountPopupWindow::SetAMSCount(): the AMS of four slots [ams4] and of
+     * one slot [ams1] installed on [extruder], which the filament grouping plans with.
+     */
+    suspend fun setExtruderAmsCount(extruder: Int, ams4: Int, ams1: Int): PresetsOutcome = presets()
+
     /** A new project: the presets the project before brought go (reset_project_embedded_presets). */
     suspend fun resetProjectPresets(): PresetsOutcome = presets()
 

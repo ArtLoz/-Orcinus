@@ -361,6 +361,21 @@ void reload_tab(const PresetKind kind)
     reload_tab_after_selection(kind);
 }
 
+void run_on_tab(const PresetKind kind, const std::function<void(Tab&)>& action)
+{
+    Slic3r::PresetBundle& bundle = *engine().bundle;
+    const DialogAnswers no_answers;
+    detail::SettingsDialogs dialogs(no_answers);
+    const std::unique_ptr<detail::Tab> tab = make_tab(kind, bundle, *engine().config, dialogs);
+    try {
+        tab->build();
+        tab->load_selection();
+        action(*tab);
+    } catch (const detail::QuestionPending&) {
+        // Nothing the sidebar does on a tab asks the user anything.
+    }
+}
+
 void update_extruder_variants_of_tabs(const Slic3r::Preset::Type except, const int extruder_idx)
 {
     Slic3r::PresetBundle& bundle = *engine().bundle;

@@ -32,8 +32,9 @@ data class PartPlate(
  * What the G-code of a plate is sliced from besides the plate itself: the
  * objects as the engine loads them (whatever plate judged their fit), the
  * presets and their values, the filaments' colours, which the G-code export
- * writes (Print's steps_gcode), and the project's flushing volumes, which the
- * wipe tower takes.
+ * writes (Print's steps_gcode), the project's flushing volumes, which the
+ * wipe tower takes, and the nozzles of the sidebar's extruder cards
+ * (nozzle_volume_type, extruder_ams_count), which the filament grouping reads.
  */
 data class SliceBasis(
     val objects: List<PlacedModel>,
@@ -41,6 +42,7 @@ data class SliceBasis(
     val presetValues: List<List<String>?>,
     val filamentColors: List<String> = emptyList(),
     val flushVolumes: List<String?> = emptyList(),
+    val extruderCards: List<ExtruderCard> = emptyList(),
 )
 
 /** The current plate and the number of plates, as the engine was told them (PlateInspector.selectPlate). */

@@ -328,6 +328,22 @@ internal class NativePresetState(
     /** project_config's filament_multi_colour and filament_colour_type, as they are. */
     @JvmField val filamentMultiColors: Array<String>,
     @JvmField val filamentColorTypes: Array<String>,
+    /** The sidebar's extruder cards (ExtruderCard). */
+    @JvmField val extruderCards: Array<NativeExtruderCard>,
+)
+
+/** Constructed by the native bridge; see ExtruderCard in orca_engine_adapter.hpp. */
+internal class NativeExtruderCard(
+    @JvmField val extruder: Int,
+    @JvmField val title: String,
+    @JvmField val diameters: Array<String>,
+    @JvmField val diameter: String,
+    @JvmField val flowTypes: IntArray,
+    @JvmField val flowLabels: Array<String>,
+    @JvmField val flowType: Int,
+    @JvmField val flowShown: Boolean,
+    @JvmField val ams4: Int,
+    @JvmField val ams1: Int,
 )
 
 /** MixedFilament of orca_engine_adapter.hpp; the curve flattened to x, y and the two tangents of each point. */
@@ -1462,6 +1478,7 @@ internal object NativePresetChoice {
     const val PROCESS = 4L
     const val SLOT_FILAMENT = 5L
     const val EDIT_FILAMENT = 6L
+    const val EXTRUDER_DIAMETERS = 7L
 }
 
 /** PresetChangeAction in orca_engine_adapter.hpp. */
@@ -2693,6 +2710,12 @@ internal object NativeBindings {
 
     /** select_bed_type(): the project's plate type, one of curr_bed_type's values. */
     external fun selectBedType(value: String): NativePresetState
+
+    /** select_nozzle_volume_type(): the extruder, -1 for a single one, takes the NozzleVolumeType. */
+    external fun selectNozzleVolumeType(extruder: Int, volumeType: Int): NativePresetState
+
+    /** set_extruder_ams_count(): the AMS of four slots and of one slot on the extruder. */
+    external fun setExtruderAmsCount(extruder: Int, ams4: Int, ams1: Int): NativePresetState
 
     external fun resetProjectPresets(): NativePresetState
 

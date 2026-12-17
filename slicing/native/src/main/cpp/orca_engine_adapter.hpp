@@ -1615,6 +1615,38 @@ struct MixedFilamentPreview {
     std::vector<MixedFilamentRecommendation> recommendations;
 };
 
+// An ExtruderGroup of the sidebar's printer section (Plater.cpp), as
+// Sidebar::update_presets() fills it for the selected printer: the left and
+// right cards of a Bambu Lab printer with two extruders, or the card of
+// another printer, which reads its nozzle out and chooses its flow.
+struct ExtruderCard {
+    // The extruder its combo boxes edit; -1 for the card of a printer that is
+    // not a dual one (single_extruder), whose flow is extruder 0's
+    // (TabPrinter::set_extruder_volume_type()).
+    int extruder{-1};
+    // Its title, an msgid: DevPrinterConfigUtil::get_toolhead_display_name()
+    // of the printer type for a dual card ("Left Nozzle", "Main Nozzle"),
+    // "Nozzle" for the other one.
+    std::string title;
+    // combo_diameter, which only the dual cards show: the printer variants of
+    // the printer model with the extruder's own nozzle, and the one it selects
+    // (update_extruder_diameter); empty for the other card.
+    std::vector<std::string> diameters;
+    std::string diameter;
+    // combo_flow (update_extruder_variant): the nozzle volume types the
+    // extruder offers, NozzleVolumeType values with their labels (msgids), the
+    // one project_config's nozzle_volume_type selects, and whether the card
+    // shows the combo (the printer has flow variants).
+    std::vector<int> flow_types;
+    std::vector<std::string> flow_labels;
+    int flow_type{-1};
+    bool flow_shown{false};
+    // AMSCountPopupWindow::UpdateAMSCount(): the AMS of four slots and of one
+    // slot set for a dual card's extruder (PresetBundle::extruder_ams_counts).
+    int ams4{0};
+    int ams1{0};
+};
+
 struct PresetState {
     SceneStatus status{SceneStatus::engine_not_ready};
     std::string message;
@@ -1734,10 +1766,26 @@ struct PresetState {
     // and the ghost's filament picker lists the slots of a head from; empty
     // for another printer.
     std::vector<std::int32_t> imex_physical_extruder_map;
+    // Sidebar::priv::layout_printer() and Sidebar::update_presets(): the left
+    // and right cards of a Bambu Lab printer with two extruders (extruder 0
+    // left), or the one card of another printer when it has flow variants;
+    // none otherwise.
+    std::vector<ExtruderCard> extruder_cards;
 };
 
 // The preset combo boxes for the selection the app configuration remembers.
 PresetState describe_presets();
+
+// combo_flow of an extruder card (ExtruderGroup::create_nozzle_row()): the
+// extruder, -1 for the card of a printer that is not a dual one, takes the
+// nozzle volume type (NozzleVolumeType), which the app configuration
+// remembers for the printer (TabPrinter::set_extruder_volume_type()).
+PresetState select_nozzle_volume_type(int extruder, int volume_type);
+
+// AMSCountPopupWindow::SetAMSCount(): the AMS of four slots and of one slot
+// installed on the extruder of a dual card, which the filament grouping plans
+// with (PresetBundle::extruder_ams_counts).
+PresetState set_extruder_ams_count(int extruder, int ams4, int ams1);
 
 // Plater::priv::on_select_bed_type(): the project prints on the plate type of
 // value, one of curr_bed_type's, which the app configuration remembers for the
@@ -1768,6 +1816,12 @@ enum class PresetChoice : std::int64_t {
     // PlaterPresetComboBox::switch_to_tab()): the filament tab selects the
     // slot's preset and edits that slot (Sidebar's editing_filament).
     edit_filament = 6,
+    // The diameters the left and right cards of a Bambu Lab printer with two
+    // extruders show, separated by commas (Sidebar::priv::switch_diameter(false)):
+    // equal ones select the printer of that variant, as nozzle_diameter does;
+    // different ones go into the edited printer's nozzle_diameter, which the
+    // preset then has as an unsaved change.
+    extruder_diameters = 7,
 };
 
 // What happens to the unsaved changes of the edited preset when another one is

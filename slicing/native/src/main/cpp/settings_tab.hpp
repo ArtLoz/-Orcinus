@@ -280,6 +280,10 @@ void cache_transfer(PresetKind kind, const Slic3r::DynamicPrintConfig& from, con
 // Tab::apply_config_from_cache() and load_current_preset() of the preset the
 // tab already edits, which a transfer into it loads again.
 void reload_tab(PresetKind kind);
+// What the sidebar does on a tab of the desktop app (wxGetApp().get_tab()):
+// action runs on the tab of kind with its preset loaded. A question it would
+// ask is left unanswered, as nothing the sidebar does there asks one.
+void run_on_tab(PresetKind kind, const std::function<void(Tab&)>& action);
 // Tab::on_value_change() of nozzle_volume_type: the other preset tabs show the
 // variant of that extruder too (update_extruder_variants() and reload_config()
 // of every tab of wxGetApp().tabs_list).

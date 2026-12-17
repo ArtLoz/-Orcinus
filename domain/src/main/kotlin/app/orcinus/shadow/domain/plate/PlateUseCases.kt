@@ -304,6 +304,7 @@ class PlatePresets(
         }
         var bedTypeChanged = false
         var colorsChanged = false
+        var nozzlesChanged = false
         repository.update { state ->
             val updated = state.copy(presets = presets, changingPresets = false)
             // Plater::priv::on_select_bed_type(): the G-code of the plates that
@@ -312,7 +313,10 @@ class PlatePresets(
             // Plater::on_config_change() of filament_colour: the G-code export
             // writes the colours (Print's steps_gcode).
             colorsChanged = state.presets.let { it != null && it.filamentColors != presets.filamentColors }
-            updated.copy(result = state.result.takeIf { state.keepsGcode || updated.profiles == before && !colorsChanged })
+            // The sidebar's extruder cards changed the printer's nozzle_diameter,
+            // nozzle_volume_type or extruder_ams_count, which the print reads.
+            nozzlesChanged = state.presets.let { it != null && it.extruderCards != presets.extruderCards }
+            updated.copy(result = state.result.takeIf { state.keepsGcode || updated.profiles == before && !colorsChanged && !nozzlesChanged })
                 .let { if (bedTypeChanged && !state.keepsGcode) it.withoutResultsOnProjectBedType() else it }
                 // Sidebar::reset_bed_type_combox_choices() for another printer:
                 // PartPlateList::check_all_plate_local_bed_type().
@@ -338,7 +342,7 @@ class PlatePresets(
             onPrinterChange()
         }
         settingsTabs.refresh()
-        if (before != profiles || bedTypeChanged || colorsChanged) onConfigChange()
+        if (before != profiles || bedTypeChanged || colorsChanged || nozzlesChanged) onConfigChange()
     }
 }
 
@@ -620,6 +624,48 @@ class SelectPresetUseCase(
             val outcome = presetManager.selectBedType(value)
             platePresets.apply(selection, outcome)
             if (outcome is PresetsOutcome.Success) repository.update { it.withOtherChanges() }
+        }
+    }
+
+    /**
+     * Sidebar::priv::switch_diameter(false): the combo box of the dual card of
+     * [extruder] shows [diameter], the other card the one it shows; equal ones
+     * select the printer of that variant, different ones edit the printer.
+     */
+    fun selectExtruderDiameter(extruder: Int, diameter: String) {
+        val cards = repository.state.value.presets?.extruderCards.orEmpty()
+        if (cards.size != 2 || cards.none { it.extruder == extruder }) return
+        invoke(PresetChoice.ExtruderDiameters(cards.map { if (it.extruder == extruder) diameter else it.diameter }))
+    }
+
+    /**
+     * combo_flow of an extruder card (TabPrinter::set_extruder_volume_type()):
+     * [extruder], -1 for a printer's single card, takes the nozzle volume type
+     * [volumeType], which the project keeps (nozzle_volume_type).
+     */
+    fun selectNozzleVolumeType(extruder: Int, volumeType: Int) =
+        changeExtruder(projectChange = true) { presetManager.selectNozzleVolumeType(extruder, volumeType) }
+
+    /**
+     * AMSCountPopupWindow::SetAMSCount(): the AMS installed on [extruder],
+     * which OrcaSlicer remembers for the printer, not the project.
+     */
+    fun setAmsCount(extruder: Int, ams4: Int, ams1: Int) =
+        changeExtruder(projectChange = false) { presetManager.setExtruderAmsCount(extruder, ams4, ams1) }
+
+    private fun changeExtruder(projectChange: Boolean, action: suspend () -> PresetsOutcome) {
+        var before: SlicingProfileSelection? = null
+        repository.update { state ->
+            before = null
+            if (state.busy || state.objects.any(PlateObject::placing)) return@update state
+            before = state.profiles ?: return@update state
+            state.copy(changingPresets = true, problem = null, presetChange = null)
+        }
+        val selection = before ?: return
+        applicationScope.launch {
+            val outcome = action()
+            platePresets.apply(selection, outcome)
+            if (projectChange && outcome is PresetsOutcome.Success) repository.update { it.withOtherChanges() }
         }
     }
 

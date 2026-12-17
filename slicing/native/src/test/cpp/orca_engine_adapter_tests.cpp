@@ -4604,7 +4604,10 @@ TEST_CASE("The filament tab offers the extruder variants of a printer that has s
     INFO(added.message);
     REQUIRE(added.status == orca::SceneStatus::success);
 
-    const orca::PresetSettings filament = orca::describe_settings(orca::PresetKind::filament, {}, {});
+    // The tab opens on the page it showed last, which another test may have
+    // left on one without variant options, such as Dependencies; there the
+    // desktop hides the combo (Tab::update_variant_sizer_visibility()).
+    const orca::PresetSettings filament = orca::describe_settings(orca::PresetKind::filament, "Filament", {});
     INFO(filament.message + " | filament " + filament.preset);
     REQUIRE(filament.status == orca::SceneStatus::success);
     INFO("variants: " + std::to_string(filament.variants.size()));
@@ -10953,4 +10956,96 @@ TEST_CASE("The center of mass markers weigh a cube, and an object of two parts b
         // The plate's also holds the brim and the supports, so it never weighs less than the cube.
         CHECK(masses.front().printed_up_to_layer.back()[0] >= total[0]);
     }
+}
+
+TEST_CASE("A dual Bambu Lab printer's extruder cards set its nozzles apart, select the variant of equal ones and choose each nozzle's flow", "[Adapter][Nozzles]")
+{
+    require_engine();
+    REQUIRE(orca::apply_setup({"Creality K2 Plus", "Bambu Lab H2D"}, {"Generic PLA @K2 Plus-all", "Generic PLA @BBL H2D"}).status == orca::SceneStatus::success);
+    orca::select_plate(0, 1);
+    const orca::PresetState selected = orca::select_preset(orca::PresetChoice::printer, "Bambu Lab H2D 0.4 nozzle");
+    INFO(selected.message);
+    REQUIRE(selected.status == orca::SceneStatus::success);
+    REQUIRE(selected.selection.printer == "Bambu Lab H2D 0.4 nozzle");
+
+    // Sidebar::update_presets(): the left card is extruder 0, titled after the
+    // deputy extruder, with the H2D's variants and the left nozzle's flows.
+    REQUIRE(selected.extruder_cards.size() == 2);
+    const orca::ExtruderCard& left = selected.extruder_cards[0];
+    const orca::ExtruderCard& right = selected.extruder_cards[1];
+    CHECK(left.extruder == 0);
+    CHECK(right.extruder == 1);
+    CHECK(left.title == "Left Nozzle");
+    CHECK(right.title == "Right Nozzle");
+    CHECK(left.diameters == std::vector<std::string>{"0.2", "0.4", "0.6", "0.8"});
+    CHECK(left.diameter == "0.4");
+    CHECK(right.diameter == "0.4");
+    CHECK(left.flow_shown);
+    CHECK(left.flow_labels == std::vector<std::string>{"Standard", "High Flow", "E3D High Flow"});
+    CHECK(right.flow_labels == std::vector<std::string>{"Standard", "High Flow", "TPU High Flow", "E3D High Flow"});
+    CHECK(right.flow_types == std::vector<int>{int(Slic3r::nvtStandard), int(Slic3r::nvtHighFlow), int(Slic3r::nvtTPUHighFlow), int(Slic3r::nvtE3DHighFlow)});
+
+    // switch_diameter(false) of different diameters: the printer keeps its
+    // preset and has nozzle_diameter [0.4, 0.6] as an unsaved change.
+    const orca::PresetState apart = orca::select_preset(orca::PresetChoice::extruder_diameters, "0.4,0.6");
+    INFO(apart.message);
+    REQUIRE(apart.status == orca::SceneStatus::success);
+    CHECK_FALSE(apart.asks_unsaved_changes);
+    CHECK(apart.selection.printer == "Bambu Lab H2D 0.4 nozzle");
+    REQUIRE(apart.extruder_cards.size() == 2);
+    CHECK(apart.extruder_cards[0].diameter == "0.4");
+    CHECK(apart.extruder_cards[1].diameter == "0.6");
+    const orca::DirtyPresets dirty = orca::dirty_presets();
+    const auto printer = std::find_if(dirty.presets.begin(), dirty.presets.end(), [](const orca::DirtyPreset& preset) { return preset.kind == orca::PresetKind::printer; });
+    REQUIRE(printer != dirty.presets.end());
+    CHECK(printer->name == "Bambu Lab H2D 0.4 nozzle");
+    CHECK(std::any_of(printer->changes.begin(), printer->changes.end(), [](const orca::PresetChange& change) { return change.id.rfind("nozzle_diameter", 0) == 0; }));
+
+    // The plate slices with the nozzles apart.
+    const std::string output = output_path("nozzles-apart.gcode");
+    const orca::SliceResult sliced = orca::slice("nozzles-apart", plate_of({}), output, {}, apart.selection, {}, [](int, const std::string&) {});
+    INFO(sliced.message);
+    REQUIRE(sliced.status == orca::SliceStatus::success);
+    CHECK(read_file(output).find("; nozzle_diameter = 0.4,0.6") != std::string::npos);
+
+    // combo_flow of the right card: set_extruder_volume_type(1, High Flow).
+    const orca::PresetState high_flow = orca::select_nozzle_volume_type(1, int(Slic3r::nvtHighFlow));
+    INFO(high_flow.message);
+    REQUIRE(high_flow.status == orca::SceneStatus::success);
+    REQUIRE(high_flow.extruder_cards.size() == 2);
+    CHECK(high_flow.extruder_cards[1].flow_type == int(Slic3r::nvtHighFlow));
+    CHECK(high_flow.extruder_cards[0].flow_type == left.flow_type);
+
+    // AMSCountPopupWindow::SetAMSCount() of the left nozzle.
+    const orca::PresetState ams = orca::set_extruder_ams_count(0, 1, 2);
+    REQUIRE(ams.status == orca::SceneStatus::success);
+    CHECK(ams.extruder_cards[0].ams4 == 1);
+    CHECK(ams.extruder_cards[0].ams1 == 2);
+    CHECK(ams.extruder_cards[1].ams4 == 0);
+
+    // switch_diameter_to() of equal diameters: the printer of that variant,
+    // once the unsaved nozzles of the 0.4 printer are discarded.
+    const orca::PresetState asked = orca::select_preset(orca::PresetChoice::extruder_diameters, "0.6,0.6");
+    INFO(asked.message);
+    REQUIRE(asked.status == orca::SceneStatus::success);
+    REQUIRE(asked.asks_unsaved_changes);
+    CHECK(asked.changed_kind == orca::PresetKind::printer);
+    const orca::PresetState similar = orca::select_preset(orca::PresetChoice::extruder_diameters, "0.6,0.6", orca::PresetChangeAction::discard);
+    INFO(similar.message);
+    REQUIRE(similar.status == orca::SceneStatus::success);
+    CHECK(similar.selection.printer == "Bambu Lab H2D 0.6 nozzle");
+    REQUIRE(similar.extruder_cards.size() == 2);
+    CHECK(similar.extruder_cards[0].diameter == "0.6");
+    CHECK(similar.extruder_cards[1].diameter == "0.6");
+    // The 0.6 printer's variant has no E3D High Flow left out: it is offered for 0.4 and 0.6.
+    CHECK(similar.extruder_cards[0].flow_labels == std::vector<std::string>{"Standard", "High Flow", "E3D High Flow"});
+
+    // Back to the standard flow, no AMS and the printer the other tests work with.
+    REQUIRE(orca::select_nozzle_volume_type(1, int(Slic3r::nvtStandard)).status == orca::SceneStatus::success);
+    REQUIRE(orca::set_extruder_ams_count(0, 0, 0).status == orca::SceneStatus::success);
+    REQUIRE(orca::apply_setup({"Creality K2 Plus"}, {"Generic PLA @K2 Plus-all"}).status == orca::SceneStatus::success);
+    const orca::PresetState k2 = orca::select_preset(orca::PresetChoice::printer, "Creality K2 Plus 0.4 nozzle");
+    REQUIRE(k2.status == orca::SceneStatus::success);
+    // A printer of one extruder without flow variants shows no card.
+    CHECK(k2.extruder_cards.empty());
 }

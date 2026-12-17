@@ -40,6 +40,9 @@ public:
 
     void cache_extruder_cnt(const Slic3r::DynamicPrintConfig* config = nullptr);
     bool apply_extruder_cnt_from_cache() override;
+    // The flow combo of the sidebar's extruder cards: the extruder, -1 for the
+    // card of a single extruder, takes the nozzle volume type.
+    void set_extruder_volume_type(int extruder_id, Slic3r::NozzleVolumeType type);
 
     std::size_t m_extruders_count{0};
     std::size_t m_extruders_count_old{0};

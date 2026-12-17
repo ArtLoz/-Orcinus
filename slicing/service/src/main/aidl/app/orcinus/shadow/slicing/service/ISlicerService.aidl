@@ -523,6 +523,9 @@ interface ISlicerService {
     boolean performProfileUpdates();
     PresetsParcel reloadSystemPresets();
     PresetsParcel selectBedType(String value);
+    /** select_nozzle_volume_type() and set_extruder_ams_count() of a sidebar extruder card. */
+    PresetsParcel selectNozzleVolumeType(int extruder, int volumeType);
+    PresetsParcel setExtruderAmsCount(int extruder, int ams4, int ams1);
     PresetsParcel resetProjectPresets();
     /** update_saved_presets() */
     void updateSavedPresets();

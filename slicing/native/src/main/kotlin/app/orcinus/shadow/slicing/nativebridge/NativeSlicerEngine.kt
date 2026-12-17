@@ -103,6 +103,8 @@ import app.orcinus.shadow.core.model.MixedFilament
 import app.orcinus.shadow.core.model.MixedFilamentPreview
 import app.orcinus.shadow.core.model.MixedFilamentRecommendation
 import app.orcinus.shadow.core.model.MixedFilamentSlot
+import app.orcinus.shadow.core.model.ExtruderCard
+import app.orcinus.shadow.core.model.NozzleFlowType
 import app.orcinus.shadow.core.model.ModelDimensions
 import app.orcinus.shadow.core.model.ModelInspection
 import app.orcinus.shadow.core.model.ModelInspectionOutcome
@@ -2486,6 +2488,14 @@ class NativeSlicerEngine(context: Context) :
         NativeBindings.selectBedType(value).toOutcome()
     }
 
+    override suspend fun selectNozzleVolumeType(extruder: Int, volumeType: Int): PresetsOutcome = whenReady(PresetsOutcome::Failure) {
+        NativeBindings.selectNozzleVolumeType(extruder, volumeType).toOutcome()
+    }
+
+    override suspend fun setExtruderAmsCount(extruder: Int, ams4: Int, ams1: Int): PresetsOutcome = whenReady(PresetsOutcome::Failure) {
+        NativeBindings.setExtruderAmsCount(extruder, ams4, ams1).toOutcome()
+    }
+
     override suspend fun updateSavedPresets() = whenReady({ }) { NativeBindings.updateSavedPresets() }
 
     override suspend fun resetProjectPresets(): PresetsOutcome = whenReady(PresetsOutcome::Failure) {
@@ -2507,6 +2517,9 @@ class NativeSlicerEngine(context: Context) :
             is PresetChoice.Printer -> NativeBindings.selectPreset(NativePresetChoice.PRINTER, choice.preset.value, selection)
             is PresetChoice.PrinterModel -> NativeBindings.selectPreset(NativePresetChoice.PRINTER_MODEL, choice.model, selection)
             is PresetChoice.NozzleDiameter -> NativeBindings.selectPreset(NativePresetChoice.NOZZLE_DIAMETER, choice.diameter, selection)
+            // EXTRUDER_DIAMETERS: the left and right diameters, separated by commas.
+            is PresetChoice.ExtruderDiameters ->
+                NativeBindings.selectPreset(NativePresetChoice.EXTRUDER_DIAMETERS, choice.diameters.joinToString(","), selection)
             is PresetChoice.Filament -> NativeBindings.selectPreset(NativePresetChoice.FILAMENT, choice.preset.value, selection)
             is PresetChoice.Process -> NativeBindings.selectPreset(NativePresetChoice.PROCESS, choice.preset.value, selection)
             is PresetChoice.SlotFilament -> NativeBindings.selectPreset(NativePresetChoice.SLOT_FILAMENT, choice.preset.value, selection)
@@ -3358,6 +3371,19 @@ class NativeSlicerEngine(context: Context) :
         },
         imexProcessMode = imexProcessMode,
         imexPhysicalExtruderMap = imexPhysicalExtruderMap.toList(),
+        extruderCards = extruderCards.map { card ->
+            ExtruderCard(
+                extruder = card.extruder,
+                title = card.title,
+                diameters = card.diameters.toList(),
+                diameter = card.diameter,
+                flowTypes = card.flowTypes.indices.map { NozzleFlowType(card.flowTypes[it], card.flowLabels.getOrElse(it) { "" }) },
+                flowType = card.flowType,
+                flowShown = card.flowShown,
+                ams4 = card.ams4,
+                ams1 = card.ams1,
+            )
+        },
     )
 
     private fun MixedFilament.toNative() = NativeMixedFilament(

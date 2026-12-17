@@ -122,7 +122,40 @@ data class Presets(
      * (resolve_filament_for_head()); empty for another printer.
      */
     val imexPhysicalExtruderMap: List<Int> = emptyList(),
+    /**
+     * Sidebar::priv::layout_printer(): the left and right cards of a Bambu Lab
+     * printer with two extruders, extruder 0 left; the one card of another
+     * printer whose nozzle has flow variants; none otherwise.
+     */
+    val extruderCards: List<ExtruderCard> = emptyList(),
 )
+
+/**
+ * An ExtruderGroup of the sidebar's printer section, as Sidebar::update_presets()
+ * fills it for the selected printer.
+ */
+data class ExtruderCard(
+    /** The extruder its combo boxes edit; -1 for the card of a printer that is not a dual one. */
+    val extruder: Int,
+    /** Its title, an OrcaSlicer msgid: "Left Nozzle", "Right Nozzle", "Main Nozzle", "Nozzle" ... */
+    val title: String,
+    /** combo_diameter of a dual card: the printer variants of the model with the extruder's own nozzle. */
+    val diameters: List<String> = emptyList(),
+    /** The one it selects, "" for none. */
+    val diameter: String = "",
+    /** combo_flow: the nozzle volume types the extruder offers. */
+    val flowTypes: List<NozzleFlowType> = emptyList(),
+    /** The NozzleVolumeType project_config's nozzle_volume_type selects, -1 for none. */
+    val flowType: Int = -1,
+    /** The card shows combo_flow: the printer has flow variants. */
+    val flowShown: Boolean = false,
+    /** The AMS of four slots and of one slot installed on a dual card's extruder (AMSCountPopupWindow). */
+    val ams4: Int = 0,
+    val ams1: Int = 0,
+)
+
+/** A nozzle volume type of combo_flow: its NozzleVolumeType value and label (an msgid). */
+data class NozzleFlowType(val value: Int, val label: String)
 
 /**
  * A point of a mixed filament's gradient curve (GradientAnchor of
@@ -256,6 +289,14 @@ sealed interface PresetChoice {
 
     /** Another nozzle diameter of the selected printer model. */
     data class NozzleDiameter(val diameter: String) : PresetChoice
+
+    /**
+     * The diameters the left and right cards of a Bambu Lab printer with two
+     * extruders show (Sidebar::priv::switch_diameter(false)): equal ones
+     * select the printer of that variant, different ones go into the edited
+     * printer's nozzle_diameter as an unsaved change.
+     */
+    data class ExtruderDiameters(val diameters: List<String>) : PresetChoice
 
     /** A filament preset as the filament tab selects it: the slot it edits takes it, or the only one. */
     data class Filament(val preset: ProfileId) : PresetChoice

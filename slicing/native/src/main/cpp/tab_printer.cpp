@@ -1286,6 +1286,38 @@ bool TabPrinter::apply_extruder_cnt_from_cache()
     return false;
 }
 
+void TabPrinter::set_extruder_volume_type(int extruder_id, NozzleVolumeType type)
+{
+    // -1 means single extruder, so we should default use extruder id 0
+    if (extruder_id == -1)
+        extruder_id = 0;
+    auto nozzle_volumes = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
+    if (nozzle_volumes == nullptr || nozzle_volumes->values.size() <= std::size_t(extruder_id))
+        return;
+    nozzle_volumes->values[extruder_id] = type;
+
+    // onNozzleVolumeTypeSwitch() and updateNozzleCountDisplay() carry the
+    // extruder's nozzle count over to the new flow type and refresh the
+    // sidebar's nozzle-count badge. The extruder_nozzle_stats they edit
+    // (MultiNozzleSync.cpp, seeded in on_preset_loaded()) and the badge are not
+    // in the app yet.
+
+    on_value_change("nozzle_volume_type#" + std::to_string(extruder_id), int(type));
+
+    //save to app config
+    if (!m_state.base_preset_name.empty()) {
+        // do not save hybrid flow status to config: it depends on the nozzles currently installed
+        // on the connected printer, so it must not be restored in a later session
+        ConfigOptionEnumsGeneric nozzle_volume_type_option = *m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
+        for (size_t i = 0; i < nozzle_volume_type_option.values.size(); i++) {
+            if (nozzle_volume_type_option.values[i] == (int) nvtHybrid)
+                nozzle_volume_type_option.values[i] = (int) nvtStandard;
+        }
+        std::string nozzle_volume_type_str = nozzle_volume_type_option.serialize();
+        m_app_config.save_nozzle_volume_types_to_config(m_state.base_preset_name, nozzle_volume_type_str);
+    }
+}
+
 Page* TabPrinter::extruder_page() const
 {
     for (const PageShp& page : m_pages)

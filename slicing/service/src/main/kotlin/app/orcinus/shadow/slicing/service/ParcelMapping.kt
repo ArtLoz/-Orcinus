@@ -82,6 +82,8 @@ import app.orcinus.shadow.core.model.MixedFilament
 import app.orcinus.shadow.core.model.MixedFilamentPreview
 import app.orcinus.shadow.core.model.MixedFilamentRecommendation
 import app.orcinus.shadow.core.model.MixedFilamentSlot
+import app.orcinus.shadow.core.model.ExtruderCard
+import app.orcinus.shadow.core.model.NozzleFlowType
 import app.orcinus.shadow.core.model.ModelDimensions
 import app.orcinus.shadow.core.model.ModelInspection
 import app.orcinus.shadow.core.model.ModelInspectionOutcome
@@ -1494,6 +1496,20 @@ private fun PresetsParcel.fill(presets: Presets) {
     imexModeKinds = presets.imexModes.map { it.kind.name }.toTypedArray()
     imexProcessMode = presets.imexProcessMode
     imexPhysicalExtruderMap = presets.imexPhysicalExtruderMap.toIntArray()
+    extruderCards = presets.extruderCards.map { card ->
+        ExtruderCardParcel().also {
+            it.extruder = card.extruder
+            it.title = card.title
+            it.diameters = card.diameters.toTypedArray()
+            it.diameter = card.diameter
+            it.flowTypes = card.flowTypes.map(NozzleFlowType::value).toIntArray()
+            it.flowLabels = card.flowTypes.map(NozzleFlowType::label).toTypedArray()
+            it.flowType = card.flowType
+            it.flowShown = card.flowShown
+            it.ams4 = card.ams4
+            it.ams1 = card.ams1
+        }
+    }.toTypedArray()
 }
 
 internal fun MixedFilament.toParcel() = MixedFilamentParcel().also {
@@ -1643,6 +1659,20 @@ internal fun PresetsParcel.toPresetsOutcome(): PresetsOutcome {
         },
         imexProcessMode = imexProcessMode.orEmpty(),
         imexPhysicalExtruderMap = imexPhysicalExtruderMap?.toList().orEmpty(),
+        extruderCards = extruderCards.orEmpty().map { card ->
+            val flowTypes = card.flowTypes ?: IntArray(0)
+            ExtruderCard(
+                extruder = card.extruder,
+                title = card.title.orEmpty(),
+                diameters = card.diameters?.toList().orEmpty(),
+                diameter = card.diameter.orEmpty(),
+                flowTypes = flowTypes.indices.map { NozzleFlowType(flowTypes[it], card.flowLabels?.getOrNull(it).orEmpty()) },
+                flowType = card.flowType,
+                flowShown = card.flowShown,
+                ams4 = card.ams4,
+                ams1 = card.ams1,
+            )
+        },
     )
     if (!asksUnsavedChanges) {
         return PresetsOutcome.Success(presets)
@@ -1681,6 +1711,7 @@ internal fun PresetChoice.parcelKind(): String = when (this) {
     is PresetChoice.Printer -> "Printer"
     is PresetChoice.PrinterModel -> "PrinterModel"
     is PresetChoice.NozzleDiameter -> "NozzleDiameter"
+    is PresetChoice.ExtruderDiameters -> "ExtruderDiameters"
     is PresetChoice.Filament -> "Filament"
     is PresetChoice.Process -> "Process"
     is PresetChoice.SlotFilament -> "SlotFilament"
@@ -1691,6 +1722,8 @@ internal fun PresetChoice.parcelValue(): String = when (this) {
     is PresetChoice.Printer -> preset.value
     is PresetChoice.PrinterModel -> model
     is PresetChoice.NozzleDiameter -> diameter
+    // The left and right diameters, separated by commas as the engine reads them.
+    is PresetChoice.ExtruderDiameters -> diameters.joinToString(",")
     is PresetChoice.Filament -> preset.value
     is PresetChoice.Process -> preset.value
     is PresetChoice.SlotFilament -> preset.value
@@ -1701,6 +1734,7 @@ internal fun presetChoiceOf(kind: String, value: String): PresetChoice = when (k
     "Printer" -> PresetChoice.Printer(ProfileId(value))
     "PrinterModel" -> PresetChoice.PrinterModel(value)
     "NozzleDiameter" -> PresetChoice.NozzleDiameter(value)
+    "ExtruderDiameters" -> PresetChoice.ExtruderDiameters(value.split(","))
     "Filament" -> PresetChoice.Filament(ProfileId(value))
     "Process" -> PresetChoice.Process(ProfileId(value))
     "SlotFilament" -> PresetChoice.SlotFilament(ProfileId(value))

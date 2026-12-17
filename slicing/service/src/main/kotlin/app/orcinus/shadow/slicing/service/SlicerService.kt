@@ -1155,6 +1155,12 @@ abstract class SlicerService<E> : Service()
 
         override fun selectBedType(value: String): PresetsParcel = runBlocking { engine.selectBedType(value) }.toParcel()
 
+        override fun selectNozzleVolumeType(extruder: Int, volumeType: Int): PresetsParcel =
+            runBlocking { engine.selectNozzleVolumeType(extruder, volumeType) }.toParcel()
+
+        override fun setExtruderAmsCount(extruder: Int, ams4: Int, ams1: Int): PresetsParcel =
+            runBlocking { engine.setExtruderAmsCount(extruder, ams4, ams1) }.toParcel()
+
         override fun resetProjectPresets(): PresetsParcel = runBlocking { engine.resetProjectPresets() }.toParcel()
 
         override fun updateSavedPresets() = runBlocking { engine.updateSavedPresets() }

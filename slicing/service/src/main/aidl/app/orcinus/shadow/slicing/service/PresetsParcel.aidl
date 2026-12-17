@@ -1,5 +1,6 @@
 package app.orcinus.shadow.slicing.service;
 
+import app.orcinus.shadow.slicing.service.ExtruderCardParcel;
 import app.orcinus.shadow.slicing.service.MixedFilamentSlotParcel;
 import app.orcinus.shadow.slicing.service.PresetChangeParcel;
 import app.orcinus.shadow.slicing.service.PresetItemParcel;
@@ -66,4 +67,6 @@ parcelable PresetsParcel {
     @nullable String imexProcessMode;
     /** Presets.imexPhysicalExtruderMap */
     @nullable int[] imexPhysicalExtruderMap;
+    /** Presets.extruderCards */
+    @nullable ExtruderCardParcel[] extruderCards;
 }

@@ -321,6 +321,28 @@ jobject to_java(JNIEnv* env, const orcinus::orca::MixedFilamentPreview& preview)
     );
 }
 
+// NativeExtruderCard
+jobject to_java(JNIEnv* env, const orcinus::orca::ExtruderCard& card)
+{
+    const jclass card_class = env->FindClass("app/orcinus/shadow/slicing/nativebridge/NativeExtruderCard");
+    const jmethodID constructor = env->GetMethodID(
+        card_class, "<init>", "(ILjava/lang/String;[Ljava/lang/String;Ljava/lang/String;[I[Ljava/lang/String;IZII)V");
+    return env->NewObject(
+        card_class,
+        constructor,
+        static_cast<jint>(card.extruder),
+        to_java(env, card.title),
+        to_java(env, card.diameters),
+        to_java(env, card.diameter),
+        to_java_ints(env, card.flow_types),
+        to_java(env, card.flow_labels),
+        static_cast<jint>(card.flow_type),
+        card.flow_shown ? JNI_TRUE : JNI_FALSE,
+        static_cast<jint>(card.ams4),
+        static_cast<jint>(card.ams1)
+    );
+}
+
 // NativePresetState
 jobject to_java(JNIEnv* env, const orcinus::orca::PresetState& state)
 {
@@ -344,7 +366,8 @@ jobject to_java(JNIEnv* env, const orcinus::orca::PresetState& state)
         "Ljava/lang/String;Ljava/lang/String;IZI"
         "[Lapp/orcinus/shadow/slicing/nativebridge/NativeMixedFilamentSlot;"
         "[Ljava/lang/String;[ILjava/lang/String;[I"
-        "[Ljava/lang/String;[Ljava/lang/String;)V"
+        "[Ljava/lang/String;[Ljava/lang/String;"
+        "[Lapp/orcinus/shadow/slicing/nativebridge/NativeExtruderCard;)V"
     );
     return env->NewObject(
         state_class,
@@ -406,7 +429,13 @@ jobject to_java(JNIEnv* env, const orcinus::orca::PresetState& state)
         to_java(env, state.imex_process_mode),
         to_java_ints(env, std::vector<int>(state.imex_physical_extruder_map.begin(), state.imex_physical_extruder_map.end())),
         to_java(env, state.filament_multi_colors),
-        to_java(env, state.filament_colour_types)
+        to_java(env, state.filament_colour_types),
+        to_java_objects(
+            env,
+            "app/orcinus/shadow/slicing/nativebridge/NativeExtruderCard",
+            state.extruder_cards,
+            [](JNIEnv* card_env, const orcinus::orca::ExtruderCard& card) { return to_java(card_env, card); }
+        )
     );
 }
 
@@ -2744,6 +2773,18 @@ extern "C" JNIEXPORT jobject JNICALL
 Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_selectBedType(JNIEnv* env, jobject /* this */, jstring value)
 {
     return to_java(env, orcinus::orca::select_bed_type(to_utf8(env, value)));
+}
+
+extern "C" JNIEXPORT jobject JNICALL
+Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_selectNozzleVolumeType(JNIEnv* env, jobject /* this */, jint extruder, jint volume_type)
+{
+    return to_java(env, orcinus::orca::select_nozzle_volume_type(extruder, volume_type));
+}
+
+extern "C" JNIEXPORT jobject JNICALL
+Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_setExtruderAmsCount(JNIEnv* env, jobject /* this */, jint extruder, jint ams4, jint ams1)
+{
+    return to_java(env, orcinus::orca::set_extruder_ams_count(extruder, ams4, ams1));
 }
 
 extern "C" JNIEXPORT jobject JNICALL

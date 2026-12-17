@@ -1382,6 +1382,12 @@ class RemoteSlicerEngine(
 
     override suspend fun selectBedType(value: String): PresetsOutcome = remote(PresetsOutcome::Failure) { selectBedType(value).toPresetsOutcome() }
 
+    override suspend fun selectNozzleVolumeType(extruder: Int, volumeType: Int): PresetsOutcome =
+        remote(PresetsOutcome::Failure) { selectNozzleVolumeType(extruder, volumeType).toPresetsOutcome() }
+
+    override suspend fun setExtruderAmsCount(extruder: Int, ams4: Int, ams1: Int): PresetsOutcome =
+        remote(PresetsOutcome::Failure) { setExtruderAmsCount(extruder, ams4, ams1).toPresetsOutcome() }
+
     override suspend fun resetProjectPresets(): PresetsOutcome = remote(PresetsOutcome::Failure) { resetProjectPresets().toPresetsOutcome() }
 
     override suspend fun updateSavedPresets() = remote({ }) { updateSavedPresets() }

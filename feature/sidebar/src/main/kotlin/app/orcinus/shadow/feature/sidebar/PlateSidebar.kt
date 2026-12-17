@@ -769,6 +769,13 @@ class SidebarViewModel(
 
     fun chooseBedType(value: String) = selectPreset.selectBedType(value)
 
+    /** The sidebar's extruder cards: a dual card's diameter, a card's flow, a dual card's AMS. */
+    fun chooseExtruderDiameter(extruder: Int, diameter: String) = selectPreset.selectExtruderDiameter(extruder, diameter)
+
+    fun chooseNozzleVolumeType(extruder: Int, volumeType: Int) = selectPreset.selectNozzleVolumeType(extruder, volumeType)
+
+    fun setAmsCount(extruder: Int, ams4: Int, ams1: Int) = selectPreset.setAmsCount(extruder, ams4, ams1)
+
     fun chooseSettingsScope(scope: SettingsScope) = setSettingsScope(scope)
 
     /** The filaments of the plate, as OrcaSlicer's sidebar keeps them. */
@@ -2212,6 +2219,11 @@ fun PlateSidebar(
         state,
         onChoose = viewModel::choose,
         onChooseBedType = viewModel::chooseBedType,
+        extruderCards = ExtruderCardActions(
+            onDiameter = viewModel::chooseExtruderDiameter,
+            onFlow = viewModel::chooseNozzleVolumeType,
+            onAmsCount = viewModel::setAmsCount,
+        ),
         onChooseScope = viewModel::chooseSettingsScope,
         objectList = ObjectListActions(
             selection = viewModel.selectionActions(
@@ -2523,6 +2535,13 @@ internal class NetworkPrinterActions(
 
 private enum class PresetList { PRINTERS, FILAMENTS, PROCESSES }
 
+/** What the sidebar's extruder cards change (ExtruderGroup's combo boxes and AMSCountPopupWindow). */
+internal class ExtruderCardActions(
+    val onDiameter: (extruder: Int, diameter: String) -> Unit = { _, _ -> },
+    val onFlow: (extruder: Int, volumeType: Int) -> Unit = { _, _ -> },
+    val onAmsCount: (extruder: Int, ams4: Int, ams1: Int) -> Unit = { _, _, _ -> },
+)
+
 @Composable
 internal fun PlateSidebarContent(
     state: SidebarUiState,
@@ -2530,6 +2549,8 @@ internal fun PlateSidebarContent(
     onChooseScope: (SettingsScope) -> Unit,
     /** The sidebar's plate type (Plater::priv::on_select_bed_type). */
     onChooseBedType: (String) -> Unit = {},
+    /** The combo boxes and the AMS of the printer's extruder cards. */
+    extruderCards: ExtruderCardActions = ExtruderCardActions(),
     objectList: ObjectListActions,
     onOpenWizard: (PresetWizardPage) -> Unit,
     onOpenSettings: (PresetKind) -> Unit,
@@ -2816,6 +2837,22 @@ internal fun PlateSidebarContent(
                         }
                     }
                 }
+            }
+            // Sidebar::priv::layout_printer(): the card of a printer that is
+            // not a dual one, shown for its flow variants, under its nozzle;
+            // the left and right cards of a Bambu Lab printer with two extruders.
+            val extruderCardList = presets?.extruderCards.orEmpty()
+            extruderCardList.singleOrNull()?.takeIf { it.flowShown }?.let { card ->
+                NozzleFlowRow(card, enabled, extruderCards.onFlow)
+            }
+            if (extruderCardList.size == 2) {
+                DualExtruderCards(
+                    cards = extruderCardList,
+                    enabled = enabled,
+                    onDiameter = extruderCards.onDiameter,
+                    onFlow = extruderCards.onFlow,
+                    onAmsCount = extruderCards.onAmsCount,
+                )
             }
             // Sidebar's plate type (combo_printer_bed), which a Bambu Lab printer and
             // one that supports several plate types show (panel_printer_bed).
