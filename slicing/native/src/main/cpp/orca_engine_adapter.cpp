@@ -2115,10 +2115,6 @@ std::pair<std::int32_t, std::int32_t> plate_copy_of(const Slic3r::Model& model, 
         if (candidate.id() != object) {
             continue;
         }
-        // The belt purge prism the engine adds after the plate's objects is none of the app's.
-        if (detail::is_belt_purge_prism(candidate) && index + 1 == model.objects.size()) {
-            return {-1, -1};
-        }
         for (std::size_t copy = 0; copy < candidate.instances.size(); ++copy) {
             if (candidate.instances[copy]->id() == instance) {
                 return {std::int32_t(index), std::int32_t(copy)};
@@ -2546,9 +2542,6 @@ SliceResult slice(
             return failure(SliceStatus::model_read_failed, message);
         }
         keep_models_of(objects);
-        // Plater::priv::update_background_process(): ensure_belt_purge_tower() gives a
-        // belt printer's plate its purge prism before the print is applied.
-        detail::ensure_belt_purge_tower(model, engine().bundle->full_config(), plate_origin_of(config));
         if (std::string outside; !check_print_volume(model, config, outside)) {
             return failure(SliceStatus::invalid_print, outside);
         }
@@ -2867,9 +2860,6 @@ PlateValidation validate_plate(
                 copy_ids.push_back(id);
             }
         }
-        // ensure_belt_purge_tower(): the belt purge prism the plate is sliced with, an
-        // object of the engine's own that none of the app's stands for.
-        detail::ensure_belt_purge_tower(model, engine().bundle->full_config(), plate_origin_of(config));
         // update_print_volume_state(), then BackgroundSlicingProcess::apply() of the current plate.
         model.update_print_volume_state(build_volume_of(config));
         Slic3r::Print print;
@@ -2894,13 +2884,6 @@ PlateValidation validate_plate(
             Slic3r::DynamicPrintConfig plate_config = base_config;
             plate_config.apply(detail::model_config(plate_settings), true);
             detail::check_exclusion_volumes(model, base_config, plate_config, plate_settings, result);
-            // The belt purge prism the engine added after the plate's objects is none the app can mark.
-            for (std::size_t index = result.exclusion_colliding_objects.size(); index-- > 0;) {
-                if (std::size_t(result.exclusion_colliding_objects[index]) >= objects.size()) {
-                    result.exclusion_colliding_objects.erase(result.exclusion_colliding_objects.begin() + std::ptrdiff_t(index));
-                    result.exclusion_colliding_instances.erase(result.exclusion_colliding_instances.begin() + std::ptrdiff_t(index));
-                }
-            }
         }
         for (const Slic3r::PrintObject* print_object : print.objects()) {
             const auto found = objects.find(print_object->model_object()->id().id);
@@ -4018,6 +4001,12 @@ std::optional<int> arrange_plates(
     };
     const BoundingBoxf3 current_box = plate_box_at(config, current, plates);
     for (ModelObject* object : model.objects) {
+        // ArrangeJob's is_belt_purge_prism(): the belt purge prism is generated from
+        // the arranged parts (ensure_belt_purge_tower), so arrange neither moves it
+        // nor packs around it; it reserves the prism's strip instead (add_belt_regions).
+        if (detail::is_belt_purge_prism(*object)) {
+            continue;
+        }
         for (std::size_t index = 0; index < object->instances.size(); ++index) {
             ModelInstance* instance = object->instances[index];
             ArrangePolygon polygon = get_instance_arrange_poly(instance, config);
@@ -8311,6 +8300,88 @@ ImportedModels add_primitive(
     } catch (const std::exception& error) {
         result.message = error.what();
         result.objects.clear();
+        return result;
+    }
+}
+
+BeltPurgeTowers ensure_belt_purge_tower(
+    const std::vector<PlateObject>& plate,
+    const ProfileSelection& profiles,
+    const ModelSettings& plate_settings,
+    const std::vector<std::int64_t>& signatures,
+    const std::string& output_prefix
+)
+{
+    using namespace Slic3r;
+    constexpr std::size_t signature_size = 16;
+    BeltPurgeTowers result;
+    const std::lock_guard<std::mutex> engine_lock(engine().mutex);
+    if (engine().bundle == nullptr) {
+        result.status = SceneStatus::engine_not_ready;
+        result.message = "OrcaSlicer profiles are not loaded";
+        return result;
+    }
+    try {
+        // Every sizing input comes from the merged config the backend slices with
+        // (BackgroundSlicingProcess::apply() of preset_bundle->full_config()), the
+        // project's flushing volumes among the plate's settings.
+        DynamicPrintConfig config;
+        if (const SliceStatus status = select_profiles(*engine().bundle, profiles, config, result.message, false);
+            status != SliceStatus::success) {
+            result.status = scene_status(status);
+            return result;
+        }
+        config.apply(detail::model_config(plate_settings), true);
+        detail::fit_flush_volumes(config);
+        // The cheap early-out for printers other than belt printers, which runs on
+        // every change: without a prism to tidy up there is nothing to load.
+        const auto* belt = config.option<ConfigOptionBool>("belt_printer");
+        const bool has_prism = std::any_of(plate.begin(), plate.end(), [](const PlateObject& object) {
+            for (std::size_t index = 0; index < object.settings.keys.size() && index < object.settings.values.size(); ++index) {
+                if (object.settings.keys[index] == "belt_purge_tower_object") {
+                    return object.settings.values[index] == "1";
+                }
+            }
+            return false;
+        });
+        if ((belt == nullptr || !belt->value) && !has_prism) {
+            result.added.status = SceneStatus::success;
+            result.status = SceneStatus::success;
+            return result;
+        }
+        Model model;
+        if (!load_plate(plate, config, model, result.message)) {
+            return result;
+        }
+        // m_belt_purge_sigs: the inputs of the last generation, per plate.
+        std::vector<detail::BeltPurgeSignature> sigs(signatures.size() / signature_size);
+        for (std::size_t index = 0; index < sigs.size(); ++index) {
+            const std::int64_t* values = signatures.data() + index * signature_size;
+            sigs[index].valid = values[0] != 0;
+            sigs[index].filament_count = int(values[1]);
+            for (std::size_t key = 0; key < 14; ++key) {
+                sigs[index].key[key] = long(values[2 + key]);
+            }
+        }
+        std::vector<int> removed;
+        std::vector<ModelObject*> created;
+        detail::ensure_belt_purge_tower(model, config, engine().plate_count, sigs, removed, created);
+        result.removed.assign(removed.begin(), removed.end());
+        for (const detail::BeltPurgeSignature& sig : sigs) {
+            result.signatures.push_back(sig.valid ? 1 : 0);
+            result.signatures.push_back(sig.filament_count);
+            result.signatures.insert(result.signatures.end(), std::begin(sig.key), std::end(sig.key));
+        }
+        model.update_print_volume_state(build_volume_of(config));
+        if (!write_objects(created, output_prefix, result.added)) {
+            result.message = result.added.message;
+            return result;
+        }
+        result.added.status = SceneStatus::success;
+        result.status = SceneStatus::success;
+        return result;
+    } catch (const std::exception& error) {
+        result.message = error.what();
         return result;
     }
 }

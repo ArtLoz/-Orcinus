@@ -19,6 +19,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -126,18 +127,21 @@ private val FILAMENT_TYPES = listOf(
  * the temperatures to start and end at, and the step of 5 °C the tower has. A
  * temperature leaving its field is kept between 155 and 500 °C, with the
  * dialog's message, and rounded down to 5 °C; OK wants the start at most
- * 500 °C, the end at least 155 °C, and the start 5 °C above the end.
+ * 500 °C, the end at least 155 °C, and the start 5 °C above the end. On a
+ * [belt] printer (is_belt_printer_selected()) it shows the belt tower's "Test
+ * model" too: the sectioned tower ("Standard") or the provini ("Overhang").
  */
 @Composable
-internal fun TemperatureCalibrationSheet(onDismiss: () -> Unit, onStart: (CalibrationParams) -> Unit) {
+internal fun TemperatureCalibrationSheet(onDismiss: () -> Unit, onStart: (CalibrationParams) -> Unit, belt: Boolean = false) {
     val colors = OrcaTheme.colors
     val uriHandler = LocalUriHandler.current
     val kept = CalibrationDialogs.temperature
     var type by remember { mutableIntStateOf(kept.type) }
     var start by remember { mutableStateOf(kept.start) }
     var end by remember { mutableStateOf(kept.end) }
+    var model by remember { mutableIntStateOf(kept.model) }
     var message by remember { mutableStateOf<String?>(null) }
-    DisposableEffect(Unit) { onDispose { CalibrationDialogs.temperature = TemperatureFigures(type, start, end) } }
+    DisposableEffect(Unit) { onDispose { CalibrationDialogs.temperature = TemperatureFigures(type, start, end, model) } }
     val degrees = orcaString("℃")
     val rangeMessage = "Supported range: 170$degrees - 500$degrees"
     val invalidMessage = orcaString("Please input valid values:\nStart temp: <= 500\nEnd temp: >= 155\nStart temp >= End temp + 5")
@@ -171,6 +175,15 @@ internal fun TemperatureCalibrationSheet(onDismiss: () -> Unit, onStart: (Calibr
                     end = FILAMENT_TYPES[index].third.toString()
                 },
             )
+            // m_model_box: the belt temperature tower's model, shown on belt printers alone.
+            if (belt) {
+                Text(orcaString("Test model"), color = colors.textLabel, style = OrcaTheme.typography.body14)
+                OrcaChoiceChips(
+                    items = listOf(orcaString("Standard", context = "Test model"), orcaString("Overhang", context = "Test model")),
+                    selected = model,
+                    onSelect = { model = it },
+                )
+            }
             Text(orcaString("Settings"), color = colors.textLabel, style = OrcaTheme.typography.body14)
             TemperatureField(orcaString("Start temp: "), start, degrees, onChange = { start = it }, onLeave = { start = validated(start) })
             TemperatureField(orcaString("End temp: "), end, degrees, onChange = { end = it }, onLeave = { end = validated(end) })
@@ -194,7 +207,8 @@ internal fun TemperatureCalibrationSheet(onDismiss: () -> Unit, onStart: (Calibr
                     if (first == null || last == null || first > 500 || last < 155 || last > first - 5) {
                         message = invalidMessage
                     } else {
-                        onStart(CalibrationParams(CalibrationMode.TEMP_TOWER, start = first.toDouble(), end = last.toDouble()))
+                        // test_model: the picker's choice, the Standard model where it is hidden.
+                        onStart(CalibrationParams(CalibrationMode.TEMP_TOWER, start = first.toDouble(), end = last.toDouble(), testModel = if (belt) model else 0))
                     }
                 })
             }
@@ -724,8 +738,8 @@ private const val FLOW_RATE_GUIDE = "https://www.orcaslicer.com/wiki/flow_ratio_
 /** PA_Calibration_Dlg's choices, which the dialog keeps from one showing to the next. */
 internal data class PressureAdvanceChoice(val bowden: Boolean = false, val method: Int = PA_TOWER)
 
-/** Temp_Calibration_Dlg's filament type and temperatures. */
-internal data class TemperatureFigures(val type: Int = 0, val start: String = "230", val end: String = "190")
+/** Temp_Calibration_Dlg's filament type, temperatures and belt test model. */
+internal data class TemperatureFigures(val type: Int = 0, val start: String = "230", val end: String = "190", val model: Int = 0)
 
 /** The start, end and step of a [RangeTest]'s dialog. */
 internal data class RangeFigures(val start: String, val end: String, val step: String)
@@ -757,7 +771,8 @@ private const val PA_PATTERN = 2
  * and its step, whether the lines print their numbers, and for the pattern
  * its accelerations and speeds. OK wants a start of 0 or more, a step of at
  * least 0.001 and an end past the start by a step, and accelerations above
- * the speeds.
+ * the speeds. A [belt] printer (is_belt_printer_selected()) keeps to the PA
+ * Tower: PA Line and PA Pattern are not validated on belts yet.
  */
 @Composable
 internal fun PressureAdvanceSheet(
@@ -765,6 +780,7 @@ internal fun PressureAdvanceSheet(
     onChoice: (PressureAdvanceChoice) -> Unit,
     onDismiss: () -> Unit,
     onStart: (CalibrationParams) -> Unit,
+    belt: Boolean = false,
 ) {
     val colors = OrcaTheme.colors
     val uriHandler = LocalUriHandler.current
@@ -796,6 +812,7 @@ internal fun PressureAdvanceSheet(
     }
     val invalidMessage = orcaString("Please input valid values:\nStart PA: >= 0.0\nEnd PA: > Start PA\nPA step: >= 0.001")
     val swappedMessage = orcaString("Acceleration values must be greater than speed values.\nPlease verify the inputs.")
+    val beltMessage = orcaString("PA Line and PA Pattern tests are not enabled yet on belt printers.\nPlease use the PA Tower method instead.")
 
     fun choose(next: PressureAdvanceChoice) {
         onChoice(next)
@@ -803,6 +820,11 @@ internal fun PressureAdvanceSheet(
         end = endOf(next)
         step = stepOf(next)
         printNumbers = next.method != PA_TOWER
+    }
+
+    // on_show(): a belt printer starts from the PA Tower, whatever the dialog was left at.
+    LaunchedEffect(belt) {
+        if (belt && choice.method != PA_TOWER) choose(choice.copy(method = PA_TOWER))
     }
 
     OrcaSheet(onDismissRequest = onDismiss, dialogWidth = CALIBRATION_DIALOG_WIDTH, skipPartiallyExpanded = true) {
@@ -824,8 +846,11 @@ internal fun PressureAdvanceSheet(
             OrcaChoiceChips(
                 items = PA_METHODS.map { orcaString(it) },
                 selected = choice.method,
-                onSelect = { choose(choice.copy(method = it)) },
+                // on_method_changed(): only the PA Tower method is enabled on belt printers so far.
+                onSelect = { choose(choice.copy(method = if (belt) PA_TOWER else it)) },
             )
+            // SetRadioTooltip() of PA Line and PA Pattern, as a note under the methods.
+            if (belt) Note(orcaString("Not enabled yet on belt printers — use the PA Tower method instead."))
             Text(orcaString("Settings"), color = colors.textLabel, style = OrcaTheme.typography.body14)
             NumberField(orcaString("Start PA: "), start, null) { start = it }
             NumberField(orcaString("End PA: "), end, null) { end = it }
@@ -853,6 +878,8 @@ internal fun PressureAdvanceSheet(
                     val accels = accelerations.split(',').mapNotNull { it.trim().toDoubleOrNull()?.takeIf { value -> value > 0 } }
                     val speedList = speeds.split(',').mapNotNull { it.trim().toDoubleOrNull()?.takeIf { value -> value > 0 } }
                     when {
+                        // on_start()'s backstop in case the selection slipped past the guards.
+                        belt && choice.method != PA_TOWER -> message = beltMessage
                         first == null || last == null || by == null || first < 0 || by < 10 * CALIB_EPSILON || last < first + by -> message = invalidMessage
                         accels.isNotEmpty() && speedList.isNotEmpty() && accels.min() <= speedList.max() -> message = swappedMessage
                         else -> onStart(

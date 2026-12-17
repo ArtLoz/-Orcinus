@@ -125,8 +125,9 @@ val prepareOrcaAssets = tasks.register<PrepareOrcaAssets>("prepareOrcaAssets") {
         orcaResourcesDirectory.dir("profiles_template").asFileTree.matching { include("**/*.json") },
         // MenuFactory::append_submenu_add_handy_model()
         orcaResourcesDirectory.dir("handy_models").asFileTree.matching { include("*.drc", "*.3mf") },
-        // The models of the Calibration menu (Plater::calib_*).
-        orcaResourcesDirectory.dir("calib").asFileTree.matching { include("**/*.drc", "**/*.3mf") },
+        // The models of the Calibration menu (Plater::calib_*), with the belt temperature
+        // towers' provini of every range (belt_temp_tower_asset()).
+        orcaResourcesDirectory.dir("calib").asFileTree.matching { include("**/*.drc", "**/*.3mf", "temperature_tower/belt_temp_tower_*.stl") },
         // ColorDecomposeRecipe's standard_color_recipes.json: the recipes of Decompose Color
         // and the one-click auto-mix, and FilamentMixer's measured blends.
         orcaResourcesDirectory.dir("filament_mixing"),

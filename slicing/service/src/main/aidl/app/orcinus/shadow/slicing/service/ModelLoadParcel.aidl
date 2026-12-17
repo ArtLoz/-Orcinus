@@ -39,4 +39,6 @@ parcelable ModelLoadParcel {
     int textureFile;
     /** ModelLoadOutcome.Cancelled: the user cancelled the load in its progress dialog. */
     boolean cancelled;
+    /** ModelLoadOutcome.Success.layerGcodes, as a plate of them. */
+    @nullable ProjectPlateParcel calibrationPlate;
 }

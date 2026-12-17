@@ -371,9 +371,6 @@ data class PlateGeometry(
     val gravityUp: Vector3? = null,
 )
 
-/** A box on the plates, in millimetres: its lowest and highest corners. */
-data class PlateBox(val min: Vector3, val max: Vector3)
-
 /**
  * A picture PartPlate::render_logo() lays on a Bambu Lab printer's current
  * plate: what it shows, the plate type ([bedType], curr_bed_type's value) a
@@ -441,12 +438,6 @@ data class WipeTower(
     val primeTower: Boolean = false,
     /** The flush options the edited process preset enables, which an object follows unless it sets them. */
     val flushInto: Set<FlushOption> = emptySet(),
-    /**
-     * ensure_belt_purge_tower(): the islands of the purge prism a belt
-     * printer's plate is sliced with instead of a wipe tower, on the plate;
-     * empty when it needs none. Drawn translucent in its filament's colour.
-     */
-    val beltPurgeTower: List<PlateBox> = emptyList(),
 )
 
 /**
@@ -698,6 +689,29 @@ sealed interface WipeTowerOutcome {
 
     data class Failure(val message: String) : WipeTowerOutcome
 }
+
+/**
+ * GUI::ensure_belt_purge_tower(): what keeping the auto-generated belt purge
+ * prisms in sync changed. The prisms at [removed] (indices of the plate's
+ * objects, highest first) leave the plate and the [added] ones join the end of
+ * its list after them; [signatures] are the inputs each plate's prism was made
+ * from (BeltPurgeSignature), which the next call takes.
+ */
+sealed interface BeltPurgeTowerOutcome {
+    data class Success(
+        val removed: List<Int>,
+        val added: List<LoadedObject>,
+        val signatures: List<Long>,
+    ) : BeltPurgeTowerOutcome {
+        /** The model was mutated (ensure_belt_purge_tower()'s true). */
+        val changed: Boolean get() = removed.isNotEmpty() || added.isNotEmpty()
+    }
+
+    data class Failure(val message: String) : BeltPurgeTowerOutcome
+}
+
+/** belt_purge_tower_object: the object is the auto-generated belt purge prism. */
+val ModelSettings.beltPurgeTowerObject: Boolean get() = values["belt_purge_tower_object"] == "1"
 
 sealed interface PlateDescriptionOutcome {
     data class Success(val description: PlateDescription) : PlateDescriptionOutcome

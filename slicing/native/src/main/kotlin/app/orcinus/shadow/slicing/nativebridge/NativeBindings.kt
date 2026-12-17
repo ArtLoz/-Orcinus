@@ -154,8 +154,15 @@ internal class NativeWipeTower(
     @JvmField val flushIntoInfill: Boolean,
     @JvmField val flushIntoObjects: Boolean,
     @JvmField val flushIntoSupport: Boolean,
-    /** The belt purge prism's islands, each its box: min x, y, z, max x, y, z. */
-    @JvmField val beltPurgeTower: DoubleArray,
+)
+
+/** Constructed by the native bridge; see BeltPurgeTowers in orca_engine_adapter.hpp. */
+internal class NativeBeltPurgeTowers(
+    @JvmField val status: Long,
+    @JvmField val message: String,
+    @JvmField val removed: IntArray,
+    @JvmField val added: NativeImportedModels,
+    @JvmField val signatures: LongArray,
 )
 
 /** Constructed by the native bridge; see FlushVolumes in orca_engine_adapter.hpp. */
@@ -1330,6 +1337,8 @@ internal class NativeImportedModels(
     @JvmField val textureFile: Int,
     /** The user cancelled the load in its progress dialog; nothing was added. */
     @JvmField val cancelled: Boolean,
+    /** A calibration's load: the codes it puts on the current plate's layers, as a plate of them. */
+    @JvmField val layerGcodes: NativeProjectPlate,
 )
 
 /** Constructed by the native bridge; see TextureFilamentEntry in orca_engine_adapter.hpp. */
@@ -1552,6 +1561,10 @@ internal class NativeCalibrationPrinter(
     @JvmField val gcodeFlavor: String,
     @JvmField val junctionDeviation: Boolean,
     @JvmField val shaperTypes: Array<String>,
+    @JvmField val beltPrinter: Boolean,
+    @JvmField val beltTilted: Boolean,
+    /** The belt provini towers' start and end temperatures, in pairs. */
+    @JvmField val beltTempTowers: IntArray,
 )
 
 /** Constructed by the native bridge; see CutObject in orca_engine_adapter.hpp. */
@@ -1831,6 +1844,19 @@ internal object NativeBindings {
         filamentProfiles: Array<String>,
         processProfile: String,
     ): NativeWipeTower
+
+    /** ensure_belt_purge_tower(): the belt purge prisms kept in sync; see orca_engine_adapter.hpp. */
+    external fun ensureBeltPurgeTower(
+        plate: NativePlate,
+        plateSettingKeys: Array<String>,
+        plateSettingValues: Array<String>,
+        printerProfile: String,
+        filamentProfile: String,
+        filamentProfiles: Array<String>,
+        processProfile: String,
+        signatures: LongArray,
+        outputPrefix: String,
+    ): NativeBeltPurgeTowers
 
     /** The project's flushing volumes after a change of the filaments; [change] is FlushVolumesChange. */
     external fun updateFlushVolumes(

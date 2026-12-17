@@ -10825,13 +10825,46 @@ TEST_CASE("A collision volume shows on the plate, marks the copies in it and kee
     CHECK_FALSE(area_undone.dirty);
 }
 
+// GLVolumeCollection::check_outside_state() on a printer of several nozzles: a copy that meets a
+// collision volume is Limited, not Colliding, so it stays inside (no red overlay, as GLCanvas3D's
+// EWarning::ObjectLimited is left out), and Print::validate() refuses it when the nozzle its
+// filament prints with has the volume.
+TEST_CASE("A collision volume limits a copy on a printer of two nozzles", "[Adapter][Collision]")
+{
+    require_engine();
+    REQUIRE(orca::apply_setup({"Creality K2 Plus", "Xplorer IDEX"}, {"Generic PLA @K2 Plus-all", "Generic PLA @System", "Generic PETG @System"}).status
+            == orca::SceneStatus::success);
+    orca::select_plate(0, 1);
+    const orca::PresetState presets = orca::select_preset(orca::PresetChoice::printer, "Xplorer IDEX 0.4 nozzle");
+    INFO(presets.message);
+    REQUIRE(presets.status == orca::SceneStatus::success);
+    const auto printer = orca::PresetKind::printer;
+    const std::string basic = "Basic information";
+    // Shared volumes: every nozzle has the one from the bed up to 40 mm at the bed's front left.
+    REQUIRE(orca::change_setting(printer, basic, "bed_exclude_volumes", "0..40;10x0,90x0,90x80,10x80", {}).status == orca::SceneStatus::success);
+    const orca::ProfileSelection profiles = orca::describe_presets().selection;
+
+    const orca::ModelInspection cube = orca::inspect_model({}, profiles, output_path("limited-cube.mesh"), {});
+    REQUIRE(cube.status == orca::SceneStatus::success);
+    std::vector<double> placement = matrix_of(cube);
+    placement[12] = 50.0;
+    placement[13] = 40.0;
+    const orca::PlateValidation inside = orca::validate_plate(plate_of({}, placement), profiles, {});
+    REQUIRE(inside.read);
+    REQUIRE_FALSE(inside.exclusion_intersections.empty());
+    CHECK(inside.exclusion_colliding_objects.empty());
+    CHECK_FALSE(inside.error.text.empty());
+
+    CHECK_FALSE(orca::reset_settings(printer, basic, {}, {}).dirty);
+}
+
 // The belt printers of OrcaSlicer 2.5 on the Custom vendor's MyBeltPrinter (rotation about X
 // by 45 degrees, G-code axes remapped): a slice raises none of the out-of-bed and over-height
 // errors the machine-frame moves would (GCodeViewer::load_as_gcode(),
 // GLCanvas3D::_set_warning_notification_if_needed()), its toolpaths carry the designed view
-// that lays them back onto the model, the purge prism replaces the wipe tower
-// (ensure_belt_purge_tower()), and the infinite Y axis (belt_printer_infinite_y, on by
-// default and left so by the profile) opens the plate along Y (PartPlate::belt_open_y()).
+// that lays them back onto the model, the purge prism, an object of its own, replaces the
+// wipe tower (ensure_belt_purge_tower()), and the infinite Y axis (belt_printer_infinite_y,
+// on by default and left so by the profile) opens the plate along Y (PartPlate::belt_open_y()).
 TEST_CASE("A belt printer slices without false errors, shows its designed view and makes its purge prism", "[Adapter][Belt]")
 {
     require_engine();
@@ -10911,9 +10944,14 @@ TEST_CASE("A belt printer slices without false errors, shows its designed view a
     CHECK(high[2] == Catch::Approx(20.0).margin(1.5));
 
     // Two cubes of two filaments with the belt purge tower on: no classic wipe tower, but a prism
-    // flush with the bed's far X edge, and the print no longer misses its purge tower object.
+    // object flush with the bed's far X edge, and the print no longer misses its purge tower object.
     // The second filament joins the plate first (Sidebar::add_custom_filament()): a selection
     // of other filaments is selected anew, which would drop the printer's unsaved change.
+    // Catch runs the cases in random order: start from the one PLA filament, whatever the others left.
+    for (std::size_t count = orca::describe_presets().selection.filaments.size(); count > 1; --count) {
+        REQUIRE(orca::remove_filament(std::int64_t(count) - 1).status == orca::SceneStatus::success);
+    }
+    REQUIRE(orca::select_preset(orca::PresetChoice::filament, "Generic PLA @System").status == orca::SceneStatus::success);
     const orca::PresetState added = orca::add_filament({}, "Generic PETG @System");
     INFO(added.message);
     REQUIRE(added.status == orca::SceneStatus::success);
@@ -10933,17 +10971,46 @@ TEST_CASE("A belt printer slices without false errors, shows its designed view a
     INFO(tower.message);
     REQUIRE(tower.status == orca::SceneStatus::success);
     CHECK_FALSE(tower.shown);
-    REQUIRE(tower.belt_purge_tower.size() == 6);
-    CHECK(tower.belt_purge_tower[3] == Catch::Approx(349.0).margin(0.01));
-    CHECK(tower.belt_purge_tower[2] == Catch::Approx(0.0).margin(0.01));
-    CHECK(tower.belt_purge_tower[5] >= 8.0 - 0.01);
-    CHECK(tower.belt_purge_tower[1] >= -0.01);
-    CHECK(tower.belt_purge_tower[4] <= 349.0 + 0.01);
-    const orca::PlateValidation validated = orca::validate_plate(two, belt, {});
+    const orca::BeltPurgeTowers prism = orca::ensure_belt_purge_tower(two, belt, {}, {}, import_prefix("belt-prism"));
+    INFO(prism.message);
+    REQUIRE(prism.status == orca::SceneStatus::success);
+    CHECK(prism.removed.empty());
+    REQUIRE(prism.added.objects.size() == 1);
+    CHECK(prism.signatures.size() == 16);
+    const orca::ImportedObject& made = prism.added.objects.front();
+    CHECK(setting_of(made.settings, "belt_purge_tower_object") == "1");
+    CHECK(setting_of(made.settings, "flush_into_objects") == "1");
+    REQUIRE(made.instances.size() == 1);
+    const orca::ModelInspection& bar = made.instances.front();
+    CHECK(bar.box_center[0] + 0.5 * bar.size_x == Catch::Approx(349.0).margin(0.01));
+    CHECK(bar.box_center[2] - 0.5 * bar.size_z == Catch::Approx(0.0).margin(0.01));
+    CHECK(bar.size_z >= 8.0 - 0.01);
+    CHECK(bar.box_center[1] - 0.5 * bar.size_y >= -0.01);
+    CHECK(bar.box_center[1] + 0.5 * bar.size_y <= 349.0 + 0.01);
+    // The print no longer misses its purge tower object.
+    std::vector<orca::PlateObject> with_prism = two;
+    with_prism.push_back(plate_object_of(made));
+    const orca::PlateValidation validated = orca::validate_plate(with_prism, belt, {});
     REQUIRE(validated.read);
     for (const orca::ValidationMessage& warning : validated.warnings) {
         CHECK(warning.option != "enable_belt_purge_tower");
     }
+    // The same inputs leave the prism where it stands; without the inputs it was made from
+    // (a project just opened) it is made anew.
+    const orca::BeltPurgeTowers kept = orca::ensure_belt_purge_tower(with_prism, belt, {}, prism.signatures, import_prefix("belt-prism-kept"));
+    REQUIRE(kept.status == orca::SceneStatus::success);
+    CHECK(kept.removed.empty());
+    CHECK(kept.added.objects.empty());
+    CHECK(kept.signatures == prism.signatures);
+    const orca::BeltPurgeTowers remade = orca::ensure_belt_purge_tower(with_prism, belt, {}, {}, import_prefix("belt-prism-remade"));
+    REQUIRE(remade.status == orca::SceneStatus::success);
+    CHECK(remade.removed == std::vector<std::int32_t>{2});
+    CHECK(remade.added.objects.size() == 1);
+    // A plate of one filament needs none: its prism leaves.
+    const orca::BeltPurgeTowers single = orca::ensure_belt_purge_tower({with_prism[0], with_prism[2]}, belt, {}, prism.signatures, import_prefix("belt-prism-single"));
+    REQUIRE(single.status == orca::SceneStatus::success);
+    CHECK(single.removed == std::vector<std::int32_t>{1});
+    CHECK(single.added.objects.empty());
 
     // The second cube past the plate's far Y edge stands on the plate open along Y, so it
     // counts for the prism; with the infinite Y axis off it lies across the plate's edge, no
@@ -10952,17 +11019,195 @@ TEST_CASE("A belt printer slices without false errors, shows its designed view a
     std::vector<orca::PlateObject> far = plate_of({}, at(200.0, 345.0));
     far.front().settings = second.front().settings;
     beyond.push_back(far.front());
-    CHECK(orca::describe_wipe_tower(beyond, belt, {}).belt_purge_tower.size() == 6);
+    CHECK(orca::ensure_belt_purge_tower(beyond, belt, {}, {}, import_prefix("belt-prism-beyond")).added.objects.size() == 1);
     const orca::PresetSettings closed = orca::change_setting(orca::PresetKind::printer, "Basic information", "belt_printer_infinite_y", "0", {});
     INFO(closed.message);
     REQUIRE(closed.status == orca::SceneStatus::success);
     belt = orca::describe_presets().selection;
     CHECK_FALSE(orca::describe_plate(belt, plate_dir).belt_open_y);
-    CHECK(orca::describe_wipe_tower(beyond, belt, {}).belt_purge_tower.empty());
+    CHECK(orca::ensure_belt_purge_tower(beyond, belt, {}, {}, import_prefix("belt-prism-closed")).added.objects.empty());
 
     CHECK_FALSE(orca::reset_settings(orca::PresetKind::printer, "Basic information", {}, {}).dirty);
     CHECK_FALSE(orca::reset_settings(orca::PresetKind::printer, multimaterial, {}, {}).dirty);
     REQUIRE(orca::remove_filament(1).status == orca::SceneStatus::success);
+}
+
+// The belt purge prism is a real object (ensure_belt_purge_tower() of BeltPurgeTower.cpp): it is
+// saved in a 3MF file with its marker (belt_purge_tower_object), reads back as an object of the
+// plate, is made anew once the project is open, and the plate slices with it as one of its objects.
+TEST_CASE("The belt purge prism is an object a project keeps and a slice prints", "[Adapter][Belt]")
+{
+    require_engine();
+    REQUIRE(orca::apply_setup({"Creality K2 Plus", "Generic Belt Printer"}, {"Generic PLA @K2 Plus-all", "Generic PLA @System", "Generic PETG @System"}).status
+            == orca::SceneStatus::success);
+    orca::select_plate(0, 1);
+    const orca::PresetState selected = orca::select_preset(orca::PresetChoice::printer, "MyBeltPrinter 0.4 nozzle");
+    INFO(selected.message);
+    REQUIRE(selected.status == orca::SceneStatus::success);
+    // Catch runs the cases in random order: start from the one PLA filament, whatever the others left.
+    for (std::size_t count = orca::describe_presets().selection.filaments.size(); count > 1; --count) {
+        REQUIRE(orca::remove_filament(std::int64_t(count) - 1).status == orca::SceneStatus::success);
+    }
+    REQUIRE(orca::select_preset(orca::PresetChoice::filament, "Generic PLA @System").status == orca::SceneStatus::success);
+    // A second PLA: PLA and PETG together fail the mixed nozzle temperature check of the slice.
+    const orca::PresetState added = orca::add_filament({}, "Generic PLA @System");
+    INFO(added.message);
+    REQUIRE(added.status == orca::SceneStatus::success);
+    const std::string multimaterial = "Multimaterial";
+    REQUIRE(orca::change_setting(orca::PresetKind::printer, multimaterial, "enable_belt_purge_tower", "1", {}).status == orca::SceneStatus::success);
+    const orca::ProfileSelection belt = orca::describe_presets().selection;
+    REQUIRE(belt.filaments.size() == 2);
+
+    // Two cubes of two filaments in the middle of the bed, and the prism ensure_belt_purge_tower() gives them.
+    const orca::ModelInspection cube = orca::inspect_model({}, belt, output_path("belt-prism-cube.mesh"), {});
+    REQUIRE(cube.status == orca::SceneStatus::success);
+    std::vector<double> left = matrix_of(cube);
+    left[12] = 150.0;
+    left[13] = 175.0;
+    std::vector<double> right = left;
+    right[12] = 200.0;
+    std::vector<orca::PlateObject> plate = plate_of({}, left);
+    plate.push_back(plate_of({}, right).front());
+    plate[1].settings.keys = {"extruder"};
+    plate[1].settings.values = {"2"};
+    const orca::BeltPurgeTowers prism = orca::ensure_belt_purge_tower(plate, belt, {}, {}, import_prefix("belt-prism-project"));
+    INFO(prism.message);
+    REQUIRE(prism.status == orca::SceneStatus::success);
+    REQUIRE(prism.added.objects.size() == 1);
+    const orca::ImportedObject& made = prism.added.objects.front();
+    plate.push_back(plate_object_of(made));
+
+    SECTION("a project keeps it as an object of its own, which an open project makes anew")
+    {
+        const std::string project = output_path("belt-prism.3mf");
+        const orca::ProjectSave saved = orca::save_project(project, plate, belt, {orca::ProjectPlate()});
+        INFO(saved.message);
+        REQUIRE(saved.status == orca::SceneStatus::success);
+        const orca::ImportedModels opened = orca::import_model(project, belt, {}, import_prefix("belt-prism-opened"), {});
+        INFO(opened.message);
+        REQUIRE(opened.status == orca::SceneStatus::success);
+        REQUIRE(opened.objects.size() == 3);
+        const orca::ImportedObject& read = opened.objects[2];
+        CHECK(read.name == made.name);
+        CHECK(setting_of(read.settings, "belt_purge_tower_object") == "1");
+        CHECK(setting_of(read.settings, "flush_into_objects") == "1");
+        CHECK(setting_of(read.settings, "wall_loops") == "1");
+        REQUIRE(read.instances.size() == 1);
+        CHECK(read.instances.front().size_x == Catch::Approx(made.instances.front().size_x).margin(0.01));
+        CHECK(read.instances.front().size_y == Catch::Approx(made.instances.front().size_y).margin(0.01));
+        CHECK(read.instances.front().size_z == Catch::Approx(made.instances.front().size_z).margin(0.01));
+        // m_belt_purge_sigs starts empty: the first update after the load makes the prism anew.
+        std::vector<orca::PlateObject> reopened;
+        for (const orca::ImportedObject& object : opened.objects) {
+            reopened.push_back(plate_object_of(object));
+        }
+        const orca::BeltPurgeTowers remade = orca::ensure_belt_purge_tower(reopened, belt, {}, {}, import_prefix("belt-prism-reopened"));
+        INFO(remade.message);
+        REQUIRE(remade.status == orca::SceneStatus::success);
+        CHECK(remade.removed == std::vector<std::int32_t>{2});
+        CHECK(remade.added.objects.size() == 1);
+    }
+    SECTION("the plate slices with it")
+    {
+        const orca::PlateValidation validated = orca::validate_plate(plate, belt, {});
+        REQUIRE(validated.read);
+        for (const orca::ValidationMessage& message : validated.warnings) {
+            CHECK(message.option != "enable_belt_purge_tower");
+        }
+        const std::string output = output_path("belt-prism.gcode");
+        const orca::SliceResult sliced = orca::slice("belt-prism", plate, output, output_path("belt-prism.toolpaths"), belt, {}, nullptr);
+        INFO(sliced.message);
+        REQUIRE(sliced.status == orca::SliceStatus::success);
+        CHECK_FALSE(read_file(output).empty());
+    }
+
+    CHECK_FALSE(orca::reset_settings(orca::PresetKind::printer, multimaterial, {}, {}).dirty);
+    REQUIRE(orca::remove_filament(1).status == orca::SceneStatus::success);
+}
+
+// The calibrations on a belt printer (ORCA-Belt of Plater.cpp and calib_dlg.cpp): the printer
+// the dialogs read is a tilted belt printer, a test model is counter-rotated by the belt's tilt
+// and gets its support wedge (_calib_apply_belt_mode()), PA Line is refused (calib_pa()), and
+// the temperature tower is cut into blocks spaced along the belt (_calib_temp_belt_sectioned())
+// or, as the "Overhang" model, laid as provini with an M104 on the plate's layers.
+TEST_CASE("The calibrations of a belt printer stand as the belt prints them", "[Adapter][Belt]")
+{
+    require_engine();
+    REQUIRE(orca::apply_setup({"Creality K2 Plus", "Generic Belt Printer"}, {"Generic PLA @K2 Plus-all", "Generic PLA @System"}).status
+            == orca::SceneStatus::success);
+    orca::select_plate(0, 1);
+    const orca::PresetState selected = orca::select_preset(orca::PresetChoice::printer, "MyBeltPrinter 0.4 nozzle");
+    INFO(selected.message);
+    REQUIRE(selected.status == orca::SceneStatus::success);
+    const orca::ProfileSelection belt = orca::describe_presets().selection;
+
+    const orca::CalibrationPrinter printer = orca::describe_calibration_printer(belt);
+    REQUIRE(printer.status == orca::SceneStatus::success);
+    CHECK(printer.belt_printer);
+    CHECK(printer.belt_tilted);
+    CHECK(printer.belt_temp_towers.size() % 2 == 0);
+
+    // The PA tower stands turned back by the belt's 45 degrees about X, with tree supports of its own.
+    orca::CalibrationParams pa;
+    pa.mode = orca::CalibrationMode::pa_tower;
+    pa.start = 0.0;
+    pa.end = 0.1;
+    pa.step = 0.002;
+    const orca::ImportedModels tower = orca::prepare_calibration(pa, belt, import_prefix("belt-pa-tower"));
+    INFO(tower.message);
+    REQUIRE(tower.status == orca::SceneStatus::success);
+    REQUIRE(tower.objects.size() == 1);
+    CHECK(setting_of(tower.objects.front().settings, "enable_support") == "1");
+    CHECK(setting_of(tower.objects.front().settings, "support_type") == "tree(manual)");
+    REQUIRE(tower.objects.front().instances.size() == 1);
+    CHECK(std::abs(tower.objects.front().instances.front().rotation_degrees[0]) == Catch::Approx(45.0).margin(0.1));
+    REQUIRE(orca::discard_preset_changes().status == orca::SceneStatus::success);
+
+    // PA Line is not enabled on belts yet.
+    orca::CalibrationParams line = pa;
+    line.mode = orca::CalibrationMode::pa_line;
+    const orca::ImportedModels refused = orca::prepare_calibration(line, belt, import_prefix("belt-pa-line"));
+    CHECK(refused.status != orca::SceneStatus::success);
+    CHECK(refused.objects.empty());
+    REQUIRE(orca::discard_preset_changes().status == orca::SceneStatus::success);
+
+    // The Standard temperature tower: a block for every 5 degrees, named after its temperature, one after another along the belt.
+    orca::CalibrationParams temp;
+    temp.mode = orca::CalibrationMode::temp_tower;
+    temp.start = 230;
+    temp.end = 220;
+    const orca::ImportedModels blocks = orca::prepare_calibration(temp, belt, import_prefix("belt-temp-blocks"));
+    INFO(blocks.message);
+    REQUIRE(blocks.status == orca::SceneStatus::success);
+    REQUIRE(blocks.objects.size() == 3);
+    CHECK(blocks.objects[0].name == "temp_230");
+    CHECK(blocks.objects[2].name == "temp_220");
+    CHECK(blocks.objects[1].instances.front().box_center[1] > blocks.objects[0].instances.front().box_center[1]);
+    CHECK(blocks.layer_gcodes.empty());
+    REQUIRE(orca::discard_preset_changes().status == orca::SceneStatus::success);
+
+    // The Overhang model, where its range has a model: one row of provini, the temperature
+    // stepping down by an M104 on the plate's layers, and the print told no calibration.
+    temp.end = 190;
+    temp.test_model = 1;
+    const auto& ranges = printer.belt_temp_towers;
+    bool has_range = false;
+    for (std::size_t index = 0; index + 1 < ranges.size(); index += 2) {
+        has_range = has_range || (ranges[index] == 230 && ranges[index + 1] == 190);
+    }
+    if (has_range) {
+        const orca::ImportedModels provini = orca::prepare_calibration(temp, belt, import_prefix("belt-temp-provini"));
+        INFO(provini.message);
+        REQUIRE(provini.status == orca::SceneStatus::success);
+        CHECK(provini.objects.size() == 1);
+        REQUIRE(provini.layer_gcodes.size() == 8);
+        CHECK(provini.layer_gcodes.front().extra.rfind("M104 S225", 0) == 0);
+        CHECK(provini.layer_gcodes.back().extra.rfind("M104 S190", 0) == 0);
+        CHECK(provini.calibration.mode == orca::CalibrationMode::none);
+        REQUIRE(orca::discard_preset_changes().status == orca::SceneStatus::success);
+    } else {
+        WARN("The belt temperature tower of 230 to 190 is not among the resources");
+    }
 }
 
 TEST_CASE("Precise Seam modifiers join a cube, keep their types in a project and place the seam", "[Adapter][PreciseSeam]")

@@ -42,6 +42,9 @@ const val WIPE_TOWER_INDEX = -1
 /** Orca: the tower's preview is drawn half transparent (load_wipe_tower_preview). */
 private const val WIPE_TOWER_ALPHA = 0.66f
 
+/** GLCanvas3D::reload_scene(): the belt purge prism's alpha. */
+private const val BELT_PURGE_TOWER_ALPHA = 0.66f
+
 /** The colour of a stripe whose filament the plate does not list. */
 private val WIPE_TOWER_FALLBACK = ColorRgba(1f, 1f, 1f)
 
@@ -197,6 +200,17 @@ internal class SceneObject(
     fun withWireframe(wireframe: Boolean) = SceneObject(
         index, key, mesh, world, color, sphereCenter, sphereRadius, autoDrop, printable, transparent, overlay, wireframe, partlyInside, paintedByTool, modifier,
         explosion, hidden, paintedOn,
+    )
+
+    /**
+     * GLCanvas3D::reload_scene()'s auto-generated belt purge prism
+     * (belt_purge_tower_object): a real sliced object, drawn semi-transparent
+     * in its filament's colour (force_transparent) so it reads as a purge tower
+     * rather than a solid part.
+     */
+    fun asBeltPurgeTower() = SceneObject(
+        index, key, mesh, world, color.copy(alpha = BELT_PURGE_TOWER_ALPHA), sphereCenter, sphereRadius, autoDrop, printable, true, overlay, wireframe,
+        partlyInside, paintedByTool, modifier, explosion, hidden, paintedOn,
     )
 
     /** The object as the painting tool draws it, in [color]. */

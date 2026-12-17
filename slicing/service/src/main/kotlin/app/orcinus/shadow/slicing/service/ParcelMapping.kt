@@ -6,6 +6,7 @@ import app.orcinus.shadow.core.model.Axis
 import app.orcinus.shadow.core.model.BedLogo
 import app.orcinus.shadow.core.model.BedLogoKind
 import app.orcinus.shadow.core.model.BedTypeChoice
+import app.orcinus.shadow.core.model.BeltPurgeTowerOutcome
 import app.orcinus.shadow.core.model.BoundingSphere
 import app.orcinus.shadow.core.model.BrimEarsOutcome
 import app.orcinus.shadow.core.model.BrimEarsSetup
@@ -120,7 +121,6 @@ import app.orcinus.shadow.core.model.PaintedSurface
 import app.orcinus.shadow.core.model.PaintingOutcome
 import app.orcinus.shadow.core.model.PlacedInstance
 import app.orcinus.shadow.core.model.PlacedModel
-import app.orcinus.shadow.core.model.PlateBox
 import app.orcinus.shadow.core.model.PlateCircle
 import app.orcinus.shadow.core.model.PlateDescription
 import app.orcinus.shadow.core.model.PlateDescriptionOutcome
@@ -904,6 +904,8 @@ internal fun ModelLoadOutcome.toParcel() = ModelLoadParcel().also {
     it.plateCount = (this as? ModelLoadOutcome.Success)?.plateCount ?: 0
     it.splitToObjects = this is ModelLoadOutcome.Success && splitToObjects
     it.failed = (this as? ModelLoadOutcome.Success)?.failed?.toTypedArray()
+    it.calibrationPlate = (this as? ModelLoadOutcome.Success)?.layerGcodes?.takeIf { codes -> codes.isNotEmpty() }
+        ?.let { codes -> ProjectPlate(layerGcodes = codes).toParcel() }
     (this as? ModelLoadOutcome.Success)?.project?.let { project ->
         it.plates = project.plates.map { plate -> plate.toParcel() }.toTypedArray()
         it.projectInfo = project.info?.value
@@ -999,6 +1001,7 @@ internal fun ModelLoadParcel.toModelLoadOutcome(): ModelLoadOutcome {
         plateCount = plateCount,
         splitToObjects = splitToObjects,
         failed = failed.orEmpty().toList(),
+        layerGcodes = calibrationPlate?.toProjectPlate()?.layerGcodes.orEmpty(),
     )
 }
 
@@ -1296,9 +1299,29 @@ internal fun WipeTowerOutcome.toParcel() = WipeTowerParcel().also {
             it.filaments = filaments.toIntArray()
             it.primeTower = primeTower
             it.flushInto = flushInto.map(FlushOption::name).toTypedArray()
-            it.beltPurgeTower = beltPurgeTower.flatMap { box -> listOf(box.min.x, box.min.y, box.min.z, box.max.x, box.max.y, box.max.z) }.toDoubleArray()
         }
     }
+}
+
+internal fun BeltPurgeTowerOutcome.toParcel() = BeltPurgeTowerParcel().also {
+    when (this) {
+        is BeltPurgeTowerOutcome.Failure -> it.error = message
+        is BeltPurgeTowerOutcome.Success -> {
+            it.removed = removed.toIntArray()
+            it.added = ModelLoadOutcome.Success(added, emptyList(), appended = true).toParcel()
+            it.signatures = signatures.toLongArray()
+        }
+    }
+}
+
+internal fun BeltPurgeTowerParcel.toOutcome(): BeltPurgeTowerOutcome {
+    error?.let { return BeltPurgeTowerOutcome.Failure(it) }
+    val loaded = added?.toModelLoadOutcome() as? ModelLoadOutcome.Success
+    return BeltPurgeTowerOutcome.Success(
+        removed = removed?.toList().orEmpty(),
+        added = loaded?.objects.orEmpty(),
+        signatures = signatures?.toList().orEmpty(),
+    )
 }
 
 internal fun WipeTowerParcel.toOutcome(): WipeTowerOutcome = error?.let(WipeTowerOutcome::Failure)
@@ -1315,9 +1338,6 @@ internal fun WipeTowerParcel.toOutcome(): WipeTowerOutcome = error?.let(WipeTowe
             filaments = filaments?.toList().orEmpty(),
             primeTower = primeTower,
             flushInto = flushInto.orEmpty().mapNotNullTo(mutableSetOf()) { name -> FlushOption.entries.firstOrNull { it.name == name } },
-            beltPurgeTower = (beltPurgeTower ?: DoubleArray(0)).toList().chunked(6) { box ->
-                PlateBox(Vector3(box[0], box[1], box[2]), Vector3(box[3], box[4], box[5]))
-            },
         ),
     )
 
@@ -2109,6 +2129,9 @@ internal fun CalibrationPrinterOutcome.toParcel() = CalibrationPrinterParcel().a
             it.gcodeFlavor = printer.gcodeFlavor
             it.junctionDeviation = printer.junctionDeviation
             it.shaperTypes = printer.shaperTypes.toTypedArray()
+            it.beltPrinter = printer.beltPrinter
+            it.beltTilted = printer.beltTilted
+            it.beltTempTowers = printer.beltTempTowers.flatMap { (start, end) -> listOf(start, end) }.toIntArray()
         }
         is CalibrationPrinterOutcome.Failure -> {
             it.error = message
@@ -2119,7 +2142,16 @@ internal fun CalibrationPrinterOutcome.toParcel() = CalibrationPrinterParcel().a
 }
 
 internal fun CalibrationPrinterParcel.toOutcome(): CalibrationPrinterOutcome = error?.let { CalibrationPrinterOutcome.Failure(it) }
-    ?: CalibrationPrinterOutcome.Success(CalibrationPrinter(gcodeFlavor, junctionDeviation, shaperTypes.toList()))
+    ?: CalibrationPrinterOutcome.Success(
+        CalibrationPrinter(
+            gcodeFlavor,
+            junctionDeviation,
+            shaperTypes.toList(),
+            beltPrinter = beltPrinter,
+            beltTilted = beltTilted,
+            beltTempTowers = beltTempTowers?.toList().orEmpty().chunked(2) { it[0] to it[1] },
+        ),
+    )
 
 internal fun ObjectCut.toParcel() = CutParcel().also {
     it.instance = instance

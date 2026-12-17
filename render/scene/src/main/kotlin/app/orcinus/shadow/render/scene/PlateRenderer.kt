@@ -274,10 +274,6 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
     private var markerPosition: Vec3? = null
     /** Marker::m_nozzle_axis: the nozzle's direction, tilted in a belt print's designed view; null for straight down. */
     private var markerAxis: Vec3? = null
-
-    /** The belt purge prism's islands on the current plate (ensure_belt_purge_tower()), and their filament's colour. */
-    @Volatile
-    private var beltPurgeTower: Pair<List<Box3>, ColorRgba>? = null
     /** GCodeViewer::m_imex_secondary_markers and the toolhead boxes: the carriages of the current plate's mode. */
     private var imexMarkers: ImexMarkers? = null
 
@@ -391,14 +387,6 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
         pendingImexMarkers = imex
         pendingMarkerAxis = axis
         markerChanged = true
-    }
-
-    /**
-     * GLCanvas3D::reload_scene(): the belt purge prism, an object of its own in
-     * OrcaSlicer, drawn like a wipe tower — see-through in its filament's colour.
-     */
-    fun setBeltPurgeTower(islands: List<Box3>, color: ColorRgba) {
-        beltPurgeTower = islands.takeIf { it.isNotEmpty() }?.let { it to color }
     }
 
     fun setImexGhosts(ghosts: SceneImexGhosts?) {
@@ -1190,36 +1178,6 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
     }
 
     /**
-     * The belt purge prism of the current plate as GLCanvas3D draws its volume:
-     * gouraud_light in the filament's colour at alpha 0.66, blended, after the
-     * opaque volumes.
-     */
-    private fun renderBeltPurgeTower(light: GlProgram, frame: SceneFrame) {
-        val (islands, color) = beltPurgeTower ?: return
-        val cube = grabberCube ?: meshArray(GrabberMeshes.cube).also { grabberCube = it }
-        GLES30.glEnable(GLES30.GL_DEPTH_TEST)
-        GLES30.glEnable(GLES30.GL_CULL_FACE)
-        GLES30.glCullFace(GLES30.GL_BACK)
-        GLES30.glEnable(GLES30.GL_BLEND)
-        GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
-        GLES30.glDepthMask(false)
-        light.use()
-        light.setFloat("emission_factor", 0f)
-        light.setMatrix4("projection_matrix", frame.projection)
-        light.setVec4("uniform_color", color.red, color.green, color.blue, BELT_PURGE_TOWER_ALPHA)
-        for (island in islands) {
-            // The grabber's unit cube is centred on its origin.
-            val world = Affine3.assemble(island.center(), Vec3.ZERO, island.size())
-            light.setMatrix4("view_model_matrix", (frame.view * world).toFloatArray())
-            light.setMatrix3("view_normal_matrix", normalMatrix(frame.view, world))
-            cube.draw()
-        }
-        GLES30.glDepthMask(true)
-        GLES30.glDisable(GLES30.GL_BLEND)
-        GLES30.glDisable(GLES30.GL_CULL_FACE)
-    }
-
-    /**
      * GLCanvas3D::_render_shadows(): in the realistic view with shadows, the
      * depth of the shadow casters as the light sees them, into a map fitted
      * to them and to their shadow on the plate, which the objects and the
@@ -1650,10 +1608,7 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
             programs?.let { all ->
                 renderXrayVolumes(all.xray, frame, shown)
                 if (!frame.assembly && !frame.platesHidden) renderExclusionVolumeIntersections(all.flat, frame)
-                if (!frame.assembly) {
-                    renderBeltPurgeTower(all.gouraudLight, frame)
-                    renderImexGhostsXray(all.xray, frame)
-                }
+                if (!frame.assembly) renderImexGhostsXray(all.xray, frame)
                 renderSinkingContours(all.flat, frame, forcedContours, over = true)
             }
             GLES30.glDisable(GLES30.GL_CULL_FACE)
@@ -1735,11 +1690,6 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
         // bed shows (not under a painting tool), in the 3D view alone.
         if (!frame.assembly && !frame.platesHidden) {
             programs?.let { renderExclusionVolumeIntersections(it.flat, frame) }
-            program.use()
-        }
-        // The belt purge prism, translucent like the wipe tower, before the transparent volumes.
-        if (!frame.assembly) {
-            programs?.let { renderBeltPurgeTower(it.gouraudLight, frame) }
             program.use()
         }
         // The farthest first: sorted by the nearest depth of their boxes in the view.
@@ -2608,9 +2558,6 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
 
         /** Bed3D::render_gravity_arrow(): yellow. */
         val GRAVITY_ARROW_COLOR = floatArrayOf(1f, 0.85f, 0f, 1f)
-
-        /** GLCanvas3D::reload_scene(): the belt purge prism's alpha. */
-        const val BELT_PURGE_TOWER_ALPHA = 0.66f
 
         // Transform3d::Identity(), column-major.
         val IDENTITY = floatArrayOf(1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)

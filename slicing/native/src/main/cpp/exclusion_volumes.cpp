@@ -531,6 +531,11 @@ void check_exclusion_volumes(
     const auto* extruder_areas = plate_config.option<ConfigOptionPointsGroups>("extruder_printable_area");
     const std::size_t build_volume_extruder_count = extruder_areas != nullptr ? extruder_areas->values.size() : 0;
     const std::size_t extruder_count = std::max(build_volume_extruder_count, exclusion_regions.size());
+    // With several nozzles the copy is Limited instead (state = extruder_count > 1 ?
+    // Limited : Colliding): it is not is_outside, the exclusion does not join the
+    // unprintable filaments (printable_area_inside_extruders is taken before it), and
+    // GLCanvas3D shows nothing for it (EWarning::ObjectLimited is commented out there).
+    // Print::validate() refuses it when its filaments' own nozzle has the volume.
     if (extruder_count > 1)
         return;
     for (std::size_t obj_id = 0; obj_id < model.objects.size(); ++obj_id) {

@@ -1715,13 +1715,23 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
                     }
                 }
             }
-            const DialogAnswers no_answers;
-            SettingsDialogs no_dialogs{no_answers};
-            const ConfigOptionDef* def = m_config->def()->get("bed_exclude_area");
-            if (def != nullptr) {
-                const boost::any area = field_value(*def, "bed_exclude_area", *m_config, -1, exclude_area, no_dialogs, false);
-                if (!area.empty()) {
-                    detail::change_opt_value(*m_config, "bed_exclude_area", area);
+            // get_field("bed_exclude_area"), then field->set_value(exclude_area, true) and
+            // propagate_value(): the area goes through the field as a value typed into it,
+            // so collision-volume syntax gets the offer to add it to the collision volumes
+            // (on_value_change() of bed_exclude_area), as the field's own edit does. The
+            // field stands on the page of parallel_printheads_count.
+            bool found = false;
+            for (const PageShp& page : m_pages) {
+                for (const ConfigOptionsGroupShp& group : page->m_optgroups) {
+                    const auto option = group->get_option_map().find("bed_exclude_area");
+                    if (found || option == group->get_option_map().end()) {
+                        continue;
+                    }
+                    found = true;
+                    const boost::any area = field_value(option->second.opt, "bed_exclude_area", *m_config, -1, exclude_area, m_dialogs, true);
+                    if (!area.empty()) {
+                        group->on_change_OG("bed_exclude_area", area);
+                    }
                 }
             }
         }

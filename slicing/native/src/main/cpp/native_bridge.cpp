@@ -1686,7 +1686,7 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_describeWipeTower(
         filaments.push_back(static_cast<double>(filament));
     }
     const jclass result_class = env->FindClass("app/orcinus/shadow/slicing/nativebridge/NativeWipeTower");
-    const jmethodID constructor = env->GetMethodID(result_class, "<init>", "(JLjava/lang/String;ZDDDDDDD[DZZZZ[D)V");
+    const jmethodID constructor = env->GetMethodID(result_class, "<init>", "(JLjava/lang/String;ZDDDDDDD[DZZZZ)V");
     return env->NewObject(
         result_class,
         constructor,
@@ -1704,8 +1704,7 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_describeWipeTower(
         tower.prime_tower ? JNI_TRUE : JNI_FALSE,
         tower.flush_into_infill ? JNI_TRUE : JNI_FALSE,
         tower.flush_into_objects ? JNI_TRUE : JNI_FALSE,
-        tower.flush_into_support ? JNI_TRUE : JNI_FALSE,
-        to_java(env, tower.belt_purge_tower.data(), tower.belt_purge_tower.size())
+        tower.flush_into_support ? JNI_TRUE : JNI_FALSE
     );
 }
 
@@ -4699,7 +4698,8 @@ static jobject to_java(JNIEnv* env, const orcinus::orca::ImportedModels& importe
         "Z[Lapp/orcinus/shadow/slicing/nativebridge/NativeProjectPlate;ZLjava/lang/String;"
         "Lapp/orcinus/shadow/slicing/nativebridge/NativeCalibration;I"
         "ZDDZIZ[Ljava/lang/String;"
-        "ZLapp/orcinus/shadow/slicing/nativebridge/NativeTextureImportQuestion;IZ)V"
+        "ZLapp/orcinus/shadow/slicing/nativebridge/NativeTextureImportQuestion;IZ"
+        "Lapp/orcinus/shadow/slicing/nativebridge/NativeProjectPlate;)V"
     );
     const jobjectArray plates = to_java_objects(
         env,
@@ -4734,7 +4734,9 @@ static jobject to_java(JNIEnv* env, const orcinus::orca::ImportedModels& importe
         imported.texture ? JNI_TRUE : JNI_FALSE,
         to_java(env, imported.texture_question),
         static_cast<jint>(imported.texture_file),
-        imported.cancelled ? JNI_TRUE : JNI_FALSE
+        imported.cancelled ? JNI_TRUE : JNI_FALSE,
+        // prepare_calibration()'s codes on the current plate's layers, as a plate of them.
+        to_java(env, orcinus::orca::ProjectPlate{{}, false, {}, imported.layer_gcodes})
     );
 }
 
@@ -5713,6 +5715,42 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_addPrimitive(
 }
 
 extern "C" JNIEXPORT jobject JNICALL
+Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_ensureBeltPurgeTower(
+    JNIEnv* env,
+    jobject /* this */,
+    jobject plate,
+    jobjectArray plate_setting_keys,
+    jobjectArray plate_setting_values,
+    jstring printer_profile,
+    jstring filament_profile,
+    jobjectArray filament_profiles,
+    jstring process_profile,
+    jlongArray signatures,
+    jstring output_prefix
+)
+{
+    const orcinus::orca::BeltPurgeTowers towers = orcinus::orca::ensure_belt_purge_tower(
+        to_plate(env, plate),
+        to_profiles(env, printer_profile, filament_profile, process_profile, filament_profiles),
+        to_model_settings(env, plate_setting_keys, plate_setting_values),
+        to_longs(env, signatures),
+        to_utf8(env, output_prefix)
+    );
+    const jclass result_class = env->FindClass("app/orcinus/shadow/slicing/nativebridge/NativeBeltPurgeTowers");
+    const jmethodID constructor = env->GetMethodID(
+        result_class, "<init>", "(JLjava/lang/String;[ILapp/orcinus/shadow/slicing/nativebridge/NativeImportedModels;[J)V");
+    return env->NewObject(
+        result_class,
+        constructor,
+        static_cast<jlong>(towers.status),
+        to_java(env, towers.message),
+        to_java_ints(env, std::vector<int>(towers.removed.begin(), towers.removed.end())),
+        to_java(env, towers.added),
+        to_java(env, towers.signatures)
+    );
+}
+
+extern "C" JNIEXPORT jobject JNICALL
 Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_prepareCalibration(
     JNIEnv* env,
     jobject /* this */,
@@ -5748,7 +5786,7 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_describeCalibrationP
         to_profiles(env, printer_profile, filament_profile, process_profile, filament_profiles)
     );
     const jclass result_class = env->FindClass("app/orcinus/shadow/slicing/nativebridge/NativeCalibrationPrinter");
-    const jmethodID constructor = env->GetMethodID(result_class, "<init>", "(JLjava/lang/String;Ljava/lang/String;Z[Ljava/lang/String;)V");
+    const jmethodID constructor = env->GetMethodID(result_class, "<init>", "(JLjava/lang/String;Ljava/lang/String;Z[Ljava/lang/String;ZZ[I)V");
     return env->NewObject(
         result_class,
         constructor,
@@ -5756,7 +5794,10 @@ Java_app_orcinus_shadow_slicing_nativebridge_NativeBindings_describeCalibrationP
         to_java(env, printer.message),
         to_java(env, printer.gcode_flavor),
         printer.junction_deviation ? JNI_TRUE : JNI_FALSE,
-        to_java(env, printer.shaper_types)
+        to_java(env, printer.shaper_types),
+        printer.belt_printer ? JNI_TRUE : JNI_FALSE,
+        printer.belt_tilted ? JNI_TRUE : JNI_FALSE,
+        to_java_ints(env, printer.belt_temp_towers)
     );
 }
 

@@ -3,6 +3,7 @@ package app.orcinus.shadow.slicing.service;
 import app.orcinus.shadow.slicing.service.AppConfigParcel;
 import app.orcinus.shadow.slicing.service.ArrangeSettingsParcel;
 import app.orcinus.shadow.slicing.service.BedShapeParcel;
+import app.orcinus.shadow.slicing.service.BeltPurgeTowerParcel;
 import app.orcinus.shadow.slicing.service.BrimEarsParcel;
 import app.orcinus.shadow.slicing.service.CalibrationParcel;
 import app.orcinus.shadow.slicing.service.CalibrationPrinterParcel;
@@ -432,6 +433,14 @@ interface ISlicerService {
         in PlacedModelParcel[] plate,
         in ProfilesParcel profiles,
         in ModelSettingsParcel plateSettings
+    );
+    /** Plater::priv::ensure_belt_purge_tower(): the belt purge prisms kept in sync with the plates. */
+    BeltPurgeTowerParcel ensureBeltPurgeTower(
+        in PlacedModelParcel[] plate,
+        in ProfilesParcel profiles,
+        in ModelSettingsParcel plateSettings,
+        in long[] signatures,
+        String prefix
     );
     /** The flushing volumes of the plate (WipingDialog). */
     FlushVolumesParcel describeFlushVolumes(

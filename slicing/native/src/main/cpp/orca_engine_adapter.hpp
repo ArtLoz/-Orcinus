@@ -1069,11 +1069,6 @@ struct WipeTowerState {
     bool flush_into_infill{false};
     bool flush_into_objects{false};
     bool flush_into_support{false};
-    // ensure_belt_purge_tower(): the islands of the purge prism a belt printer's
-    // plate is sliced with, side by side across the belt, each its box on the
-    // plate (min x, y, z, max x, y, z); none when the plate needs none. GLCanvas3D
-    // draws the prism translucent in its filament's colour, like a wipe tower.
-    std::vector<double> belt_purge_tower;
 };
 
 // Describes the wipe tower of the plate. Without wipe_tower_x and wipe_tower_y
@@ -3099,6 +3094,10 @@ struct ImportedModels {
     // prepare_calibration(): the plates its objects stand on, which the PA
     // pattern's handles may fill beyond the first; 0 for any other load.
     int plate_count{0};
+    // prepare_calibration(): the codes the test puts on the current plate's layers
+    // (Model::plates_custom_gcodes), as the belt temperature provini do; none for
+    // any other load.
+    std::vector<LayerGcode> layer_gcodes;
 };
 
 // What saving a project came to.
@@ -3129,6 +3128,16 @@ struct CalibrationPrinter {
     // get_shaper_type_values() of calib_dlg.cpp: the input shapers the
     // firmware knows but Disable, as input_shaping_type writes them.
     std::vector<std::string> shaper_types;
+    // is_belt_printer_selected() of calib_dlg.cpp: the PA dialog keeps to the PA
+    // Tower and the temperature dialog shows its "Test model" picker.
+    bool belt_printer{false};
+    // belt_calib_rotation_params() of Plater.cpp: a belt printer that slices
+    // tilted, which calib_pa() refuses PA Line and PA Pattern on.
+    bool belt_tilted{false};
+    // The start and end temperatures of every belt provini tower OrcaSlicer's
+    // resources hold (belt_temp_tower_asset()), in pairs, which calib_temp()
+    // refuses another range of before the project is replaced.
+    std::vector<int> belt_temp_towers;
 };
 
 CalibrationPrinter describe_calibration_printer(const ProfileSelection& profiles);
@@ -4275,6 +4284,33 @@ ImportedModels add_primitive(
     const ProfileSelection& profiles,
     const std::string& output_prefix,
     const std::vector<double>& size = {}
+);
+
+// Plater::priv::ensure_belt_purge_tower() (GUI::ensure_belt_purge_tower() of
+// BeltPurgeTower.cpp), which update_background_process() runs on every change:
+// the auto-generated belt purge prisms of a belt printer, one per plate whose
+// parts print with more than one filament, kept in sync with the presets, the
+// plate's settings and the plates' contents. signatures holds the inputs each
+// plate's prism was last made from (BeltPurgeSignature, 16 values per plate:
+// valid, filament count and the 14 keys), as the last call answered them; the
+// prism of a plate whose inputs did not change is left where it stands.
+struct BeltPurgeTowers {
+    SceneStatus status{SceneStatus::model_read_failed};
+    std::string message;
+    // The prisms deleted, by their indices in the plate (highest first); the
+    // prisms made (added.objects, written as import_model() writes objects)
+    // join the end of the plate's list after them.
+    std::vector<std::int32_t> removed;
+    ImportedModels added;
+    std::vector<std::int64_t> signatures;
+};
+
+BeltPurgeTowers ensure_belt_purge_tower(
+    const std::vector<PlateObject>& plate,
+    const ProfileSelection& profiles,
+    const ModelSettings& plate_settings,
+    const std::vector<std::int64_t>& signatures,
+    const std::string& output_prefix
 );
 
 // Selection::paste_volumes_from_clipboard(): the volumes at the indices

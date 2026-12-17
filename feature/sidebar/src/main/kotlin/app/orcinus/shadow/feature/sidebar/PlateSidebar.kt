@@ -1819,6 +1819,13 @@ private fun CalibrationSheets(calibration: CalibrationSheetState, actions: Proje
     var pressureAdvanceChoice by CalibrationDialogs::pressureAdvance
     var flowRateChoice by CalibrationDialogs::flowRate
     var calibrationPrinter by remember { mutableStateOf<CalibrationPrinterOutcome?>(null) }
+    // is_belt_printer_selected() as the temperature and PA dialogs show (on_show()).
+    var beltPrinter by remember { mutableStateOf(false) }
+    if (calibration.temperature || calibration.pressureAdvance) {
+        LaunchedEffect(Unit) {
+            beltPrinter = (actions.describeCalibrationPrinter() as? CalibrationPrinterOutcome.Success)?.printer?.beltPrinter == true
+        }
+    }
     if (calibration.temperature) {
         TemperatureCalibrationSheet(
             onDismiss = { calibration.temperature = false },
@@ -1826,6 +1833,7 @@ private fun CalibrationSheets(calibration: CalibrationSheetState, actions: Proje
                 calibration.temperature = false
                 actions.calibrate(params)
             },
+            belt = beltPrinter,
         )
     }
     if (calibration.pressureAdvance) {
@@ -1837,6 +1845,7 @@ private fun CalibrationSheets(calibration: CalibrationSheetState, actions: Proje
                 calibration.pressureAdvance = false
                 actions.calibrate(params)
             },
+            belt = beltPrinter,
         )
     }
     if (calibration.flowRate) {

@@ -12,6 +12,7 @@ import app.orcinus.shadow.core.model.AssemblyAction
 import app.orcinus.shadow.core.model.BedPreview
 import app.orcinus.shadow.core.model.BedShape
 import app.orcinus.shadow.core.model.BedShapeOutcome
+import app.orcinus.shadow.core.model.BeltPurgeTowerOutcome
 import app.orcinus.shadow.core.model.BrimEarHit
 import app.orcinus.shadow.core.model.BrimEarsOutcome
 import app.orcinus.shadow.core.model.BrimPoint
@@ -1325,6 +1326,16 @@ class RemoteSlicerEngine(
         } catch (_: RemoteException) {
             WipeTowerOutcome.Failure(PROCESS_DIED)
         }
+    }
+
+    override suspend fun ensureBeltPurgeTower(
+        plate: List<PlacedModel>,
+        profiles: SlicingProfileSelection,
+        plateSettings: ModelSettings,
+        signatures: List<Long>,
+        prefix: ScenePath,
+    ): BeltPurgeTowerOutcome = remote({ BeltPurgeTowerOutcome.Failure(it) }) {
+        ensureBeltPurgeTower(plate.toParcels(), profiles.toParcel(), plateSettings.toParcel(), signatures.toLongArray(), prefix.value).toOutcome()
     }
 
     override suspend fun flatteningPlanes(

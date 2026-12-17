@@ -341,6 +341,12 @@ sealed interface ModelLoadOutcome {
          * the file had nothing for (fail_list).
          */
         val failed: List<String> = emptyList(),
+        /**
+         * A calibration's load: the codes the test puts on the current plate's
+         * layers (Model::plates_custom_gcodes), as the belt temperature provini
+         * do; none for any other load.
+         */
+        val layerGcodes: List<LayerGcode> = emptyList(),
     ) : ModelLoadOutcome
 
     /** The load asks [question] before it adds anything; it is requested again with the answer. */
@@ -574,6 +580,15 @@ data class CalibrationPrinter(
     val gcodeFlavor: String,
     val junctionDeviation: Boolean,
     val shaperTypes: List<String>,
+    /**
+     * is_belt_printer_selected() of calib_dlg.cpp: the PA dialog keeps to the
+     * PA Tower and the temperature dialog shows its "Test model" picker.
+     */
+    val beltPrinter: Boolean = false,
+    /** belt_calib_rotation_params() of Plater.cpp: a belt printer that slices tilted, which calib_pa() keeps to the PA Tower. */
+    val beltTilted: Boolean = false,
+    /** The start and end temperatures of the belt provini towers there are (belt_temp_tower_asset()). */
+    val beltTempTowers: List<Pair<Int, Int>> = emptyList(),
 )
 
 /** GLGizmoCut3D::bounding_box(): the solid parts of the copy the cut gizmo is open on, in the world. */

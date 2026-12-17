@@ -94,7 +94,6 @@ import app.orcinus.shadow.core.model.Manipulation
 import app.orcinus.shadow.core.model.PaintKind
 import app.orcinus.shadow.core.model.PaintRay
 import app.orcinus.shadow.core.model.PaintState
-import app.orcinus.shadow.core.model.PlateBox
 import app.orcinus.shadow.core.model.PlateDescription
 import app.orcinus.shadow.core.model.PlateInstanceId
 import app.orcinus.shadow.core.model.PlateObject
@@ -108,6 +107,7 @@ import app.orcinus.shadow.core.model.VolumeBox
 import app.orcinus.shadow.core.model.VolumeManipulation
 import app.orcinus.shadow.core.model.VolumeType
 import app.orcinus.shadow.core.model.WipeTower
+import app.orcinus.shadow.core.model.beltPurgeTowerObject
 import app.orcinus.shadow.core.model.extruderNumber
 import app.orcinus.shadow.core.model.mesh
 import app.orcinus.shadow.core.model.rotationPart
@@ -184,12 +184,6 @@ fun PlateView(
     filamentColors: List<ColorRgba> = emptyList(),
     /** The tower the last slice built, which replaces the estimated box. */
     builtWipeTower: ScenePath? = null,
-    /**
-     * The belt purge prism a belt printer's current plate is sliced with
-     * (ensure_belt_purge_tower()), drawn like a wipe tower in the first
-     * filament's colour; empty for none.
-     */
-    beltPurgeTower: List<PlateBox> = emptyList(),
     /** GLCanvas3D::WipeTowerInfo::apply_wipe_tower(): the tower was dragged to that corner. */
     onMoveWipeTower: (x: Double, y: Double) -> Unit = { _, _ -> },
     /** The painting tool open on an object: a finger on it paints instead of moving it. */
@@ -568,11 +562,6 @@ fun PlateView(
             }
             controller.setWipeTower(tower)
         }
-        // GLCanvas3D::reload_scene(): the belt purge prism in its filament's colour (extruder 1), not in the assembly view.
-        LaunchedEffect(beltPurgeTower, filamentColors, inAssembly) {
-            val islands = beltPurgeTower.takeUnless { inAssembly }.orEmpty().map { Box3(Vec3(it.min.x, it.min.y, it.min.z), Vec3(it.max.x, it.max.y, it.max.z)) }
-            controller.setBeltPurgeTower(islands, filamentColors.firstOrNull() ?: ColorRgba(1f, 1f, 1f))
-        }
         val paintedByTool = painting?.takeIf { it.kind != PaintKind.COLOR }?.mesh
         // GLCanvas3D::toggle_model_objects_visibility() under GLGizmoTextureDisplacement: the object
         // shows its model parts alone, its modifiers and other volumes hidden.
@@ -604,7 +593,10 @@ fun PlateView(
                         // colour draws the model parts of its object itself, the
                         // facets it has not painted in the neutral colour.
                         val byTool = plateObject.mesh == paintedByTool
+                        // GLCanvas3D::reload_scene(): the volumes of the belt purge prism are translucent.
+                        val prism = plateObject.settings.beltPurgeTowerObject
                         val copy = runCatching { SceneLoader.loadObject(copyIndex, plateObject, instance, objectColor, meshes) }.getOrNull()
+                            ?.let { if (prism) it.asBeltPurgeTower() else it }
                             ?.let { it.withWireframe(instance.inspection.mesh in wireframes) }
                             ?.let { if (byTool) it.paintedByTool(GizmoColors.NEUTRAL) else it }
                         val shownParts = if (plateObject.mesh == modelPartsOnly) plateObject.parts.filter { it.type == VolumeType.PART } else plateObject.parts
@@ -612,6 +604,7 @@ fun PlateView(
                             val extruder = part.settings.extruderNumber.takeIf { it > 0 } ?: plateObject.extruderNumber
                             val partColor = filamentColors.getOrNull(extruder - 1) ?: color
                             runCatching { SceneLoader.loadPart(copyIndex, part, instance, partColor, meshes) }.getOrNull()
+                                ?.let { if (prism) it.asBeltPurgeTower() else it }
                                 ?.let { it.withWireframe(part.mesh in wireframes) }
                                 ?.let { if (byTool && part.type == VolumeType.PART) it.paintedByTool(GizmoColors.NEUTRAL) else it }
                                 ?.let { part to it }
@@ -2164,11 +2157,6 @@ internal class PlateViewController(private val surface: GLSurfaceView, private v
 
     fun setToolMarker(mesh: MeshData?, position: Vec3?, imex: ImexMarkers? = null, axis: Vec3? = null) {
         renderer.setToolMarker(mesh, position, imex, axis)
-        invalidate()
-    }
-
-    fun setBeltPurgeTower(islands: List<Box3>, color: ColorRgba) {
-        renderer.setBeltPurgeTower(islands, color)
         invalidate()
     }
 

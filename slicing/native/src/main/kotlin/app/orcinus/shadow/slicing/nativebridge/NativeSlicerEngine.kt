@@ -10,6 +10,7 @@ import app.orcinus.shadow.core.model.BedPreview
 import app.orcinus.shadow.core.model.BedShape
 import app.orcinus.shadow.core.model.BedShapeOutcome
 import app.orcinus.shadow.core.model.BedTypeChoice
+import app.orcinus.shadow.core.model.BeltPurgeTowerOutcome
 import app.orcinus.shadow.core.model.BoundingSphere
 import app.orcinus.shadow.core.model.BrimEarHit
 import app.orcinus.shadow.core.model.BrimEarsOutcome
@@ -151,7 +152,6 @@ import app.orcinus.shadow.core.model.PaintedFacets
 import app.orcinus.shadow.core.model.PaintedSurface
 import app.orcinus.shadow.core.model.PaintingOutcome
 import app.orcinus.shadow.core.model.PlacedModel
-import app.orcinus.shadow.core.model.PlateBox
 import app.orcinus.shadow.core.model.PlateCircle
 import app.orcinus.shadow.core.model.PlateDescription
 import app.orcinus.shadow.core.model.PlateDescriptionOutcome
@@ -1825,7 +1825,16 @@ class NativeSlicerEngine(context: Context) :
             if (printer.status != NativeSceneStatus.SUCCESS) {
                 CalibrationPrinterOutcome.Failure(printer.message)
             } else {
-                CalibrationPrinterOutcome.Success(CalibrationPrinter(printer.gcodeFlavor, printer.junctionDeviation, printer.shaperTypes.toList()))
+                CalibrationPrinterOutcome.Success(
+                    CalibrationPrinter(
+                        printer.gcodeFlavor,
+                        printer.junctionDeviation,
+                        printer.shaperTypes.toList(),
+                        beltPrinter = printer.beltPrinter,
+                        beltTilted = printer.beltTilted,
+                        beltTempTowers = printer.beltTempTowers.toList().chunked(2) { it[0] to it[1] },
+                    ),
+                )
             }
         }
 
@@ -2014,11 +2023,39 @@ class NativeSlicerEngine(context: Context) :
                     if (tower.flushIntoObjects) add(FlushOption.OBJECTS)
                     if (tower.flushIntoSupport) add(FlushOption.SUPPORT)
                 },
-                beltPurgeTower = tower.beltPurgeTower.toList().chunked(6) { box ->
-                    PlateBox(Vector3(box[0], box[1], box[2]), Vector3(box[3], box[4], box[5]))
-                },
             ),
         )
+    }
+
+    override suspend fun ensureBeltPurgeTower(
+        plate: List<PlacedModel>,
+        profiles: SlicingProfileSelection,
+        plateSettings: ModelSettings,
+        signatures: List<Long>,
+        prefix: ScenePath,
+    ): BeltPurgeTowerOutcome = withContext(Dispatchers.IO) {
+        val engineStatus = status()
+        if (!engineStatus.ready) {
+            return@withContext BeltPurgeTowerOutcome.Failure(engineStatus.message ?: "OrcaSlicer engine is not ready")
+        }
+        val towers = NativeBindings.ensureBeltPurgeTower(
+            plate = nativePlate(plate),
+            plateSettingKeys = plateSettings.keys(),
+            plateSettingValues = plateSettings.values(),
+            printerProfile = profiles.printer.value,
+            filamentProfile = profiles.filament.value,
+            filamentProfiles = profiles.allFilaments.map(ProfileId::value).toTypedArray(),
+            processProfile = profiles.process.value,
+            signatures = signatures.toLongArray(),
+            outputPrefix = prefix.value,
+        )
+        if (towers.status != NativeSliceResult.SUCCESS) {
+            return@withContext BeltPurgeTowerOutcome.Failure(towers.message)
+        }
+        when (val added = towers.added.toOutcome()) {
+            is ModelLoadOutcome.Success -> BeltPurgeTowerOutcome.Success(towers.removed.toList(), added.objects, towers.signatures.toList())
+            else -> BeltPurgeTowerOutcome.Failure(towers.message)
+        }
     }
 
     override suspend fun describeFlushVolumes(
@@ -3660,6 +3697,7 @@ class NativeSlicerEngine(context: Context) :
                 plateCount = plateCount,
                 splitToObjects = splitToObjects,
                 failed = failed.toList(),
+                layerGcodes = layerGcodes.toProjectPlate().layerGcodes,
             )
         }
     }

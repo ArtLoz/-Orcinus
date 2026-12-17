@@ -4,6 +4,7 @@ import app.orcinus.shadow.core.model.AppConfigOutcome
 import app.orcinus.shadow.core.model.BedPreview
 import app.orcinus.shadow.core.model.BedShape
 import app.orcinus.shadow.core.model.BedShapeOutcome
+import app.orcinus.shadow.core.model.BeltPurgeTowerOutcome
 import app.orcinus.shadow.core.model.CalibrationParams
 import app.orcinus.shadow.core.model.CalibrationPrinterOutcome
 import app.orcinus.shadow.core.model.ClippingPlane
@@ -674,6 +675,24 @@ interface PlateInspector {
         profiles: SlicingProfileSelection,
         plateSettings: ModelSettings,
     ): WipeTowerOutcome
+
+    /**
+     * Plater::priv::ensure_belt_purge_tower(), which update_background_process()
+     * runs on every change: the auto-generated belt purge prisms of a belt
+     * printer, one per plate whose parts print with more than one filament, kept
+     * in sync with the presets, [plateSettings] and what stands on the plates.
+     * [signatures] are the inputs the prisms were last made from, as the last
+     * call answered them (empty at first); a prism whose inputs did not change
+     * stays where it stands. The engine writes the new prisms' meshes named
+     * after [prefix].
+     */
+    suspend fun ensureBeltPurgeTower(
+        plate: List<PlacedModel>,
+        profiles: SlicingProfileSelection,
+        plateSettings: ModelSettings,
+        signatures: List<Long>,
+        prefix: ScenePath,
+    ): BeltPurgeTowerOutcome = BeltPurgeTowerOutcome.Failure("Not supported")
 
     /**
      * The flushing volumes of the plate (WipingDialog): the matrix the project

@@ -60,6 +60,7 @@ import app.orcinus.shadow.domain.plate.AssemblySectionUseCase
 import app.orcinus.shadow.domain.plate.AutoSliceUseCase
 import app.orcinus.shadow.domain.plate.ApplySimplifyUseCase
 import app.orcinus.shadow.domain.plate.BedShapeFilesUseCase
+import app.orcinus.shadow.domain.plate.BeltPurgeTowerUpdates
 import app.orcinus.shadow.domain.plate.BrowsePrintHostsUseCase
 import app.orcinus.shadow.domain.plate.CalibrateUseCase
 import app.orcinus.shadow.domain.plate.CloudLoginUseCase
@@ -378,6 +379,8 @@ class AppContainer(context: Context) : AboutViewModelFactory {
         EnginePlateSync(engine, plateRepository, placePlateObjects, applicationScope).start()
         // The wipe tower follows the plate, as the desktop canvas rebuilds it.
         wipeTowerUpdates.start()
+        // update_background_process()'s ensure_belt_purge_tower(): a belt printer's purge prisms follow the plates.
+        BeltPurgeTowerUpdates(engine, sceneFiles, plateRepository, applicationScope).start()
         // The overhangs' angle follows the support settings of the edited presets.
         OverhangUpdates(engine, plateRepository, applicationScope).start()
         // The center of mass markers weigh the objects while "Center of mass" is on.

@@ -1,5 +1,8 @@
+#include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <functional>
+#include <limits>
 #include <mutex>
 
 #include <boost/filesystem.hpp>
@@ -390,6 +393,301 @@ Slic3r::ModelObject* cut_horizontal(Slic3r::Model& model, Slic3r::ModelObject* o
     return kept;
 }
 
+// belt_calib_rotation_params() of Plater.cpp (ORCA-Belt): belt slicing turns
+// every mesh by a global pre-slice rotation R(angle, axis) so the slicing
+// planes match the tilted gantry (BeltTransform.hpp). The calibration models
+// are designed for upright slicing, so counter-rotating each of them by the
+// inverse rotation in world space keeps every test's designed meaning; the
+// object then leans over the belt, and per-object supports fill the wedge
+// between its bottom face and the belt. False for a printer other than a belt
+// printer, and for a Z rotation (an in-plane spin) or none, which slice upright.
+bool belt_calib_rotation_params(const Slic3r::PresetBundle& bundle, double& angle_rad, Slic3r::Vec3d& axis)
+{
+    using namespace Slic3r;
+    const DynamicPrintConfig& printer_config = bundle.printers.get_edited_preset().config;
+    const auto* belt_opt = printer_config.option<ConfigOptionBool>("belt_printer");
+    if (belt_opt == nullptr || !belt_opt->value)
+        return false;
+    const auto* axis_opt = printer_config.option<ConfigOptionEnum<BeltRotationAxis>>("belt_slice_rotation");
+    const auto* angle_opt = printer_config.option<ConfigOptionFloat>("belt_slice_rotation_angle");
+    if (axis_opt == nullptr || angle_opt == nullptr)
+        return false;
+    switch (axis_opt->value) {
+    case BeltRotationAxis::X: axis = Vec3d::UnitX(); break;
+    case BeltRotationAxis::Y: axis = Vec3d::UnitY(); break;
+    // Z rotation is an in-plane spin and None means no tilt; objects already
+    // slice upright in those cases and need no special handling.
+    default: return false;
+    }
+    angle_rad = -Geometry::deg2rad(angle_opt->value);
+    return std::abs(angle_rad) > EPSILON;
+}
+
+// is_belt_printer_selected() of calib_dlg.cpp: belt_printer of the edited printer preset.
+bool is_belt_printer_selected(const Slic3r::PresetBundle& bundle)
+{
+    const auto* opt = bundle.printers.get_edited_preset().config.option<Slic3r::ConfigOptionBool>("belt_printer");
+    return opt != nullptr && opt->value;
+}
+
+// belt_calib_flip_ringing_tower() (ORCA-Belt): the ringing tower turned 180° about
+// Z before the belt counter-rotation, so its sloped face leans over the belt and
+// the support wedge gets much smaller.
+void belt_calib_flip_ringing_tower(Slic3r::Model& model, const Slic3r::PresetBundle& bundle)
+{
+    double angle_rad = 0.;
+    Slic3r::Vec3d axis = Slic3r::Vec3d::UnitX();
+    if (belt_calib_rotation_params(bundle, angle_rad, axis) && !model.objects.empty())
+        model.objects.front()->rotate(M_PI, Slic3r::Vec3d::UnitZ());
+}
+
+// Plater::_calib_apply_belt_mode() (ORCA-Belt): on a belt printer every
+// calibration object of one copy is counter-rotated the way the rotate gizmo
+// would and dropped to the bed, with manual tree supports (hybrid, whose
+// non-organic generator hosts the belt-floor extension of TreeSupport::generate())
+// that fill only the wedge under its floating bottom face, and no skirt, which
+// would lie in the first slicing plane above the belt. The rows of a multi-part
+// test open up along the belt just enough for each wedge's shadow.
+void calib_apply_belt_mode(Slic3r::Model& model, Slic3r::PresetBundle& bundle)
+{
+    using namespace Slic3r;
+    double angle_rad = 0.;
+    Vec3d axis = Vec3d::UnitX();
+    if (!belt_calib_rotation_params(bundle, angle_rad, axis))
+        return;
+
+    auto print_config = &bundle.prints.get_edited_preset().config;
+    // Spiral vase stays enabled where the tests request it: the support wedge
+    // lies strictly below the object, support layers never spiralize, and the
+    // spiral/support exclusivity check only applies to globally enabled supports.
+    // A skirt would be drawn in the first slicing plane, which lies mostly
+    // above the belt surface.
+    print_config->set_key_value("skirt_loops", new ConfigOptionInt(0));
+
+    const Matrix3d cancel_rotation = Eigen::AngleAxisd(angle_rad, axis).toRotationMatrix();
+    std::vector<ModelObject*> objects;
+    for (ModelObject* obj : model.objects) {
+        if (obj->instances.size() != 1)
+            continue;
+        objects.emplace_back(obj);
+
+        // Manual tree support: only the floating bottom face gets a support
+        // wedge, leaving the test features untouched. The style is pinned to
+        // hybrid because the default style resolves to organic.
+        obj->config.set_key_value("enable_support", new ConfigOptionBool(true));
+        obj->config.set_key_value("support_type", new ConfigOptionEnum<SupportType>(stTree));
+        obj->config.set_key_value("support_style", new ConfigOptionEnum<SupportMaterialStyle>(smsTreeHybrid));
+        obj->config.set_key_value("support_on_build_plate_only", new ConfigOptionBool(false));
+        // With the default base pattern, tree support base areas print as
+        // hollow outlines (no infill) — the wedge needs a real pattern.
+        obj->config.set_key_value("support_base_pattern", new ConfigOptionEnum<SupportMaterialPattern>(smpRectilinear));
+
+        // Counter-rotate exactly the way the rotate gizmo would: rotation on
+        // the instance, then a plain drop to the bed.
+        ModelInstance* inst = obj->instances.front();
+        inst->rotate(cancel_rotation);
+        obj->invalidate_bounding_box();
+        obj->ensure_on_bed();
+    }
+
+    // Each object's support wedge extends upstream of it by roughly its own
+    // depth (at 45°): keep the grid rows of the test layouts together and open
+    // up the space between rows just enough for the wedge shadow.
+    if (objects.size() > 1) {
+        std::vector<ModelObject*> sorted_objs = objects;
+        std::sort(sorted_objs.begin(), sorted_objs.end(), [](const ModelObject* a, const ModelObject* b) {
+            return a->instances.front()->get_offset(Y) < b->instances.front()->get_offset(Y);
+        });
+        std::vector<std::vector<ModelObject*>> rows;
+        double row_y = std::numeric_limits<double>::quiet_NaN();
+        for (ModelObject* o : sorted_objs) {
+            const double oy = o->instances.front()->get_offset(Y);
+            if (rows.empty() || oy - row_y > 1.)
+                rows.emplace_back();
+            rows.back().emplace_back(o);
+            row_y = oy;
+        }
+        const double wedge_factor = std::abs(std::tan(angle_rad));
+        double cursor = std::numeric_limits<double>::quiet_NaN();
+        for (std::vector<ModelObject*>& row : rows) {
+            double rmin = std::numeric_limits<double>::max();
+            double rmax = std::numeric_limits<double>::lowest();
+            for (ModelObject* o : row) {
+                const BoundingBoxf3 bb = o->instance_bounding_box(0);
+                rmin = std::min(rmin, bb.min.y());
+                rmax = std::max(rmax, bb.max.y());
+            }
+            if (std::isnan(cursor))
+                cursor = rmin; // the first row anchors the layout
+            const double shift = cursor - rmin;
+            for (ModelObject* o : row) {
+                ModelInstance* inst = o->instances.front();
+                inst->set_offset(Y, inst->get_offset(Y) + shift);
+                o->invalidate_bounding_box();
+            }
+            cursor += (rmax - rmin) * (1. + wedge_factor) + 5.;
+        }
+    }
+}
+
+// belt_temp_tower_asset(): the belt provini tower (Calib_Params::test_model 1)
+// is one embossed model per temperature range, under resources/calib.
+std::string belt_temp_tower_asset(const CalibrationParams& params)
+{
+    const int t_start = (int) std::lround(params.start);
+    const int t_end = (int) std::lround(params.end);
+    return "temperature_tower/belt_temp_tower_" + std::to_string(t_start) + "_" + std::to_string(t_end) + ".stl";
+}
+
+// Plater::_calib_temp_belt_sectioned() (ORCA-Belt): each temperature gets its own
+// block cut out of the temperature tower model, printed in native belt
+// orientation (no counter-rotation, no support wedge) and spaced along the belt
+// so the blocks' layer ranges are disjoint — they print strictly one after
+// another, starting with the start temperature closest to the gantry. The
+// temperature is encoded in the object name ("temp_230") and applied per object
+// by the Calib_Temp_Tower handler at G-code time.
+std::vector<Slic3r::ModelObject*> calib_temp_belt_sectioned(
+    Slic3r::Model& model, const CalibrationParams& params, const double belt_angle_rad, const Slic3r::DynamicPrintConfig& config, Slic3r::PresetBundle& bundle)
+{
+    using namespace Slic3r;
+    constexpr double base_temp_tower_nozzle_diameter = 0.4;
+    constexpr double base_temp_tower_block_height = 10.0;
+    constexpr int base_temp_tower_temp_step = 5;
+
+    auto printer_config = &bundle.printers.get_edited_preset().config;
+    auto filament_config = &bundle.filaments.get_edited_preset().config;
+    auto print_config = &bundle.prints.get_edited_preset().config;
+
+    const long start_temp = std::lround(params.start);
+    const long end_temp = std::lround(params.end);
+    const int n_blocks = std::max(1, int((start_temp - end_temp) / base_temp_tower_temp_step) + 1);
+
+    const ConfigOptionFloats* nozzle_diameter_config = printer_config->option<ConfigOptionFloats>("nozzle_diameter");
+    size_t nozzle_id = static_cast<size_t>(std::max(params.extruder_id, 0));
+    double nozzle_diameter = base_temp_tower_nozzle_diameter;
+    if (nozzle_diameter_config && !nozzle_diameter_config->values.empty()) {
+        nozzle_id = std::min(nozzle_id, nozzle_diameter_config->values.size() - 1);
+        nozzle_diameter = nozzle_diameter_config->values[nozzle_id];
+    }
+    if (nozzle_diameter <= 0.0)
+        nozzle_diameter = base_temp_tower_nozzle_diameter;
+    const double nozzle_scale = nozzle_diameter / base_temp_tower_nozzle_diameter;
+
+    std::vector<ModelObject*> objects;
+    for (int i = 0; i < n_blocks; ++i) {
+        const long temp = start_temp - long(i) * base_temp_tower_temp_step;
+        ModelObject* obj = add_calibration_model(model, "temperature_tower/temperature_tower.drc", config);
+
+        // Isolate this temperature's block (full-tower coordinates, the same
+        // 500-down-to-temp indexing the monolithic flow cuts with).
+        const double block_bottom = double(std::lround(double(500 - temp) / base_temp_tower_temp_step)) * base_temp_tower_block_height;
+        auto obj_bb = obj->bounding_box_exact();
+        if (block_bottom + base_temp_tower_block_height < obj_bb.size().z())
+            obj = cut_horizontal(model, obj, block_bottom + base_temp_tower_block_height - EPSILON, ModelObjectCutAttribute::KeepLower);
+        if (block_bottom > 0)
+            obj = cut_horizontal(model, obj, block_bottom + EPSILON, ModelObjectCutAttribute::KeepUpper);
+
+        if (std::abs(nozzle_scale - 1.0) > EPSILON)
+            obj->scale(nozzle_scale, nozzle_scale, nozzle_scale);
+        obj->name = std::string("temp_") + std::to_string(temp);
+        obj->config.set_key_value("layer_height", new ConfigOptionFloat(nozzle_diameter / 2));
+        obj->config.set_key_value("alternate_extra_wall", new ConfigOptionBool(false));
+        obj->config.set_key_value("seam_slope_type", new ConfigOptionEnum<SeamScarfType>(SeamScarfType::None));
+        obj->config.set_key_value("overhang_reverse", new ConfigOptionBool(false));
+        obj->config.set_key_value("precise_z_height", new ConfigOptionBool(false));
+        obj->ensure_on_bed();
+        objects.emplace_back(obj);
+    }
+
+    // Space the blocks along the belt with strictly increasing layer ranges:
+    // each block must start past the previous block's highest slicing plane,
+    // which trails its far edge by height / tan(angle). Anchor the row near
+    // the gantry so the whole test stays in the plate area.
+    const double cot_a = 1. / std::max(0.1, std::tan(belt_angle_rad));
+    double cursor = 20.;
+    for (ModelObject* obj : objects) {
+        ModelInstance* inst = obj->instances.front();
+        const BoundingBoxf3 bb = obj->instance_bounding_box(0);
+        inst->set_offset(Y, inst->get_offset(Y) + (cursor - bb.min.y()));
+        obj->invalidate_bounding_box();
+        cursor += bb.size().y() + bb.size().z() * cot_a + 5.;
+    }
+
+    printer_config->set_key_value("resonance_avoidance", new ConfigOptionBool{false});
+    filament_config->set_key_value("nozzle_temperature_initial_layer", new ConfigOptionInts(1, (int) start_temp));
+    filament_config->set_key_value("nozzle_temperature", new ConfigOptionInts(1, (int) start_temp));
+    print_config->set_key_value("enable_wrapping_detection", new ConfigOptionBool(false));
+    print_config->set_key_value("initial_layer_print_height", new ConfigOptionFloat(nozzle_diameter / 2));
+    print_config->set_key_value("skirt_loops", new ConfigOptionInt(0));
+    return objects;
+}
+
+// Plater::calib_temp() of a belt printer with the "Overhang" test model
+// (Calib_Params::test_model 1): a row of DISCRETE provini (one per temperature)
+// along the belt, the temperature changing in discrete steps by custom per-layer
+// G-code (M104) put on the plate's layers. The print is told no calibration:
+// set_calib_params()'s per-layer interpolation would overwrite these events.
+Slic3r::ModelObject* calib_temp_belt_provini(
+    Slic3r::Model& model, const CalibrationParams& params, const Slic3r::DynamicPrintConfig& config, Slic3r::PresetBundle& bundle, std::vector<LayerGcode>& layer_gcodes)
+{
+    using namespace Slic3r;
+    auto belt_printer_config = &bundle.printers.get_edited_preset().config;
+    constexpr int TEMP_STEP = 5; // matches Temp_Calibration_Dlg
+    // Shared geometry contract with the offline asset generator
+    // (resources/calib/temperature_tower/gen_belt_temp_tower.py): provini are
+    // replicated along the belt (designed Y) at this pitch. The slicing plane
+    // is oblique (belt_slice_rotation_angle), so the per-zone advance in the
+    // layer print_z space the custom-gcode matcher uses is PITCH*cos(theta).
+    constexpr double PITCH_Y = 74.718; // designed-Y pitch == gen PITCH
+    const double angle = belt_printer_config->has("belt_slice_rotation_angle") ? belt_printer_config->opt_float("belt_slice_rotation_angle") : 45.0;
+    const double zone_topz = PITCH_Y * std::cos(angle * M_PI / 180.0);
+    // The custom-gcode matcher attaches each event to a real sliced layer, and the
+    // empty inter-provino gap has none: fire it 70 layers ABOVE provino i's start,
+    // inside the provino body, past the gap and the overlap with provino i-1's tail.
+    auto belt_print_config = &bundle.prints.get_edited_preset().config;
+    const double layer_h = belt_print_config->has("layer_height") ? belt_print_config->opt_float("layer_height") : 0.2;
+    const double into_provino = 70.0 * layer_h;
+
+    const int t_start = (int) std::lround(params.start);
+    const int t_end = (int) std::lround(params.end);
+    std::vector<int> temps;
+    const int tstep = (t_start >= t_end) ? -TEMP_STEP : TEMP_STEP;
+    for (int t = t_start; (tstep < 0) ? (t >= t_end) : (t <= t_end); t += tstep)
+        temps.push_back(t);
+    if (temps.empty())
+        temps.push_back(t_start);
+
+    ModelObject* obj = add_calibration_model(model, belt_temp_tower_asset(params), config);
+
+    // Place keel-first asset at the belt entry (designed Y = 0) so Z_gcode
+    // starts at 0, centered laterally on the bed, resting on the conveyor.
+    obj->ensure_on_bed();
+    BoundingBoxf3 obb = obj->bounding_box_exact();
+    auto bed_shape = belt_printer_config->option<ConfigOptionPoints>("printable_area")->values;
+    BoundingBoxf bed_ext = get_extents(bed_shape);
+    obj->translate_instances(Vec3d(bed_ext.center().x() - obb.center().x(), -obb.min.y(), 0.0));
+
+    auto belt_filament_config = &bundle.filaments.get_edited_preset().config;
+    belt_filament_config->set_key_value("nozzle_temperature_initial_layer", new ConfigOptionInts(1, temps.front()));
+    belt_filament_config->set_key_value("nozzle_temperature", new ConfigOptionInts(1, temps.front()));
+    obj->config.set_key_value("brim_type", new ConfigOptionEnum<BrimType>(btNoBrim));
+    obj->config.set_key_value("seam_slope_type", new ConfigOptionEnum<SeamScarfType>(SeamScarfType::None));
+    obj->config.set_key_value("overhang_reverse", new ConfigOptionBool(false));
+    belt_printer_config->set_key_value("resonance_avoidance", new ConfigOptionBool{false});
+
+    // model().plates_custom_gcodes[plate_idx]: SingleExtruder mode, cleared, an
+    // M104 for every temperature after the first, 70 layers into its provino.
+    layer_gcodes.clear();
+    for (size_t i = 1; i < temps.size(); ++i) {
+        LayerGcode& code = layer_gcodes.emplace_back();
+        code.print_z = double(i) * zone_topz + into_provino;
+        code.type = LayerGcodeType::custom;
+        code.extruder = 1;
+        code.extra = "M104 S" + std::to_string(temps[i]) + " ; belt temp zone " + std::to_string(temps[i]);
+    }
+    return obj;
+}
+
 // Plater::calib_temp(): the temperature tower, a block for every 5 °C from
 // 500 °C down, cut to the blocks from the start to the end temperature,
 // scaled to the nozzle and printed with a layer of half the nozzle unless the
@@ -530,6 +828,8 @@ Slic3r::ModelObject* calib_max_vol_speed(Slic3r::Model& model, CalibrationParams
         obj = cut_horizontal(model, obj, height, Slic3r::ModelObjectCutAttribute::KeepLower);
     }
 
+    calib_apply_belt_mode(model, bundle);
+
     // filament_flow_ratio is nullable, as the desktop app reads it.
     double flow_ratio = 1.0;
     if (const auto* ratio = filament_config->option<Slic3r::ConfigOptionFloatsNullable>("filament_flow_ratio"); ratio != nullptr) {
@@ -590,6 +890,8 @@ Slic3r::ModelObject* calib_retraction(Slic3r::Model& model, const CalibrationPar
     if (height < obj_bb.size().z()) {
         obj = cut_horizontal(model, obj, height, Slic3r::ModelObjectCutAttribute::KeepLower);
     }
+
+    calib_apply_belt_mode(model, bundle);
     return obj;
 }
 
@@ -663,6 +965,7 @@ Slic3r::ModelObject* calib_vfa(Slic3r::Model& model, CalibrationParams& params, 
     obj->config.set_key_value("brim_width", new ConfigOptionFloat(3.0));
     obj->config.set_key_value("brim_object_gap", new ConfigOptionFloat(0.0));
 
+    calib_apply_belt_mode(model, bundle);
     // Pass the resolved layer height on (only meaningful when resized). GCode's VFA stepping is layer-based, so
     // it does not require it, but keep it consistent with the geometry.
     params.vfa_layer_height = params.nozzle_based_resize ? layer_height : 0.0;
@@ -719,6 +1022,8 @@ Slic3r::ModelObject* calib_pa_tower(Slic3r::Model& model, const CalibrationParam
     if (new_height < obj_bb.size().z()) {
         obj = cut_horizontal(model, obj, new_height, Slic3r::ModelObjectCutAttribute::KeepLower);
     }
+
+    calib_apply_belt_mode(model, bundle);
     return obj;
 }
 
@@ -746,6 +1051,8 @@ Slic3r::ModelObject* calib_input_shaping_freq(Slic3r::Model& model, const Calibr
 {
     using namespace Slic3r;
     add_calibration_model(model, (params.test_model < 1 ? "input_shaping/ringing_tower.drc" : "input_shaping/fast_tower_test.drc"), config);
+    if (params.test_model < 1)
+        belt_calib_flip_ringing_tower(model, bundle);
     auto print_config = &bundle.prints.get_edited_preset().config;
     auto filament_config = &bundle.filaments.get_edited_preset().config;
     auto printer_config  = &bundle.printers.get_edited_preset().config;
@@ -791,6 +1098,8 @@ Slic3r::ModelObject* calib_input_shaping_freq(Slic3r::Model& model, const Calibr
     model.objects[0]->config.set_key_value("brim_type", new ConfigOptionEnum<BrimType>(btOuterOnly));
     model.objects[0]->config.set_key_value("brim_width", new ConfigOptionFloat(3.0));
     model.objects[0]->config.set_key_value("brim_object_gap", new ConfigOptionFloat(0.0));
+
+    calib_apply_belt_mode(model, bundle);
     return model.objects[0];
 }
 
@@ -800,6 +1109,8 @@ Slic3r::ModelObject* calib_input_shaping_damp(Slic3r::Model& model, const Calibr
 {
     using namespace Slic3r;
     add_calibration_model(model, (params.test_model < 1 ? "input_shaping/ringing_tower.drc" : "input_shaping/fast_tower_test.drc"), config);
+    if (params.test_model < 1)
+        belt_calib_flip_ringing_tower(model, bundle);
     auto print_config = &bundle.prints.get_edited_preset().config;
     auto filament_config = &bundle.filaments.get_edited_preset().config;
     auto printer_config  = &bundle.printers.get_edited_preset().config;
@@ -844,6 +1155,8 @@ Slic3r::ModelObject* calib_input_shaping_damp(Slic3r::Model& model, const Calibr
     model.objects[0]->config.set_key_value("brim_type", new ConfigOptionEnum<BrimType>(btOuterOnly));
     model.objects[0]->config.set_key_value("brim_width", new ConfigOptionFloat(3.0));
     model.objects[0]->config.set_key_value("brim_object_gap", new ConfigOptionFloat(0.0));
+
+    calib_apply_belt_mode(model, bundle);
     return model.objects[0];
 }
 
@@ -859,6 +1172,8 @@ Slic3r::ModelObject* calib_cornering(Slic3r::Model& model, const CalibrationPara
         ? "input_shaping/ringing_tower.drc"
         : (params.test_model == 1 ? "input_shaping/fast_tower_test.drc" : "cornering/SCV-V2.drc");
     add_calibration_model(model, cornering_model_path, config);
+    if (params.test_model == 0)
+        belt_calib_flip_ringing_tower(model, bundle);
     auto print_config = &bundle.prints.get_edited_preset().config;
     auto filament_config = &bundle.filaments.get_edited_preset().config;
     auto printer_config  = &bundle.printers.get_edited_preset().config;
@@ -901,6 +1216,8 @@ Slic3r::ModelObject* calib_cornering(Slic3r::Model& model, const CalibrationPara
     model.objects[0]->config.set_key_value("brim_type", new ConfigOptionEnum<BrimType>(btOuterOnly));
     model.objects[0]->config.set_key_value("brim_width", new ConfigOptionFloat(3.0));
     model.objects[0]->config.set_key_value("brim_object_gap", new ConfigOptionFloat(0.0));
+
+    calib_apply_belt_mode(model, bundle);
     return model.objects[0];
 }
 
@@ -1155,7 +1472,24 @@ ImportedModels prepare_calibration(const CalibrationParams& params, const Profil
         // What the plate's print is told, which a test may turn into other figures.
         CalibrationParams print_params = params;
         switch (params.mode) {
-        case CalibrationMode::temp_tower: object = calib_temp(model, params, config, bundle); break;
+        case CalibrationMode::temp_tower:
+            // Belt printers build along the conveyor, not vertically: a tall tower
+            // cannot be sliced. Test model 0 ("Standard") is the sectioned tower;
+            // 1 ("Overhang") the provini, which tell the print no calibration.
+            if (is_belt_printer_selected(bundle)) {
+                if (params.test_model < 1) {
+                    double belt_angle_rad = 0.;
+                    Slic3r::Vec3d belt_axis = Slic3r::Vec3d::UnitX();
+                    belt_calib_rotation_params(bundle, belt_angle_rad, belt_axis);
+                    set_up.objects = calib_temp_belt_sectioned(model, params, std::abs(belt_angle_rad), config, bundle);
+                } else {
+                    object = calib_temp_belt_provini(model, params, config, bundle, result.layer_gcodes);
+                    print_params = CalibrationParams();
+                }
+                break;
+            }
+            object = calib_temp(model, params, config, bundle);
+            break;
         case CalibrationMode::vol_speed_tower: object = calib_max_vol_speed(model, print_params, config, bundle); break;
         case CalibrationMode::retraction_tower: object = calib_retraction(model, params, config, bundle); break;
         case CalibrationMode::vfa_tower: object = calib_vfa(model, print_params, config, bundle); break;
@@ -1164,14 +1498,25 @@ ImportedModels prepare_calibration(const CalibrationParams& params, const Profil
             object = calib_pa_tower(model, params, config, bundle);
             break;
         case CalibrationMode::pa_line:
+        case CalibrationMode::pa_pattern: {
+            // Plater::calib_pa() (ORCA-Belt): PA Line / PA Pattern have the belt plumbing in
+            // place but are not validated yet, so belt printers keep to the PA Tower.
+            double angle_rad = 0.;
+            Slic3r::Vec3d axis = Slic3r::Vec3d::UnitX();
+            if (belt_calib_rotation_params(bundle, angle_rad, axis)) {
+                result.message = "PA Line and PA Pattern tests are not enabled yet on belt printers.\nPlease use the PA Tower method instead.";
+                return set_up;
+            }
+            if (params.mode == CalibrationMode::pa_pattern) {
+                calib_pa_common(bundle);
+                set_up.objects = calib_pa_pattern(model, params, config, bundle, dialogs, set_up.plate_count);
+                break;
+            }
             // The G-code draws the lines itself (CalibPressureAdvanceLine); the model stands in for them.
             calib_pa_common(bundle);
             object = add_calibration_model(model, "pressure_advance/pressure_advance_test.drc", config);
             break;
-        case CalibrationMode::pa_pattern:
-            calib_pa_common(bundle);
-            set_up.objects = calib_pa_pattern(model, params, config, bundle, dialogs, set_up.plate_count);
-            break;
+        }
         case CalibrationMode::input_shaping_freq: object = calib_input_shaping_freq(model, params, config, bundle); break;
         case CalibrationMode::input_shaping_damp: object = calib_input_shaping_damp(model, params, config, bundle); break;
         case CalibrationMode::cornering: object = calib_cornering(model, params, config, bundle); break;
@@ -1226,6 +1571,21 @@ CalibrationPrinter describe_calibration_printer(const ProfileSelection& profiles
         else
             result.shaper_types = {"Default"};
     }
+    result.belt_printer = is_belt_printer_selected(bundle);
+    double angle_rad = 0.;
+    Slic3r::Vec3d axis = Slic3r::Vec3d::UnitX();
+    result.belt_tilted = belt_calib_rotation_params(bundle, angle_rad, axis);
+    // boost::filesystem::exists(belt_temp_tower_asset(params)) of every range there is.
+    boost::system::error_code error;
+    const boost::filesystem::path towers = boost::filesystem::path(Slic3r::resources_dir()) / "calib" / "temperature_tower";
+    for (boost::filesystem::directory_iterator it(towers, error), end; !error && it != end; it.increment(error)) {
+        int start = 0;
+        int finish = 0;
+        char tail = 0;
+        if (std::sscanf(it->path().filename().string().c_str(), "belt_temp_tower_%d_%d.st%c", &start, &finish, &tail) == 3 && tail == 'l') {
+            result.belt_temp_towers.insert(result.belt_temp_towers.end(), {start, finish});
+        }
+    }
     result.status = SceneStatus::success;
     return result;
 }
@@ -1261,6 +1621,8 @@ ImportedModels prepare_flow_rate_calibration(
         adjust_settings_for_flowrate_calib(set_up.objects, linear, pass, pattern.value, bundle);
         auto printer_config = &bundle.printers.get_edited_preset().config;
         printer_config->set_key_value("resonance_avoidance", new Slic3r::ConfigOptionBool{false});
+
+        calib_apply_belt_mode(model, bundle);
         return set_up;
     });
 }

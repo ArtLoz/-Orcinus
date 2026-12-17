@@ -329,12 +329,36 @@ struct BeltView {
 BeltView belt_view(const Slic3r::GCodeProcessorResult& gcode_result, const Slic3r::Print& print);
 bool belt_open_y(const Slic3r::DynamicPrintConfig& printer);
 Slic3r::Vec3d build_plate_tilt_up_direction(const Slic3r::DynamicPrintConfig& cfg);
+// The auto-generated belt purge prism (belt_purge_tower_object of its config).
 bool is_belt_purge_prism(const Slic3r::ModelObject& object);
-bool ensure_belt_purge_tower(Slic3r::Model& model, const Slic3r::DynamicPrintConfig& full_cfg, const Slic3r::Vec2d& plate_origin);
-std::vector<Slic3r::BoundingBoxf3> belt_purge_tower_boxes(
-    const Slic3r::Model& model,
+// BeltPurgeSignature of BeltPurgeTower.hpp: the inputs of the last belt purge
+// prism generation of a plate, which idempotence is keyed on.
+struct BeltPurgeSignature {
+    bool valid = false;
+    int filament_count = 0;
+    long key[14] = {0}; // rounded geometry, plate and bed inputs (0.1 mm units)
+    bool operator==(const BeltPurgeSignature& o) const
+    {
+        if (valid != o.valid || filament_count != o.filament_count)
+            return false;
+        for (int i = 0; i < 14; ++i)
+            if (key[i] != o.key[i])
+                return false;
+        return true;
+    }
+};
+// GUI::ensure_belt_purge_tower(): the auto-generated belt purge prisms, one per
+// plate of plate_count, kept in sync with full_cfg and the plates' contents;
+// sigs holds the last inputs per plate. The prisms deleted go by their indices
+// in model before the change (removed, highest first), the new ones join the
+// end of model (created). True when the model was mutated.
+bool ensure_belt_purge_tower(
+    Slic3r::Model& model,
     const Slic3r::DynamicPrintConfig& full_cfg,
-    const Slic3r::Vec2d& plate_origin
+    int plate_count,
+    std::vector<BeltPurgeSignature>& sigs,
+    std::vector<int>& removed,
+    std::vector<Slic3r::ModelObject*>& created
 );
 void set_belt_arrange_params(Slic3r::arrangement::ArrangeParams& params, const Slic3r::PrintConfig& print_config);
 void add_belt_regions(

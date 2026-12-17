@@ -423,11 +423,6 @@ WipeTowerState describe_wipe_tower(
         result.filaments = tower.filaments;
         result.height = tower.height;
         result.shown = tower.shown;
-        // ensure_belt_purge_tower(): the purge prism a belt printer's plate is sliced with.
-        const Slic3r::Vec2d origin = detail::plate_origin(config, detail::engine().plate_index, detail::engine().plate_count);
-        for (const Slic3r::BoundingBoxf3& box : detail::belt_purge_tower_boxes(model, detail::engine().bundle->full_config(), origin)) {
-            result.belt_purge_tower.insert(result.belt_purge_tower.end(), {box.min.x(), box.min.y(), box.min.z(), box.max.x(), box.max.y(), box.max.z()});
-        }
         if (!result.shown) {
             return result;
         }

@@ -165,9 +165,10 @@ namespace {
 // ensure_belt_purge_tower()'s Plan of a plate: what the plate needs.
 struct Plan {
     bool wanted = false;
+    BeltPurgeSignature sig;
     bool belt_is_y = true;
     int n_islands = 1;
-    double width = 0., w_sub = 0., length = 0., height = 0.;
+    double w_sub = 0., length = 0., height = 0.;
     Slic3r::Vec3d center = Slic3r::Vec3d::Zero();
 };
 
@@ -318,6 +319,7 @@ Plan plan_belt_purge_tower(const Slic3r::Model& model, const Slic3r::DynamicPrin
     // Parts' extent along the belt-travel axis and the lateral (across-belt) axis.
     const double belt_min = belt_is_y ? y_min : x_min;
     const double belt_max = belt_is_y ? y_max : x_max;
+    const double lat_min = belt_is_y ? x_min : y_min;
     const double lat_max = belt_is_y ? x_max : y_max;
 
     // Worst-case purge volume of one layer: up to (filament count - 1) toolchanges,
@@ -346,11 +348,35 @@ Plan plan_belt_purge_tower(const Slic3r::Model& model, const Slic3r::DynamicPrin
     double height = safety * v_layer * sin_t / (printable_width * layer_h * eta);
     height = std::clamp(height, 8.0, std::max(8.0, printable_height));
 
+    // --- Idempotence (input-keyed) ----------------------------------------
+    // Keyed on the inputs, not the prism's resulting box: the user may move the
+    // prism, which then stays where it was put until the inputs change.
+    const Vec3d plate_origin(plate_origin_2d.x(), plate_origin_2d.y(), 0.);
+    auto q = [](double v) { return std::lround(v * 10.0); }; // 0.1 mm quantization
+    BeltPurgeSignature& new_sig = plan.sig;
+    new_sig.valid = true;
+    new_sig.filament_count = (int) filaments.size();
+    new_sig.key[0] = q(width);
+    new_sig.key[1] = q(layer_h);
+    new_sig.key[2] = q(height);
+    new_sig.key[3] = q(belt_min);
+    new_sig.key[4] = q(belt_max);
+    new_sig.key[5] = q(lat_min);
+    new_sig.key[6] = q(z_max);
+    new_sig.key[7] = static_cast<long>(rot);
+    new_sig.key[8] = std::lround(theta * 10000.0);
+    new_sig.key[9] = q(lat_max);
+    new_sig.key[10] = q(plate_origin.x());
+    new_sig.key[11] = q(plate_origin.y());
+    if (bed_ext.defined) {
+        new_sig.key[12] = q(bed_ext.max.x());
+        new_sig.key[13] = q(bed_ext.max.y());
+    }
+
     // --- Position ----------------------------------------------------------
     // Covering the parts' whole band needs belt_start <= y_min - H*cot (bar's own
     // leading ramp) and belt_end >= y_max + z_max*cot (parts' top features print
     // further up the belt). Along the belt the bar stops at the end of the plate.
-    const Vec3d plate_origin(plate_origin_2d.x(), plate_origin_2d.y(), 0.);
     const double margin = 5.;
     const double ramp_compensation = height / sin_t;
     const double belt_origin = plate_origin[belt_is_y ? 1 : 0];
@@ -372,7 +398,6 @@ Plan plan_belt_purge_tower(const Slic3r::Model& model, const Slic3r::DynamicPrin
 
     plan.belt_is_y = belt_is_y;
     plan.n_islands = n_islands;
-    plan.width = width;
     plan.w_sub = (width - (n_islands - 1) * gap) / n_islands;
     plan.length = length;
     plan.height = height;
@@ -382,89 +407,145 @@ Plan plan_belt_purge_tower(const Slic3r::Model& model, const Slic3r::DynamicPrin
 
 } // namespace
 
-bool ensure_belt_purge_tower(Slic3r::Model& model, const Slic3r::DynamicPrintConfig& full_cfg, const Slic3r::Vec2d& plate_origin)
+bool ensure_belt_purge_tower(
+    Slic3r::Model& model,
+    const Slic3r::DynamicPrintConfig& full_cfg,
+    const int plate_count,
+    std::vector<BeltPurgeSignature>& sigs,
+    std::vector<int>& removed,
+    std::vector<Slic3r::ModelObject*>& created
+)
 {
     using namespace Slic3r;
-    // The engine slices the one plate from a model of its own, so the prism is made
-    // for every slice, after the app's objects. A prism the plate holds already (a
-    // project saved by the desktop app carries its own, which the app shows as an
-    // object) is replaced: it is left out of the print rather than deleted, so the
-    // objects keep the indices the app knows them by.
-    std::vector<ModelObject*> existing;
-    for (ModelObject* object : model.objects)
-        if (is_belt_purge_prism(*object))
-            existing.push_back(object);
-    const Plan plan = plan_belt_purge_tower(model, full_cfg, plate_origin);
-    if (existing.empty() && !plan.wanted)
-        return false;
-    for (ModelObject* object : existing)
-        for (ModelInstance* instance : object->instances)
-            instance->printable = false;
-    if (!plan.wanted)
-        return true;
+    // GUI::ensure_belt_purge_tower(): every plate gets its own prism. A prism
+    // belongs to the plate it lies on (PartPlateList::find_instance()); one that
+    // lies on no plate is stale.
+    sigs.resize(size_t(std::max(plate_count, 0)));
+    std::vector<std::vector<int>> prisms_by_plate(static_cast<size_t>(std::max(plate_count, 0)));
+    std::vector<int> stale_prisms;
+    for (int i = 0; i < (int) model.objects.size(); ++i)
+        if (is_belt_purge_prism(*model.objects[i])) {
+            const int plate_idx = model.objects[i]->instances.empty() ? -1 : plate_of(*model.objects[i], 0, full_cfg, plate_count);
+            if (plate_idx >= 0 && plate_idx < plate_count)
+                prisms_by_plate[size_t(plate_idx)].push_back(i);
+            else
+                stale_prisms.push_back(i);
+        }
 
+    // Deletes prism objects (Plater::priv::remove() without the scene update),
+    // highest index first, so the others stay valid; the app removes the same
+    // indices from its list.
+    auto remove_prisms = [&](std::vector<int> idxs) {
+        std::sort(idxs.begin(), idxs.end());
+        for (auto it = idxs.rbegin(); it != idxs.rend(); ++it) {
+            model.delete_object(size_t(*it));
+            removed.push_back(*it);
+        }
+    };
+    auto all_prisms = [&]() {
+        std::vector<int> all = stale_prisms;
+        for (const auto& v : prisms_by_plate)
+            all.insert(all.end(), v.begin(), v.end());
+        return all;
+    };
+
+    // Cheap early-out for non-belt printers, which also tidies up a stale prism
+    // if the user switched away from a belt printer.
+    {
+        const auto* belt_pre = full_cfg.option<ConfigOptionBool>("belt_printer");
+        if (belt_pre == nullptr || !belt_pre->value) {
+            std::fill(sigs.begin(), sigs.end(), BeltPurgeSignature{});
+            const std::vector<int> all = all_prisms();
+            if (all.empty())
+                return false;
+            remove_prisms(all);
+            return true;
+        }
+    }
+
+    // What each plate needs, decided before anything is deleted or created.
+    std::vector<Plan> plans(static_cast<size_t>(std::max(plate_count, 0)));
+    for (int plate_idx = 0; plate_idx < plate_count; ++plate_idx)
+        plans[size_t(plate_idx)] = plan_belt_purge_tower(model, full_cfg, plate_origin(full_cfg, plate_idx, plate_count));
+
+    // --- Decide ---------------------------------------------------------------
+    // A plate whose prism exists and matches its recorded inputs is left alone, so
+    // subsequent ticks are no-ops until the parts/config actually change.
+    std::vector<int> to_delete = stale_prisms;
+    std::vector<int> to_create;
+    for (int plate_idx = 0; plate_idx < plate_count; ++plate_idx) {
+        const Plan& plan = plans[size_t(plate_idx)];
+        const std::vector<int>& existing = prisms_by_plate[size_t(plate_idx)];
+        BeltPurgeSignature& sig = sigs[size_t(plate_idx)];
+        if (!plan.wanted) {
+            sig = BeltPurgeSignature{};
+            to_delete.insert(to_delete.end(), existing.begin(), existing.end());
+        } else if (existing.size() == 1 && model.objects[size_t(existing.front())]->instances.size() == 1 && plan.sig == sig) {
+            continue;
+        } else {
+            to_delete.insert(to_delete.end(), existing.begin(), existing.end());
+            to_create.push_back(plate_idx);
+        }
+    }
+    if (to_delete.empty() && to_create.empty())
+        return false;
+
+    remove_prisms(to_delete);
+
+    // --- (Re)create -----------------------------------------------------------
     // Build the prism as N DISCONNECTED sub-bars side by side across the belt,
     // N = (filaments - 1) = the worst-case number of toolchanges on one layer, so
     // each swap on a layer claims an island (an infill collection) of its own.
-    TriangleMesh prism_mesh;
-    for (int i = 0; i < plan.n_islands; ++i) {
-        const double lat_off = i * (plan.w_sub + PRISM_GAP);
-        // Box dims: lateral = w_sub, along-belt = length, vertical = height.
-        TriangleMesh box = plan.belt_is_y ? make_cube(plan.w_sub, plan.length, plan.height)  // X = lateral, Y = belt
-                                          : make_cube(plan.length, plan.w_sub, plan.height); // X = belt,    Y = lateral
-        box.translate(plan.belt_is_y ? Vec3f((float) lat_off, 0.f, 0.f) : Vec3f(0.f, (float) lat_off, 0.f));
-        prism_mesh.merge(box);
+    for (int plate_idx : to_create) {
+        const Plan& plan = plans[size_t(plate_idx)];
+
+        TriangleMesh prism_mesh;
+        for (int i = 0; i < plan.n_islands; ++i) {
+            const double lat_off = i * (plan.w_sub + PRISM_GAP);
+            // Box dims: lateral = w_sub, along-belt = length, vertical = height.
+            TriangleMesh box = plan.belt_is_y ? make_cube(plan.w_sub, plan.length, plan.height)  // X = lateral, Y = belt
+                                              : make_cube(plan.length, plan.w_sub, plan.height); // X = belt,    Y = lateral
+            box.translate(plan.belt_is_y ? Vec3f((float) lat_off, 0.f, 0.f) : Vec3f(0.f, (float) lat_off, 0.f));
+            prism_mesh.merge(box);
+        }
+
+        ModelObject* new_object = model.add_object();
+        new_object->name = I18N::translate("Belt Purge Tower");
+        new_object->add_instance();
+        ModelVolume* new_volume = new_object->add_volume(std::move(prism_mesh));
+        new_volume->name = new_object->name;
+
+        auto& cfg = new_object->config;
+        cfg.set_key_value("belt_purge_tower_object", new ConfigOptionBool(true));
+        cfg.set_key_value("flush_into_objects", new ConfigOptionBool(true));
+        cfg.set_key_value("extruder", new ConfigOptionInt(1));
+        // Sacrificial solid prism: one wall, no shells, dense rectilinear infill —
+        // every extrusion is overriddable, so the absorbed volume matches the
+        // cross-section x layer-height estimate used for the height above.
+        cfg.set_key_value("wall_loops", new ConfigOptionInt(1));
+        cfg.set_key_value("top_shell_layers", new ConfigOptionInt(0));
+        cfg.set_key_value("bottom_shell_layers", new ConfigOptionInt(0));
+        cfg.set_key_value("sparse_infill_density", new ConfigOptionPercent(100));
+        cfg.set_key_value("sparse_infill_pattern", new ConfigOptionEnum<InfillPattern>(ipRectilinear));
+        cfg.set_key_value("enable_support", new ConfigOptionBool(false));
+        cfg.set_key_value("brim_type", new ConfigOptionEnum<BrimType>(btNoBrim));
+        cfg.set_key_value("seam_slope_type", new ConfigOptionEnum<SeamScarfType>(SeamScarfType::None));
+        cfg.set_key_value("precise_z_height", new ConfigOptionBool(false));
+
+        // Drop to the bed, then translate the instance by the delta between the
+        // object's ACTUAL bbox center and the target.
+        new_object->invalidate_bounding_box();
+        new_object->ensure_on_bed();
+        const BoundingBoxf3 cur = new_object->bounding_box_exact();
+        new_object->translate_instances(Vec3d(plan.center.x() - cur.center().x(), plan.center.y() - cur.center().y(), 0.0));
+        new_object->instances.front()->set_assemble_transformation(new_object->instances.front()->get_transformation());
+
+        // add_object_to_list(obj_idx, false): the object joins the end of the
+        // list; selection is left untouched (auto-managed object).
+        created.push_back(new_object);
+        sigs[size_t(plate_idx)] = plan.sig;
     }
-
-    ModelObject* new_object = model.add_object();
-    new_object->name = I18N::translate("Belt Purge Tower");
-    new_object->add_instance();
-    ModelVolume* new_volume = new_object->add_volume(std::move(prism_mesh));
-    new_volume->name = new_object->name;
-
-    auto& cfg = new_object->config;
-    cfg.set_key_value("belt_purge_tower_object", new ConfigOptionBool(true));
-    cfg.set_key_value("flush_into_objects", new ConfigOptionBool(true));
-    cfg.set_key_value("extruder", new ConfigOptionInt(1));
-    // Sacrificial solid prism: one wall, no shells, dense rectilinear infill —
-    // every extrusion is overriddable, so the absorbed volume matches the
-    // cross-section x layer-height estimate used for the height above.
-    cfg.set_key_value("wall_loops", new ConfigOptionInt(1));
-    cfg.set_key_value("top_shell_layers", new ConfigOptionInt(0));
-    cfg.set_key_value("bottom_shell_layers", new ConfigOptionInt(0));
-    cfg.set_key_value("sparse_infill_density", new ConfigOptionPercent(100));
-    cfg.set_key_value("sparse_infill_pattern", new ConfigOptionEnum<InfillPattern>(ipRectilinear));
-    cfg.set_key_value("enable_support", new ConfigOptionBool(false));
-    cfg.set_key_value("brim_type", new ConfigOptionEnum<BrimType>(btNoBrim));
-    cfg.set_key_value("seam_slope_type", new ConfigOptionEnum<SeamScarfType>(SeamScarfType::None));
-    cfg.set_key_value("precise_z_height", new ConfigOptionBool(false));
-
-    // Drop to the bed, then translate the instance by the delta between the
-    // object's ACTUAL bbox center and the target.
-    new_object->invalidate_bounding_box();
-    new_object->ensure_on_bed();
-    const BoundingBoxf3 cur = new_object->bounding_box_exact();
-    new_object->translate_instances(Vec3d(plan.center.x() - cur.center().x(), plan.center.y() - cur.center().y(), 0.0));
-    new_object->instances.front()->set_assemble_transformation(new_object->instances.front()->get_transformation());
     return true;
-}
-
-std::vector<Slic3r::BoundingBoxf3> belt_purge_tower_boxes(const Slic3r::Model& model, const Slic3r::DynamicPrintConfig& full_cfg, const Slic3r::Vec2d& plate_origin)
-{
-    // The islands ensure_belt_purge_tower() would place: the bars, side by side
-    // across the belt, of the prism centred on the plan's centre and standing on the bed.
-    std::vector<Slic3r::BoundingBoxf3> boxes;
-    const Plan plan = plan_belt_purge_tower(model, full_cfg, plate_origin);
-    if (!plan.wanted)
-        return boxes;
-    for (int i = 0; i < plan.n_islands; ++i) {
-        const double lat_min = (plan.belt_is_y ? plan.center.x() : plan.center.y()) - 0.5 * plan.width + i * (plan.w_sub + PRISM_GAP);
-        const double belt_min = (plan.belt_is_y ? plan.center.y() : plan.center.x()) - 0.5 * plan.length;
-        const Slic3r::Vec3d min = plan.belt_is_y ? Slic3r::Vec3d(lat_min, belt_min, 0.) : Slic3r::Vec3d(belt_min, lat_min, 0.);
-        const Slic3r::Vec3d size = plan.belt_is_y ? Slic3r::Vec3d(plan.w_sub, plan.length, plan.height) : Slic3r::Vec3d(plan.length, plan.w_sub, plan.height);
-        boxes.emplace_back(min, min + size);
-    }
-    return boxes;
 }
 
 void set_belt_arrange_params(Slic3r::arrangement::ArrangeParams& params, const Slic3r::PrintConfig& print_config)

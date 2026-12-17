@@ -1105,6 +1105,16 @@ abstract class SlicerService<E> : Service()
             engine.describeWipeTower(plate.toPlacedModels(), profiles.toProfiles(), plateSettings.toModelSettings())
         }.toParcel()
 
+        override fun ensureBeltPurgeTower(
+            plate: Array<PlacedModelParcel>,
+            profiles: ProfilesParcel,
+            plateSettings: ModelSettingsParcel,
+            signatures: LongArray,
+            prefix: String,
+        ): BeltPurgeTowerParcel = runBlocking {
+            engine.ensureBeltPurgeTower(plate.toPlacedModels(), profiles.toProfiles(), plateSettings.toModelSettings(), signatures.toList(), ScenePath(prefix))
+        }.toParcel()
+
         override fun flatteningPlanes(plateObject: PlacedModelParcel, profiles: ProfilesParcel, placement: DoubleArray): FlatteningPlanesParcel =
             runBlocking {
                 engine.flatteningPlanes(arrayOf(plateObject).toPlacedModels().first(), profiles.toProfiles(), Transform3(placement.toList()))
