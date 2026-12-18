@@ -147,6 +147,7 @@ import app.orcinus.shadow.core.model.OrcaText
 import app.orcinus.shadow.core.model.OutputPath
 import app.orcinus.shadow.core.model.PaintKind
 import app.orcinus.shadow.core.model.PaintPlacement
+import app.orcinus.shadow.core.model.PaintRay
 import app.orcinus.shadow.core.model.PaintStroke
 import app.orcinus.shadow.core.model.PaintedFacets
 import app.orcinus.shadow.core.model.PaintedSurface
@@ -248,6 +249,7 @@ import app.orcinus.shadow.core.model.TexturePreviewColor
 import app.orcinus.shadow.core.model.TextureProjection
 import app.orcinus.shadow.core.model.TextureStackOptions
 import app.orcinus.shadow.core.model.TextureTileMethod
+import app.orcinus.shadow.core.model.TextureViewKind
 import app.orcinus.shadow.core.model.ThumbnailImage
 import app.orcinus.shadow.core.model.ThumbnailSize
 import app.orcinus.shadow.core.model.ThumbnailSizesOutcome
@@ -1370,6 +1372,23 @@ class NativeSlicerEngine(context: Context) :
         )
         is TextureLayerEdit.AdjustImage -> NativeTextureLayerEdit(NativeTextureLayerEdit.ADJUST_IMAGE, slot = slot, adjust = adjust.toNative())
         is TextureLayerEdit.Move -> NativeTextureLayerEdit(NativeTextureLayerEdit.MOVE, slot = slot, otherSlot = to)
+        is TextureLayerEdit.Uv -> NativeTextureLayerEdit(
+            NativeTextureLayerEdit.UV,
+            slot = slot,
+            instance = instance,
+            uvCommand = command.ordinal.toLong(),
+            uvIsland = island,
+            uvSelection = selection.toIntArray(),
+            uvOffsetU = offsetU,
+            uvOffsetV = offsetV,
+            uvRotation = rotation,
+            uvScale = scale,
+            uvVertices = vertices.toIntArray(),
+            uvVertexUvs = vertexUvs.toDoubleArray(),
+            uvValue = value,
+            uvRay = ray?.toNative() ?: DoubleArray(0),
+            uvAnchor = anchor,
+        )
     }
 
     private suspend fun layerEditing(call: () -> NativeLayerEditing): LayerEditingOutcome = withContext(Dispatchers.IO) {
@@ -4225,7 +4244,28 @@ private fun TextureJob.toNative(): NativeTextureJob = when (this) {
     )
     TextureJob.Smooth -> NativeTextureJob(NativeTextureJob.SMOOTH)
     is TextureJob.AdjustImage -> NativeTextureJob(NativeTextureJob.ADJUST_IMAGE, adjustSlot = slot, adjust = adjust.toNative())
+    is TextureJob.View -> NativeTextureJob(
+        when (kind) {
+            TextureViewKind.FAST -> NativeTextureJob.FAST
+            TextureViewKind.CHECKER -> NativeTextureJob.CHECKER
+            TextureViewKind.DISTORTION -> NativeTextureJob.DISTORTION
+        },
+        layer = layer?.toNative(),
+        slot = slot,
+    )
+    is TextureJob.UvEditor -> NativeTextureJob(
+        NativeTextureJob.UV_EDITOR,
+        slot = slot,
+        uvPane = pane,
+        uvGeneration = generation,
+        uvRay = pick?.toNative() ?: DoubleArray(0),
+        uvInstance = instance,
+        uvAnchor = anchor,
+    )
 }
+
+/** A ray as TextureUvEdit::ray and TextureJob::uv_ray take it: its origin, then its direction. */
+private fun PaintRay.toNative() = doubleArrayOf(origin.x, origin.y, origin.z, direction.x, direction.y, direction.z)
 
 private fun NativeTextureLibraryEntry.toEntry() = TextureLibraryEntry(name, path, user)
 

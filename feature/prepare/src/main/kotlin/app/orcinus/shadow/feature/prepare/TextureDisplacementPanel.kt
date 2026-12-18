@@ -72,6 +72,7 @@ import app.orcinus.shadow.core.model.TextureLibraryEntry
 import app.orcinus.shadow.core.model.TextureProjection
 import app.orcinus.shadow.core.model.TextureStackOptions
 import app.orcinus.shadow.core.model.TextureTileMethod
+import app.orcinus.shadow.core.model.TextureViewKind
 import app.orcinus.shadow.core.ui.orca.orcaString
 import app.orcinus.shadow.core.ui.orca.orcaText
 import app.orcinus.shadow.render.scene.TextureAdjustTouch
@@ -147,6 +148,12 @@ internal class TextureActions(
     val adjustPlacement: (TextureAdjustTouch) -> Unit = {},
     /** The finger that painted let go. */
     val endStroke: () -> Unit = {},
+    /** The View row's "Fast", "Checker" and "Distortion": picked, or picked again to put away. */
+    val setView: (TextureViewKind) -> Unit = {},
+    /** "Open UV editor" */
+    val openUvEditor: () -> Unit = {},
+    /** The UV editor's pane. */
+    val uv: TextureUvActions = TextureUvActions(),
 ) {
     companion object {
         val NONE = TextureActions()
@@ -161,13 +168,15 @@ internal class TextureActions(
  * Move down and Remove, a long press and drag to put it elsewhere in the
  * stack, and "+ Add layer"; the active layer's settings with its colours,
  * its mapping (the view projection and its frame), "Adjust placement" and
- * "Adjust image"; the View row ("Normal", "Wireframe" and "Auto"); in Pro
+ * "Adjust image"; the View row ("Normal", "Fast", "Checker", "Distortion",
+ * "Wireframe" and "Auto"); in Pro
  * mode the mesh preparation (Subdivision, Remeshing)
  * and the stack's Result; the default pipeline's quality; and Bake with its
  * progress, Stop and what it will make. Settings apply once a slider is let
  * go, as the gizmo bakes them. [camera] is the 3D view's, which the view
  * projection is seen from.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun TextureDisplacementPanel(
     painting: PaintingMode,
@@ -253,10 +262,19 @@ internal fun TextureDisplacementPanel(
             LayerSettings(texture, active, base = texture.layers.firstOrNull()?.settings?.slot == active.settings.slot, enabled = !busy, actions = actions, camera = camera)
         }
 
-        // The View row: the real geometry ("Normal"), the mesh's edges over what is on screen
-        // ("Wireframe", independent of the view), and whether the view follows a slider as it moves ("Auto").
+        // The View row: the real geometry ("Normal"), the relief only shaded on ("Fast"), a test grid
+        // through the unwrap ("Checker") and its stretch ("Distortion"), the mesh's edges over what is on
+        // screen ("Wireframe", independent of the view), and whether the view follows a slider as it moves ("Auto").
         Heading(orcaString("View"))
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Checker and Distortion both draw the unwrap, so they mean something only for a layer mapped with
+        // Unwrap (LSCM): faded otherwise, and a tap says why rather than showing nothing.
+        val uvViewNa = when {
+            active == null -> orcaString("Add a layer first.")
+            !texture.unwrapLayer -> orcaString("Only for a layer mapped with Unwrap (LSCM) - set the active layer's Mapping to Unwrap to use this view.")
+            else -> null
+        }
+        var viewNote by remember(uvViewNa) { mutableStateOf<String?>(null) }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             OrcaButton(
                 text = orcaString("Normal"),
                 size = OrcaButtonSize.Compact,
@@ -265,12 +283,30 @@ internal fun TextureDisplacementPanel(
                 onClick = actions.togglePreview,
             )
             OrcaButton(
+                text = orcaString("Fast"),
+                size = OrcaButtonSize.Compact,
+                style = if (texture.shadedView == TextureViewKind.FAST) OrcaButtonStyle.Confirm else OrcaButtonStyle.Regular,
+                enabled = (!busy || texture.shadedView == TextureViewKind.FAST) && active != null,
+                onClick = { actions.setView(TextureViewKind.FAST) },
+            )
+            for ((kind, label) in listOf(TextureViewKind.CHECKER to orcaString("Checker"), TextureViewKind.DISTORTION to orcaString("Distortion"))) {
+                OrcaButton(
+                    text = label,
+                    size = OrcaButtonSize.Compact,
+                    style = if (texture.shadedView == kind) OrcaButtonStyle.Confirm else OrcaButtonStyle.Regular,
+                    enabled = !busy || texture.shadedView == kind,
+                    onClick = { if (uvViewNa != null) viewNote = uvViewNa else actions.setView(kind) },
+                    modifier = Modifier.alpha(if (uvViewNa != null) 0.45f else 1f),
+                )
+            }
+            OrcaButton(
                 text = orcaString("Wireframe"),
                 size = OrcaButtonSize.Compact,
                 style = if (texture.wireframe) OrcaButtonStyle.Confirm else OrcaButtonStyle.Regular,
                 onClick = actions.toggleWireframe,
             )
         }
+        viewNote?.let { Dimmed(it) }
         PaintingCheck(orcaString("Auto"), texture.autoUpdate) { actions.setAutoUpdate(it) }
         // Mesh preparation: Pro only. Standard pins all of it and runs it from Bake.
         if (texture.options.pro) MeshPreparation(texture, enabled = !busy, actions = actions)
@@ -557,6 +593,26 @@ private fun LayerSettings(
         selected = settings.projection,
         onSelect = { if (enabled && it != settings.projection) actions.setMapping(it, camera()) },
     )
+    if (settings.projection == TextureProjection.LSCM) {
+        // Unwrap and everything that edits it live in the UV editor's pane, next to the islands they change.
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OrcaButton(
+                text = orcaString("Open UV editor"),
+                size = OrcaButtonSize.Compact,
+                style = OrcaButtonStyle.Regular,
+                enabled = enabled,
+                onClick = actions.openUvEditor,
+            )
+            val islands = texture.uvIslands
+            Dimmed(
+                if (islands < 0) {
+                    orcaString("Not unwrapped yet")
+                } else {
+                    orcaText(OrcaText("%1% island", listOf(islands.toString()), msgidPlural = "%1% islands", count = islands.toLong()))
+                },
+            )
+        }
+    }
     if (settings.projection == TextureProjection.VIEW_PROJECTED) ViewProjection(texture, settings, enabled, actions, camera)
     PaintingCheck(orcaString("Tile"), settings.tile) { actions.setLayer(settings.copy(tile = it), true) }
     if (settings.tile) {
@@ -1080,7 +1136,7 @@ internal fun BoxScope.TextureProjectionFrameOverlay(frame: TextureProjectionFram
 
 /** A texture's picture, read in the background and scaled down to the thumbnail's size. */
 @Composable
-private fun Thumbnail(path: String?, size: Dp, modifier: Modifier = Modifier, contentScale: ContentScale = ContentScale.Crop) {
+internal fun Thumbnail(path: String?, size: Dp, modifier: Modifier = Modifier, contentScale: ContentScale = ContentScale.Crop) {
     val image by produceState<ImageBitmap?>(null, path) {
         value = path?.let { file ->
             withContext(Dispatchers.IO) {
@@ -1101,7 +1157,7 @@ private fun Thumbnail(path: String?, size: Dp, modifier: Modifier = Modifier, co
 }
 
 @Composable
-private fun layerName(settings: TextureLayerSettings): String =
+internal fun layerName(settings: TextureLayerSettings): String =
     settings.name.ifEmpty { orcaText(OrcaText("Layer %1%", listOf((settings.slot + 1).toString()))) }
 
 /** TEXTURE_DISPLACEMENT_MAX_LAYERS */

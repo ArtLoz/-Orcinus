@@ -2653,6 +2653,56 @@ enum class TextureLayerEditKind : std::int64_t {
     // move_texture_layer(): the layer at slot dragged to the place other_slot
     // names in the stack's order, those between shifting over by one.
     move = 10,
+    // One of the UV editor's commands (TextureUvEdit) on the layer at slot.
+    uv = 11,
+};
+
+// The UV editor's commands on an Unwrap (LSCM) layer (UVEditorCanvas::Command
+// and GLGizmoTextureDisplacement's run_uv_command(), on_island_edited(),
+// on_uv_vertex_edited(), toggle_seam_at() and mark_seam_path()).
+enum class TextureUvCommand : std::int64_t {
+    // Command::Unwrap: the painted area unwrapped anew, laid out as a
+    // connected net when the layer connects its islands.
+    unwrap = 0,
+    // on_island_edited() of a finished gesture: a move (offset alone) moves
+    // the selection with the islands joined to it, a turn or a scale the
+    // island alone, about its own centre.
+    move_islands = 1,
+    // on_uv_vertex_edited(): unwrapped vertices moved to new raw uvs.
+    edit_vertices = 2,
+    average_scale = 3,
+    cut = 4,
+    join = 5,
+    unjoin = 6,
+    // Command::SetSeamAngle and SetConnectIslands, the value taken from value.
+    seam_angle = 7,
+    connect_islands = 8,
+    clear_seams = 9,
+    clear_uv_edits = 10,
+    // toggle_seam_at() and mark_seam_path() under a finger's ray.
+    toggle_seam = 11,
+    seam_path = 12,
+};
+
+// What a UV editor command works with: the island (selected_island()) and
+// the selection (selected_islands()); a gesture's offset in unwrap
+// millimetres, turn in degrees and scale factor; the unwrapped vertices
+// moved and their raw uvs, two each; the command's value; and the finger's
+// ray in world coordinates (origin, then direction) on the copy at
+// TextureLayerEdit::instance, with the seam path's start vertex.
+struct TextureUvEdit {
+    TextureUvCommand command{TextureUvCommand::unwrap};
+    int island{-1};
+    std::vector<int> selection;
+    double offset_u{0.0};
+    double offset_v{0.0};
+    double rotation{0.0};
+    double scale{1.0};
+    std::vector<int> vertices;
+    std::vector<double> vertex_uvs;
+    double value{0.0};
+    std::vector<double> ray;
+    int anchor{-1};
 };
 
 // TextureAdjustments of the image-adjustment panel: brightness and contrast
@@ -2694,8 +2744,10 @@ struct TextureLayerEdit {
     TextureStackOptions options;
     TextureViewProjection view;
     TextureImageAdjust adjust;
-    // The copy whose placement the camera looks at (project_view).
+    // The copy whose placement the camera looks at (project_view), or the
+    // finger's ray picks on (uv).
     int instance{0};
+    TextureUvEdit uv;
 };
 
 // The texture displacement of the object, its layers' images written into
@@ -2719,6 +2771,9 @@ TextureDisplacementState edit_texture_displacement(
 // panel's m_remesh_* and m_subdivide_* (subdiv_budget_k: m_subdivide_budget_k,
 // thousands of triangles the refinement may add). adjust_slot, when not -1,
 // is the layer the image-adjustment panel shows adjust on (preview_adjust).
+// The View row's "Fast", "Checker" and "Distortion" (rebuild_shaded_preview_mesh()
+// and rebuild_uvcheck_mesh()) of the layer at slot, and the UV editor's pane
+// (update_uv_editor() and push_uv_pane_state()) are views of it too.
 enum class TextureJobKind : std::int64_t {
     bake = 0,
     remesh = 1,
@@ -2726,6 +2781,10 @@ enum class TextureJobKind : std::int64_t {
     subdivide_adaptive = 3,
     smooth = 4,
     adjust_image = 5,
+    fast = 6,
+    checker = 7,
+    distortion = 8,
+    uv_editor = 9,
 };
 
 struct TextureJob {
@@ -2753,6 +2812,18 @@ struct TextureJob {
     bool has_quality{false};
     double refine_mm{0.0};
     int budget_k{-1};
+    // The layer a view or the UV editor shows. The UV editor's pane is open
+    // (uv_pane: its unwrap is kept up to date with the layer's UV edits) or
+    // only its seams are drawn; the pane already has the islands of
+    // uv_generation; uv_ray (origin, then direction, world) picks the mesh
+    // vertex under a finger on the copy at uv_instance; uv_anchor is the
+    // seam path's start vertex, whose edges are drawn.
+    int slot{-1};
+    bool uv_pane{false};
+    std::int64_t uv_generation{0};
+    std::vector<double> uv_ray;
+    int uv_instance{0};
+    int uv_anchor{-1};
 };
 
 // The gizmo's "Normal" view: every painted model part displaced as Bake
@@ -2762,7 +2833,11 @@ struct TextureJob {
 // subdivide or subdivide_adaptive job is rebuild_subdivide_preview(): the
 // first model part subdivided as Subdivide would, its triangles counted; an
 // adjust_image job writes adjust_slot's image adjusted, at the panel's
-// preview size, as the PNG image.
+// preview size, as the PNG image. A fast, checker or distortion job writes
+// the view's mesh of the first model part (a texture view file, see
+// write_texture_view()) with its volume, none while the layer has no paint;
+// a uv_editor job writes the pane (a UV editor file, see
+// write_uv_editor()) and the layer's height map as the PNG image.
 struct TextureDisplacementPreview {
     SceneStatus status{SceneStatus::engine_not_ready};
     std::string message;

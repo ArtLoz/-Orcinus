@@ -202,7 +202,61 @@ sealed interface TextureLayerEdit {
      * over by one.
      */
     data class Move(val slot: Int, val to: Int) : TextureLayerEdit
+
+    /**
+     * One of the UV editor's commands on the layer at [slot], mapped with
+     * Unwrap: on the [island] the pane picked last and its [selection]; a
+     * gesture's [offsetU] and [offsetV] in unwrap millimetres, [rotation] in
+     * degrees and [scale] factor; the unwrapped [vertices] moved to
+     * [vertexUvs] (raw uvs, two each); the [value] of the seam angle or of
+     * "Connect islands" (1 on); a finger's [ray] on the copy at [instance],
+     * with the seam path's start vertex [anchor].
+     */
+    data class Uv(
+        val slot: Int,
+        val command: TextureUvCommand,
+        val island: Int = -1,
+        val selection: List<Int> = emptyList(),
+        val offsetU: Double = 0.0,
+        val offsetV: Double = 0.0,
+        val rotation: Double = 0.0,
+        val scale: Double = 1.0,
+        val vertices: List<Int> = emptyList(),
+        val vertexUvs: List<Double> = emptyList(),
+        val value: Double = 0.0,
+        val ray: PaintRay? = null,
+        val instance: Int = 0,
+        val anchor: Int = -1,
+    ) : TextureLayerEdit
 }
+
+/**
+ * The UV editor's commands (UVEditorCanvas::Command and the gizmo's
+ * run_uv_command(), on_island_edited(), on_uv_vertex_edited(),
+ * toggle_seam_at() and mark_seam_path()), in the engine's order: Unwrap; a
+ * finished move, turn or scale of islands; a finished move of vertices or
+ * edges; Average scale, Cut, Join and Unjoin; the seam angle and "Connect
+ * islands"; Clear seams and Clear UV edits; and a finger on the model while
+ * marking seams, edge by edge or along a path.
+ */
+enum class TextureUvCommand {
+    UNWRAP,
+    MOVE_ISLANDS,
+    EDIT_VERTICES,
+    AVERAGE_SCALE,
+    CUT,
+    JOIN,
+    UNJOIN,
+    SEAM_ANGLE,
+    CONNECT_ISLANDS,
+    CLEAR_SEAMS,
+    CLEAR_UV_EDITS,
+    TOGGLE_SEAM,
+    SEAM_PATH,
+}
+
+/** The View row's views that are not the "Normal" geometry: the shaded relief, the test grid and the stretch heatmap. */
+enum class TextureViewKind { FAST, CHECKER, DISTORTION }
 
 /**
  * What the tool runs in the background: the bake, Pro mode's Remesh,
@@ -247,6 +301,29 @@ sealed interface TextureJob {
 
     /** The image-adjustment panel's preview of the layer at [slot]. */
     data class AdjustImage(val slot: Int, val adjust: TextureImageAdjust) : TextureJob
+
+    /**
+     * rebuild_shaded_preview_mesh() ("Fast") or rebuild_uvcheck_mesh()
+     * ("Checker", "Distortion") of the layer at [slot], with [layer] as a
+     * slider shows it before it is kept: the view's mesh as its only mesh.
+     */
+    data class View(val kind: TextureViewKind, val slot: Int, val layer: TextureLayerSettings? = null) : TextureJob
+
+    /**
+     * update_uv_editor() of the layer at [slot]: the UV editor's file as the
+     * only mesh and the height map under its islands as the image while the
+     * [pane] is open, else only the seams on the model. The pane holds the
+     * islands of the unwrap [generation]; a finger's [pick] on the copy at
+     * [instance] finds the mesh vertex there; the edges of [anchor] are drawn.
+     */
+    data class UvEditor(
+        val slot: Int,
+        val pane: Boolean,
+        val generation: Long = 0,
+        val pick: PaintRay? = null,
+        val instance: Int = 0,
+        val anchor: Int = -1,
+    ) : TextureJob
 }
 
 /** The "Normal" view: each painted model part displaced as Bake would, a mesh file per volume (ModelObject::volumes). */

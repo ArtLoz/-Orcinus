@@ -4990,6 +4990,14 @@ static orcinus::orca::TextureJob to_texture_job(JNIEnv* env, jobject native)
     job.has_quality = env->GetBooleanField(native, env->GetFieldID(job_class, "hasQuality", "Z")) != JNI_FALSE;
     job.refine_mm = number("refineMm");
     job.budget_k = integer("budgetK");
+    job.slot = integer("slot");
+    job.uv_pane = env->GetBooleanField(native, env->GetFieldID(job_class, "uvPane", "Z")) != JNI_FALSE;
+    job.uv_generation = static_cast<std::int64_t>(env->GetLongField(native, env->GetFieldID(job_class, "uvGeneration", "J")));
+    const auto ray = static_cast<jdoubleArray>(env->GetObjectField(native, env->GetFieldID(job_class, "uvRay", "[D")));
+    job.uv_ray = to_doubles(env, ray);
+    env->DeleteLocalRef(ray);
+    job.uv_instance = integer("uvInstance");
+    job.uv_anchor = integer("uvAnchor");
     env->DeleteLocalRef(job_class);
     return job;
 }
@@ -5033,6 +5041,28 @@ static orcinus::orca::TextureLayerEdit to_texture_layer_edit(JNIEnv* env, jobjec
     edit.view.frame = flag("frame");
     edit.adjust = to_texture_image_adjust(doubles("adjust"));
     edit.instance = static_cast<int>(env->GetIntField(native, env->GetFieldID(edit_class, "instance", "I")));
+    // TextureUvEdit
+    const auto ints = [env, native, edit_class](const char* name) {
+        const auto values = static_cast<jintArray>(env->GetObjectField(native, env->GetFieldID(edit_class, name, "[I")));
+        const std::vector<std::int32_t> read = to_ints(env, values);
+        env->DeleteLocalRef(values);
+        return std::vector<int>(read.begin(), read.end());
+    };
+    const auto number = [env, native, edit_class](const char* name) {
+        return static_cast<double>(env->GetDoubleField(native, env->GetFieldID(edit_class, name, "D")));
+    };
+    edit.uv.command = static_cast<orcinus::orca::TextureUvCommand>(env->GetLongField(native, env->GetFieldID(edit_class, "uvCommand", "J")));
+    edit.uv.island = static_cast<int>(env->GetIntField(native, env->GetFieldID(edit_class, "uvIsland", "I")));
+    edit.uv.selection = ints("uvSelection");
+    edit.uv.offset_u = number("uvOffsetU");
+    edit.uv.offset_v = number("uvOffsetV");
+    edit.uv.rotation = number("uvRotation");
+    edit.uv.scale = number("uvScale");
+    edit.uv.vertices = ints("uvVertices");
+    edit.uv.vertex_uvs = doubles("uvVertexUvs");
+    edit.uv.value = number("uvValue");
+    edit.uv.ray = doubles("uvRay");
+    edit.uv.anchor = static_cast<int>(env->GetIntField(native, env->GetFieldID(edit_class, "uvAnchor", "I")));
     env->DeleteLocalRef(edit_class);
     return edit;
 }

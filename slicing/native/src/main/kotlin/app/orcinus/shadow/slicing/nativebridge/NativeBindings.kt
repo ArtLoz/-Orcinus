@@ -1441,6 +1441,13 @@ internal class NativeTextureJob(
     @JvmField val hasQuality: Boolean = false,
     @JvmField val refineMm: Double = 0.0,
     @JvmField val budgetK: Int = -1,
+    /** The layer a view or the UV editor shows; the UV editor's pane, its unwrap, a finger's ray and the seam path's start. */
+    @JvmField val slot: Int = -1,
+    @JvmField val uvPane: Boolean = false,
+    @JvmField val uvGeneration: Long = 0L,
+    @JvmField val uvRay: DoubleArray = DoubleArray(0),
+    @JvmField val uvInstance: Int = 0,
+    @JvmField val uvAnchor: Int = -1,
 ) {
     /** TextureJobKind in orca_engine_adapter.hpp. */
     companion object {
@@ -1450,6 +1457,10 @@ internal class NativeTextureJob(
         const val SUBDIVIDE_ADAPTIVE = 3L
         const val SMOOTH = 4L
         const val ADJUST_IMAGE = 5L
+        const val FAST = 6L
+        const val CHECKER = 7L
+        const val DISTORTION = 8L
+        const val UV_EDITOR = 9L
     }
 }
 
@@ -1515,6 +1526,19 @@ internal class NativeTextureLayerEdit(
     /** TextureImageAdjust: brightness, contrast, sharpness, blur, hue. */
     @JvmField val adjust: DoubleArray = DoubleArray(0),
     @JvmField val instance: Int = 0,
+    /** TextureUvEdit: its command (TextureUvCommand), island, selection, gesture, vertices, value, ray and anchor. */
+    @JvmField val uvCommand: Long = 0L,
+    @JvmField val uvIsland: Int = -1,
+    @JvmField val uvSelection: IntArray = IntArray(0),
+    @JvmField val uvOffsetU: Double = 0.0,
+    @JvmField val uvOffsetV: Double = 0.0,
+    @JvmField val uvRotation: Double = 0.0,
+    @JvmField val uvScale: Double = 1.0,
+    @JvmField val uvVertices: IntArray = IntArray(0),
+    @JvmField val uvVertexUvs: DoubleArray = DoubleArray(0),
+    @JvmField val uvValue: Double = 0.0,
+    @JvmField val uvRay: DoubleArray = DoubleArray(0),
+    @JvmField val uvAnchor: Int = -1,
 ) {
     /** TextureLayerEditKind in orca_engine_adapter.hpp. */
     companion object {
@@ -1529,6 +1553,7 @@ internal class NativeTextureLayerEdit(
         const val PROJECT_VIEW = 8L
         const val ADJUST_IMAGE = 9L
         const val MOVE = 10L
+        const val UV = 11L
     }
 }
 

@@ -10862,6 +10862,409 @@ TEST_CASE("Texture displacement's Adjust placement anchors on the paint and a dr
     CHECK(state.layers[0].painted);
 }
 
+// The texture view and UV editor files read back, as TextureViewFile and TextureUvFile of :render:scene read them.
+struct TextureFileReader {
+    std::string data;
+    std::size_t at{0};
+
+    template<typename T>
+    T get()
+    {
+        T value{};
+        REQUIRE(at + sizeof(T) <= data.size());
+        std::memcpy(&value, data.data() + at, sizeof(T));
+        at += sizeof(T);
+        return value;
+    }
+
+    template<typename T>
+    std::vector<T> get_all()
+    {
+        const std::uint32_t count = get<std::uint32_t>();
+        std::vector<T> values(count);
+        REQUIRE(at + count * sizeof(T) <= data.size());
+        std::memcpy(values.data(), data.data() + at, count * sizeof(T));
+        at += count * sizeof(T);
+        return values;
+    }
+
+    std::string get_string()
+    {
+        const std::uint32_t count = get<std::uint32_t>();
+        REQUIRE(at + count <= data.size());
+        std::string text = data.substr(at, count);
+        at += count;
+        return text;
+    }
+};
+
+struct TextureUvPane {
+    bool has_layer{false};
+    bool unwrapped{false};
+    bool stale{false};
+    bool has_seams{false};
+    bool has_uv_edits{false};
+    bool connect{false};
+    float seam_angle{0.f};
+    int islands{0};
+    int faces{0};
+    std::int64_t generation{0};
+    int picked{-1};
+    // Per island: centroid, offset, rotation and scale.
+    std::vector<std::array<float, 6>> placement;
+    std::vector<int> groups;
+    bool geometry{false};
+    std::vector<float> uvs;
+    std::vector<float> positions;
+    std::vector<std::int32_t> charts;
+    std::vector<std::int32_t> triangles;
+    std::vector<std::int32_t> edges;
+    std::vector<float> seams;
+    std::vector<float> ring;
+};
+
+TextureUvPane read_uv_pane(const std::string& path)
+{
+    TextureFileReader in{read_file(path)};
+    REQUIRE(in.data.compare(0, 4, "OTDU") == 0);
+    in.at = 4;
+    REQUIRE(in.get<std::uint32_t>() == 1);
+    // Where the part's coordinates lie in the frame the app draws it in: an affine matrix.
+    std::array<float, 16> in_object{};
+    for (float& value : in_object) {
+        value = in.get<float>();
+    }
+    CHECK(in_object[15] == Catch::Approx(1.0));
+    TextureUvPane pane;
+    pane.has_layer = in.get<std::int32_t>() != 0;
+    pane.unwrapped = in.get<std::int32_t>() != 0;
+    pane.stale = in.get<std::int32_t>() != 0;
+    pane.has_seams = in.get<std::int32_t>() != 0;
+    pane.has_uv_edits = in.get<std::int32_t>() != 0;
+    pane.connect = in.get<std::int32_t>() != 0;
+    pane.seam_angle = in.get<float>();
+    pane.islands = in.get<std::int32_t>();
+    pane.faces = in.get<std::int32_t>();
+    pane.generation = in.get<std::int64_t>();
+    pane.picked = in.get<std::int32_t>();
+    for (int i = 0; i < pane.islands; ++i) {
+        std::array<float, 6> placement{};
+        for (float& value : placement) {
+            value = in.get<float>();
+        }
+        pane.placement.push_back(placement);
+        pane.groups.push_back(in.get<std::int32_t>());
+        for (int k = 0; k < 4; ++k) {
+            in.get<float>();
+        }
+    }
+    pane.geometry = in.get<std::int32_t>() != 0;
+    if (pane.geometry) {
+        pane.uvs = in.get_all<float>();
+        pane.positions = in.get_all<float>();
+        pane.charts = in.get_all<std::int32_t>();
+        pane.triangles = in.get_all<std::int32_t>();
+        pane.edges = in.get_all<std::int32_t>();
+    }
+    pane.seams = in.get_all<float>();
+    pane.ring = in.get_all<float>();
+    CHECK(in.at == in.data.size());
+    return pane;
+}
+
+// A cube whose whole surface is painted with one layer mapped with Unwrap (LSCM).
+std::vector<orca::PlateObject> unwrapped_cube(const orca::ProfileSelection& profiles, const std::string& name)
+{
+    const orca::ModelInspection cube = orca::inspect_model({}, profiles, output_path(name + ".mesh"), {});
+    REQUIRE(cube.status == orca::SceneStatus::success);
+    std::vector<orca::PlateObject> plate = plate_of({}, matrix_of(cube));
+    orca::TextureLayerEdit add;
+    add.kind = orca::TextureLayerEditKind::add;
+    const orca::TextureDisplacementState added = orca::edit_texture_displacement(plate.front(), add, profiles, output_path(name + "-add"));
+    REQUIRE(added.layers.size() == 1);
+    plate.front().painted = added.facets;
+    orca::TextureLayerEdit unwrap;
+    unwrap.kind = orca::TextureLayerEditKind::set_settings;
+    unwrap.settings = added.layers.front().settings;
+    unwrap.settings.projection = 3;
+    plate.front().painted = orca::edit_texture_displacement(plate.front(), unwrap, profiles, output_path(name + "-lscm")).facets;
+    orca::TextureLayerEdit whole;
+    whole.kind = orca::TextureLayerEditKind::select_whole_model;
+    whole.slot = 0;
+    const orca::TextureDisplacementState painted = orca::edit_texture_displacement(plate.front(), whole, profiles, output_path(name + "-whole"));
+    REQUIRE(painted.layers.size() == 1);
+    CHECK(painted.layers.front().settings.projection == 3);
+    CHECK(painted.layers.front().painted);
+    plate.front().painted = painted.facets;
+    return plate;
+}
+
+TextureUvPane show_uv_pane(const orca::PlateObject& object, const orca::ProfileSelection& profiles, const std::string& name,
+                           const std::int64_t generation = 0, const std::vector<double>& ray = {}, const int anchor = -1)
+{
+    orca::TextureJob pane;
+    pane.kind = orca::TextureJobKind::uv_editor;
+    pane.slot = 0;
+    pane.uv_pane = true;
+    pane.uv_generation = generation;
+    pane.uv_ray = ray;
+    pane.uv_anchor = anchor;
+    const orca::TextureDisplacementPreview shown = orca::preview_texture_displacement(object, profiles, output_path(name), nullptr, nullptr, pane);
+    INFO(shown.message);
+    REQUIRE(shown.status == orca::SceneStatus::success);
+    REQUIRE(shown.meshes.size() == 1);
+    CHECK(fs::exists(shown.image));
+    return read_uv_pane(shown.meshes.front());
+}
+
+orca::TextureDisplacementState uv_command(orca::PlateObject& object, const orca::ProfileSelection& profiles, const std::string& name,
+                                          const orca::TextureUvEdit& uv)
+{
+    orca::TextureLayerEdit edit;
+    edit.kind = orca::TextureLayerEditKind::uv;
+    edit.slot = 0;
+    edit.uv = uv;
+    const orca::TextureDisplacementState state = orca::edit_texture_displacement(object, edit, profiles, output_path(name));
+    INFO(state.message);
+    REQUIRE(state.status == orca::SceneStatus::success);
+    object.painted = state.facets;
+    return state;
+}
+
+TEST_CASE("Texture displacement's UV editor unwraps the cube into islands and lays them out", "[Adapter][TextureDisplacement]")
+{
+    require_engine();
+    const orca::ProfileSelection profiles = k2_plus_profiles();
+    std::vector<orca::PlateObject> plate = unwrapped_cube(profiles, "texture-uv-islands");
+
+    // update_uv_editor(): the pane opening on the layer unwraps it - a face of the cube to each island, as its
+    // edges are sharper than the seam angle - and sends the islands, which a pane holding them is not sent again.
+    const TextureUvPane shown = show_uv_pane(plate.front(), profiles, "texture-uv-islands-pane");
+    CHECK(shown.has_layer);
+    REQUIRE(shown.unwrapped);
+    CHECK_FALSE(shown.stale);
+    CHECK(shown.connect);
+    CHECK(shown.seam_angle == Catch::Approx(30.0));
+    CHECK(shown.islands == 6);
+    CHECK(shown.faces == 12);
+    REQUIRE(shown.geometry);
+    CHECK(shown.uvs.size() == 24 * 2);
+    CHECK(shown.positions.size() == 24 * 3);
+    CHECK(shown.triangles.size() == 12 * 3);
+    CHECK(shown.edges.size() == 6 * 4 * 2);
+    CHECK_FALSE(show_uv_pane(plate.front(), profiles, "texture-uv-islands-again", shown.generation).geometry);
+
+    // Unwrap lays the cube out as a connected net.
+    orca::TextureUvEdit unwrap;
+    unwrap.command = orca::TextureUvCommand::unwrap;
+    uv_command(plate.front(), profiles, "texture-uv-islands-unwrap", unwrap);
+    TextureUvPane net = show_uv_pane(plate.front(), profiles, "texture-uv-islands-net");
+    REQUIRE(net.islands == 6);
+    CHECK(net.geometry);
+    CHECK(std::any_of(net.placement.begin(), net.placement.end(), [](const auto& p) { return p[2] != 0.f || p[3] != 0.f || p[4] != 0.f; }));
+
+    // on_island_edited(): a move goes to the island alone while nothing is joined to it.
+    orca::TextureUvEdit move;
+    move.command = orca::TextureUvCommand::move_islands;
+    move.island = 0;
+    move.selection = {0};
+    move.offset_u = 1.5;
+    move.offset_v = -2.0;
+    uv_command(plate.front(), profiles, "texture-uv-islands-move", move);
+    TextureUvPane moved = show_uv_pane(plate.front(), profiles, "texture-uv-islands-moved", net.generation);
+    CHECK(moved.placement[0][2] == Catch::Approx(net.placement[0][2] + 1.5));
+    CHECK(moved.placement[0][3] == Catch::Approx(net.placement[0][3] - 2.0));
+    CHECK(moved.placement[1][2] == Catch::Approx(net.placement[1][2]));
+
+    // Join: the island unfolds onto its nearest neighbour, and a move then carries both.
+    orca::TextureUvEdit join;
+    join.command = orca::TextureUvCommand::join;
+    join.island = 0;
+    const orca::TextureDisplacementState joined_state = uv_command(plate.front(), profiles, "texture-uv-islands-join", join);
+    CHECK(joined_state.notices.empty());
+    const TextureUvPane joined = show_uv_pane(plate.front(), profiles, "texture-uv-islands-joined", net.generation);
+    int partner = -1;
+    for (int c = 1; c < joined.islands; ++c) {
+        if (joined.groups[std::size_t(c)] == joined.groups[0]) {
+            partner = c;
+        }
+    }
+    REQUIRE(partner > 0);
+    move.offset_u = 1.0;
+    move.offset_v = 1.0;
+    uv_command(plate.front(), profiles, "texture-uv-islands-move-both", move);
+    const TextureUvPane carried = show_uv_pane(plate.front(), profiles, "texture-uv-islands-carried", net.generation);
+    CHECK(carried.placement[0][2] == Catch::Approx(joined.placement[0][2] + 1.0));
+    CHECK(carried.placement[std::size_t(partner)][2] == Catch::Approx(joined.placement[std::size_t(partner)][2] + 1.0));
+
+    // Unjoin: back to its packed place and a group of its own.
+    orca::TextureUvEdit unjoin;
+    unjoin.command = orca::TextureUvCommand::unjoin;
+    unjoin.island = 0;
+    uv_command(plate.front(), profiles, "texture-uv-islands-unjoin", unjoin);
+    const TextureUvPane unjoined = show_uv_pane(plate.front(), profiles, "texture-uv-islands-unjoined", net.generation);
+    CHECK(unjoined.placement[0][2] == 0.f);
+    CHECK(unjoined.placement[0][4] == 0.f);
+    CHECK(unjoined.placement[0][5] == 1.f);
+    CHECK(unjoined.groups[0] == 0);
+
+    // A scale goes to the island alone; Average scale gives every island the mean.
+    orca::TextureUvEdit scale;
+    scale.command = orca::TextureUvCommand::move_islands;
+    scale.island = 1;
+    scale.selection = {1, 2};
+    scale.scale = 2.0;
+    uv_command(plate.front(), profiles, "texture-uv-islands-scale", scale);
+    const TextureUvPane scaled = show_uv_pane(plate.front(), profiles, "texture-uv-islands-scaled", net.generation);
+    CHECK(scaled.placement[1][5] == Catch::Approx(2.0));
+    CHECK(scaled.placement[2][5] == Catch::Approx(1.0));
+    orca::TextureUvEdit average;
+    average.command = orca::TextureUvCommand::average_scale;
+    uv_command(plate.front(), profiles, "texture-uv-islands-average", average);
+    const TextureUvPane averaged = show_uv_pane(plate.front(), profiles, "texture-uv-islands-averaged", net.generation);
+    for (const auto& placement : averaged.placement) {
+        CHECK(placement[5] == Catch::Approx(7.0 / 6.0));
+    }
+
+    // on_uv_vertex_edited(): a moved vertex re-solves the pane with the edit; Clear UV edits drops it.
+    orca::TextureUvEdit vertex;
+    vertex.command = orca::TextureUvCommand::edit_vertices;
+    vertex.vertices = {0};
+    vertex.vertex_uvs = {double(net.uvs[0]) + 5.0, double(net.uvs[1])};
+    uv_command(plate.front(), profiles, "texture-uv-islands-vertex", vertex);
+    const TextureUvPane edited = show_uv_pane(plate.front(), profiles, "texture-uv-islands-edited", net.generation);
+    CHECK(edited.has_uv_edits);
+    REQUIRE(edited.geometry);
+    CHECK(edited.uvs[0] == Catch::Approx(net.uvs[0] + 5.f));
+    orca::TextureUvEdit clear;
+    clear.command = orca::TextureUvCommand::clear_uv_edits;
+    uv_command(plate.front(), profiles, "texture-uv-islands-clear", clear);
+    const TextureUvPane cleared = show_uv_pane(plate.front(), profiles, "texture-uv-islands-cleared", edited.generation);
+    CHECK_FALSE(cleared.has_uv_edits);
+    REQUIRE(cleared.geometry);
+    CHECK(cleared.uvs[0] == Catch::Approx(net.uvs[0]));
+
+    // Fast: the whole cube painted, a uv per corner from the unwrap, each triangle's island; Checker the same mesh.
+    for (const orca::TextureJobKind kind : {orca::TextureJobKind::fast, orca::TextureJobKind::checker}) {
+        orca::TextureJob view;
+        view.kind = kind;
+        view.slot = 0;
+        const orca::TextureDisplacementPreview viewed = orca::preview_texture_displacement(plate.front(), profiles, output_path("texture-uv-islands-view"), nullptr, nullptr, view);
+        INFO(viewed.message);
+        REQUIRE(viewed.status == orca::SceneStatus::success);
+        REQUIRE(viewed.meshes.size() == 1);
+        CHECK(viewed.volumes.front() == 0);
+        TextureFileReader in{read_file(viewed.meshes.front())};
+        REQUIRE(in.data.compare(0, 4, "OTDV") == 0);
+        in.at = 4;
+        REQUIRE(in.get<std::uint32_t>() == 1);
+        for (int i = 0; i < 16; ++i) {
+            in.get<float>();
+        }
+        CHECK(in.get<std::int32_t>() == (kind == orca::TextureJobKind::fast ? 0 : 1));
+        CHECK(in.get<std::int32_t>() == 1);
+        CHECK(in.get<std::int32_t>() == 0);
+        for (int i = 0; i < 6; ++i) {
+            in.get<float>();
+        }
+        CHECK(in.get<float>() == Catch::Approx(1.0));
+        CHECK(in.get<std::int32_t>() == 0);
+        in.get<std::int32_t>();
+        in.get<float>();
+        const std::string height = in.get_string();
+        CHECK(in.get_string().empty());
+        CHECK(fs::exists(height) == (kind == orca::TextureJobKind::fast));
+        const std::vector<float> vertices = in.get_all<float>();
+        CHECK(vertices.size() == 12 * 3 * 8);
+        const std::vector<std::int32_t> charts = in.get_all<std::int32_t>();
+        if (kind == orca::TextureJobKind::fast) {
+            REQUIRE(charts.size() == 12);
+            CHECK(std::all_of(charts.begin(), charts.end(), [](const std::int32_t c) { return c >= 0 && c < 6; }));
+        } else {
+            CHECK(charts.empty());
+        }
+        CHECK(in.at == in.data.size());
+    }
+}
+
+TEST_CASE("Texture displacement's UV editor marks seams on the model and cuts islands", "[Adapter][TextureDisplacement]")
+{
+    require_engine();
+    const orca::ProfileSelection profiles = k2_plus_profiles();
+    std::vector<orca::PlateObject> plate = unwrapped_cube(profiles, "texture-uv-seams");
+    const TextureUvPane shown = show_uv_pane(plate.front(), profiles, "texture-uv-seams-pane");
+    REQUIRE(shown.islands == 6);
+    CHECK_FALSE(shown.has_seams);
+
+    // toggle_seam_at(): a finger near the top face's centre marks its diagonal, the edge nearest to it - level, and
+    // across the 20 mm face both ways; the pane's unwrap goes out of date.
+    const std::vector<double> center = matrix_of(orca::inspect_model({}, profiles, output_path("texture-uv-seams-center.mesh"), {}));
+    orca::TextureUvEdit toggle;
+    toggle.command = orca::TextureUvCommand::toggle_seam;
+    toggle.ray = {center[12] + 0.3, center[13] + 0.1, 100.0, 0.0, 0.0, -1.0};
+    uv_command(plate.front(), profiles, "texture-uv-seams-toggle", toggle);
+    const TextureUvPane marked = show_uv_pane(plate.front(), profiles, "texture-uv-seams-marked", shown.generation);
+    CHECK(marked.has_seams);
+    REQUIRE(marked.seams.size() == 6);
+    CHECK(marked.seams[2] == Catch::Approx(marked.seams[5]));
+    CHECK(std::abs(marked.seams[3] - marked.seams[0]) == Catch::Approx(20.0).margin(0.01));
+    CHECK(std::abs(marked.seams[4] - marked.seams[1]) == Catch::Approx(20.0).margin(0.01));
+    CHECK(marked.stale);
+    // compute_patch_unwrap(): once a seam is marked by hand, the marked seams alone cut - the seam angle drops to
+    // 180 degrees, so the cube's sharp edges no longer do. Cut only along the diagonal, the cube is one closed chart,
+    // which segment_into_charts() halves (split_chart_sides()) until every piece lies flat: three islands.
+    orca::TextureUvEdit unwrap;
+    unwrap.command = orca::TextureUvCommand::unwrap;
+    uv_command(plate.front(), profiles, "texture-uv-seams-unwrap", unwrap);
+    const TextureUvPane split = show_uv_pane(plate.front(), profiles, "texture-uv-seams-split");
+    CHECK_FALSE(split.stale);
+    CHECK(split.islands == 3);
+    // Toggled again, the seam goes, and the next Unwrap cuts by the seam angle again: a face to each island.
+    uv_command(plate.front(), profiles, "texture-uv-seams-untoggle", toggle);
+    CHECK_FALSE(show_uv_pane(plate.front(), profiles, "texture-uv-seams-unmarked", split.generation).has_seams);
+    uv_command(plate.front(), profiles, "texture-uv-seams-unwrap-again", unwrap);
+    CHECK(show_uv_pane(plate.front(), profiles, "texture-uv-seams-faces").islands == 6);
+
+    // mark_seam_path(): a finger near a top corner picks it (its edges drawn); the shortest path to the opposite
+    // corner becomes seams. Clear seams takes them all off.
+    const TextureUvPane anchored =
+        show_uv_pane(plate.front(), profiles, "texture-uv-seams-anchor", split.generation, {center[12] + 9.9, center[13] + 9.9, 100.0, 0.0, 0.0, -1.0});
+    REQUIRE(anchored.picked >= 0);
+    CHECK_FALSE(anchored.ring.empty());
+    orca::TextureUvEdit path;
+    path.command = orca::TextureUvCommand::seam_path;
+    path.anchor = anchored.picked;
+    path.ray = {center[12] - 9.9, center[13] - 9.9, 100.0, 0.0, 0.0, -1.0};
+    uv_command(plate.front(), profiles, "texture-uv-seams-path", path);
+    CHECK(show_uv_pane(plate.front(), profiles, "texture-uv-seams-pathed", split.generation).has_seams);
+    orca::TextureUvEdit clear;
+    clear.command = orca::TextureUvCommand::clear_seams;
+    uv_command(plate.front(), profiles, "texture-uv-seams-clear", clear);
+    CHECK_FALSE(show_uv_pane(plate.front(), profiles, "texture-uv-seams-cleared", split.generation).has_seams);
+
+    // cut_island(): the selected island's edges across its middle become seams; without one, Cut says why.
+    orca::TextureUvEdit cut;
+    cut.command = orca::TextureUvCommand::cut;
+    cut.island = 0;
+    uv_command(plate.front(), profiles, "texture-uv-seams-cut", cut);
+    CHECK(show_uv_pane(plate.front(), profiles, "texture-uv-seams-cut-pane", split.generation).has_seams);
+    cut.island = -1;
+    CHECK(uv_command(plate.front(), profiles, "texture-uv-seams-no-island", cut).notices.size() == 1);
+
+    // The seam angle and Connect islands are the layer's.
+    orca::TextureUvEdit angle;
+    angle.command = orca::TextureUvCommand::seam_angle;
+    angle.value = 100.0;
+    uv_command(plate.front(), profiles, "texture-uv-seams-angle", angle);
+    orca::TextureUvEdit connect;
+    connect.command = orca::TextureUvCommand::connect_islands;
+    connect.value = 0.0;
+    uv_command(plate.front(), profiles, "texture-uv-seams-connect", connect);
+    const TextureUvPane layer = show_uv_pane(plate.front(), profiles, "texture-uv-seams-set", split.generation);
+    CHECK(layer.seam_angle == Catch::Approx(90.0));
+    CHECK_FALSE(layer.connect);
+}
+
 // An IDEX printer of the Vivedino profiles: the modes its plates take
 // (imex_plate_mode_choices()), the zones a mode lays on the plate
 // (PartPlate::calc_imex_zones()), the placement check that refuses a slice

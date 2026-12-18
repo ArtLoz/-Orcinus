@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -798,6 +799,22 @@ internal fun PrepareRoute(
             toggleAdjustPlacement = viewModel::toggleTextureAdjust,
             adjustPlacement = viewModel::adjustTexture,
             endStroke = viewModel::endTextureStroke,
+            setView = viewModel::setTextureView,
+            openUvEditor = viewModel::openTextureUvEditor,
+            uv = TextureUvActions(
+                close = viewModel::closeTextureUvEditor,
+                expand = viewModel::expandTextureUvEditor,
+                command = viewModel::textureUvCommand,
+                setBackground = viewModel::setTextureUvBackground,
+                setSelectMode = viewModel::setTextureUvSelectMode,
+                setMarkSeams = viewModel::setTextureUvMarkSeams,
+                setSeamPath = viewModel::setTextureUvSeamPath,
+                toggleSnap = viewModel::toggleTextureUvSnap,
+                select = viewModel::selectTextureIslands,
+                drag = viewModel::dragTextureIslands,
+                editVertices = viewModel::editTextureUvVertices,
+                pickTexture = { state.painting?.texture?.activeSlot?.let(viewModel::pickTexture) },
+            ),
         ),
         brimEarsActions = BrimEarsActions(
             toggle = viewModel::toggleBrimEars,
@@ -1108,6 +1125,7 @@ internal fun PrepareScreen(
                 onPaintEnd = textureActions.endStroke,
                 textureAdjust = state.textureAdjust,
                 onTextureAdjust = textureActions.adjustPlacement,
+                textureView = state.textureView,
                 cut = state.cut?.let { mode ->
                     mode.plane?.let { plane ->
                         CutView(
@@ -1494,6 +1512,19 @@ internal fun PrepareScreen(
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)),
         ) {
+            // The texture tool's UV editor (Plater's "uv_editor" pane): over the lower part of the view, or all of it,
+            // while it is open on a layer mapped with Unwrap; the tool's window gives it the room meanwhile.
+            state.painting?.texture?.takeIf { it.uvEditor != null && it.unwrapLayer }?.let { texture ->
+                TextureUvEditorPane(
+                    texture,
+                    textureActions.uv,
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .zIndex(2f)
+                        .fillMaxWidth()
+                        .fillMaxHeight(if (texture.uvEditor?.expanded == true) 1f else UV_EDITOR_HEIGHT),
+                )
+            }
             // OrcaSlicer's 3D navigator and canvas toolbar (the View menu and the zoom button) of its
             // bottom-left corner; a phone keeps them in the top right corner under the toolbar, as
             // mobile CAD apps place their view cube, clear of the plates, Undo and the slice button.
@@ -1658,7 +1689,9 @@ internal fun PrepareScreen(
                         state.painting?.kind == PaintKind.SEAM -> SeamPaintingPanel(state.painting, paintingActions)
                         state.painting?.kind == PaintKind.FUZZY_SKIN -> FuzzySkinPaintingPanel(state.painting, paintingActions)
                         state.painting?.kind == PaintKind.TEXTURE_DISPLACEMENT ->
-                            TextureDisplacementPanel(state.painting, textureActions, paintingActions, camera = viewCamera::matrices)
+                            if (state.painting.texture?.let { it.uvEditor != null && it.unwrapLayer } != true) {
+                                TextureDisplacementPanel(state.painting, textureActions, paintingActions, camera = viewCamera::matrices)
+                            }
                         state.text != null -> TextPanel(state.text, textFamilies, textActions, canvas.imperialUnits, eye = viewCamera::eye, modifiersOffered = state.modifiersOffered)
                         state.svg != null -> SvgPanel(state.svg, svgActions, canvas.imperialUnits, eye = viewCamera::eye, modifiersOffered = state.modifiersOffered)
                         state.measure?.assembly != null ->
@@ -3254,6 +3287,9 @@ internal fun PaintingPanelFrame(title: String, done: String, onDone: () -> Unit,
 
 /** How much of the screen's height a tool's window takes at most before it scrolls. */
 private const val TOOL_WINDOW_HEIGHT = 0.6f
+
+/** How much of the view the texture tool's UV editor takes below the model until it is expanded. */
+private const val UV_EDITOR_HEIGHT = 0.55f
 
 /** A painting tool's choices, the chosen one filled, wrapping onto more rows as the window needs. */
 @OptIn(ExperimentalLayoutApi::class)

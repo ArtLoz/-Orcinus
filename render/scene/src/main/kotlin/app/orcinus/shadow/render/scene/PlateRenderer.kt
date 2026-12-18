@@ -352,6 +352,8 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
     private var layerBar: Pair<FloatArray, GlVertexArray>? = null
     /** GLVolume::m_sinking_contours of the volumes by copy and mesh. */
     private val sinkingContours = HashMap<Pair<Int, String>, SinkingContour>()
+    /** GLGizmoTextureDisplacement's views of the part it textures, its selected islands and its seams. */
+    private val textureViews = TextureViewRenderer(assets)
 
     /**
      * A volume's sinking contour as it was made from [mesh] ([band] null when
@@ -407,6 +409,12 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
         this.frame = frame
     }
 
+    /** The texture tool's view of the part it textures, and the view's file as it was read. */
+    fun setTextureView(view: TextureView?, loaded: LoadedTextureView?) {
+        textureViews.view = view
+        textureViews.loaded = loaded
+    }
+
     fun setPlates(plates: ScenePlates) {
         this.plates = plates
     }
@@ -443,6 +451,7 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
         layerTextureOf = null
         layerBar = null
         sinkingContours.clear()
+        textureViews.onContextCreated()
         val samples = IntArray(2)
         GLES30.glGetIntegerv(GLES30.GL_SAMPLES, samples, 0)
         GLES30.glGetIntegerv(GLES30.GL_MAX_SAMPLES, samples, 1)
@@ -749,7 +758,11 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
             drawFace(programs.flat, GizmoFace(section, ASSEMBLY_SECTION_COLOR))
             GLES30.glDisable(GLES30.GL_DEPTH_TEST)
         }
+        // GLGizmoTextureDisplacement::render_painter_gizmo(): the shaded view or the checker, the islands
+        // selected in the UV editor, then the wireframe, then the seams.
+        textureViews.renderSurface(frame, objects, programs.flat)
         renderWireframes(programs.flat, frame)
+        textureViews.renderSeams(frame, objects, programs.flat, ::lineWidth)
         renderSelection(programs.flat, frame)
         frame.clearance?.let { renderClearance(programs.flat, it, frame) }
         // _render_selection_sidebar_hints(): before the gizmos, which may clear the depth.
@@ -1598,7 +1611,8 @@ internal class PlateRenderer(private val assets: AssetManager) : GLSurfaceView.R
         // GLVolumeCollection::render(): the sinking contours of the volumes not moved, in the scene's depth;
         // those of the moved ones over everything once the volumes are drawn.
         val layerEditing = frame.layerEditing
-        val shown = if (layerEditing == null) objects else objects.filterNot(layerEditing::draws)
+        // The texture tool's shaded view stands in for its part, and its views hide the paint on it.
+        val shown = (if (layerEditing == null) objects else objects.filterNot(layerEditing::draws)).filterNot(textureViews::hides)
         val (forcedContours, contours) = shown.filter { frame.sinkingContours && drawsSinkingContour(it) }
             .partition { frame.forceSinkingContours && frame.selects(it) }
         programs?.let { renderSinkingContours(it.flat, frame, contours, over = false) }

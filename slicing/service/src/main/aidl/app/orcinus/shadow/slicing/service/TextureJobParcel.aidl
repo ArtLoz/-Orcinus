@@ -5,8 +5,9 @@ import app.orcinus.shadow.slicing.service.TextureStackOptionsParcel;
 
 /**
  * TextureJob flattened: kind is "BAKE", "REMESH", "SUBDIVIDE",
- * "SUBDIVIDE_ADAPTIVE", "SMOOTH" or "ADJUST_IMAGE", with the values that job
- * has; adjust is the image adjustment's five values.
+ * "SUBDIVIDE_ADAPTIVE", "SMOOTH", "ADJUST_IMAGE", "FAST", "CHECKER",
+ * "DISTORTION" or "UV_EDITOR", with the values that job has; adjust is the
+ * image adjustment's five values, uvRay a finger's origin and direction.
  */
 parcelable TextureJobParcel {
     String kind;
@@ -29,4 +30,11 @@ parcelable TextureJobParcel {
     boolean hasQuality;
     double refineMm;
     int budgetK = -1;
+    /** The layer a view or the UV editor shows, and the UV editor's pane, unwrap, finger and seam path start. */
+    int slot = -1;
+    boolean uvPane;
+    long uvGeneration;
+    @nullable double[] uvRay;
+    int uvInstance;
+    int uvAnchor = -1;
 }

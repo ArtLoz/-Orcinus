@@ -77,7 +77,10 @@ import app.orcinus.shadow.core.model.TextureJob
 import app.orcinus.shadow.core.model.TextureLayerState
 import app.orcinus.shadow.core.model.TextureLibraryEntry
 import app.orcinus.shadow.core.model.TexturePreviewColor
+import app.orcinus.shadow.core.model.TextureProjection
 import app.orcinus.shadow.core.model.TextureStackOptions
+import app.orcinus.shadow.core.model.TextureTileMethod
+import app.orcinus.shadow.core.model.TextureViewKind
 import app.orcinus.shadow.core.model.Transform3
 import app.orcinus.shadow.core.model.Vector3
 import app.orcinus.shadow.core.model.VolumeDescription
@@ -134,6 +137,9 @@ import app.orcinus.shadow.render.scene.PlateClearance
 import app.orcinus.shadow.render.scene.PlateExclusion
 import app.orcinus.shadow.render.scene.PlateGizmo
 import app.orcinus.shadow.render.scene.TextureAdjustView
+import app.orcinus.shadow.render.scene.TextureUvFile
+import app.orcinus.shadow.render.scene.TextureUvGeometry
+import app.orcinus.shadow.render.scene.TextureView
 import app.orcinus.shadow.render.scene.VolumeScaleFrame
 import app.orcinus.shadow.render.scene.WIPE_TOWER_INDEX
 import kotlin.math.abs
@@ -289,6 +295,8 @@ data class PrepareUiState(
     val wireframes: Set<ScenePath> = emptySet(),
     /** The texture tool's "Adjust placement" handle while it is on. */
     val textureAdjust: TextureAdjustView? = null,
+    /** The texture tool's Fast, Checker or Distortion view, its UV editor's islands and its seams on the model. */
+    val textureView: TextureView? = null,
     /** The canvas's "Overhangs": slope.normal_z, which the support settings give; null until the engine answered. */
     val overhangNormalZ: Float? = null,
     /** The copies of the current plate, by their index among [sceneCopies], which the canvas's labels name. */
@@ -683,6 +691,10 @@ data class PaintingMode(
  * [adjustNeedsPaint] that it was asked for on a layer with nothing painted.
  * [colors] to [maxMixes] are the colour card's; [ownerVolume] and
  * [handleHalf] where the handle of "Adjust placement" lies and its size.
+ * [shadedView] is the View row's "Fast", "Checker" or "Distortion" in place
+ * of "Normal", drawn from the engine's [viewFile]; [uvEditor] the UV
+ * editor's pane while it shows, and [uvSeams] the active layer's seams on
+ * the model. [islandSwitched] and [keepNormal] are IslandViewFollow's.
  */
 data class TextureToolMode(
     val layers: List<TextureLayerState> = emptyList(),
@@ -719,12 +731,78 @@ data class TextureToolMode(
     val maxMixes: Int = 1,
     val ownerVolume: Int = 0,
     val handleHalf: Double = 1.0,
+    val shadedView: TextureViewKind? = null,
+    val viewFile: ScenePath? = null,
+    val uvEditor: TextureUvEditorMode? = null,
+    val uvSeams: FloatArray? = null,
+    /** Where the first model part's own coordinates, which the seams and the islands are in, lie in the frame its volume is drawn in. */
+    val uvInObject: FloatArray? = null,
+    val islandSwitched: Boolean = false,
+    val keepNormal: Boolean = false,
+    /** The islands of the active layer's unwrap the UV editor last made, -1 while there is none ("Not unwrapped yet"). */
+    val uvIslands: Int = -1,
 ) {
     val active: TextureLayerState? get() = layers.firstOrNull { it.settings.slot == activeSlot }
+
+    /** The active layer is mapped with Unwrap (LSCM), which the UV editor, Checker and Distortion work on. */
+    val unwrapLayer: Boolean get() = active?.settings?.projection == TextureProjection.LSCM
+
+    /** island_highlight_selection(): the UV editor shows islands selected on an Unwrap layer, which the model shows too. */
+    val islandsHighlighted: Boolean get() = unwrapLayer && uvEditor?.let { it.selection.isNotEmpty() && it.geometry != null } == true
+
+    /** rebuild_preview() on a stroke's end: a view or the UV editor follows the paint; a finger marking seams painted none. */
+    val followsStrokes: Boolean get() = !(uvEditor?.markSeams == true && unwrapLayer) && (normalView || shadedView != null || (uvEditor != null && unwrapLayer))
 
     /** any_part_painted(): Bake has something to bake. */
     val painted: Boolean get() = layers.any(TextureLayerState::painted)
 }
+
+/**
+ * The UV editor's pane (UVEditorPanel and its UVEditorCanvas) while it
+ * shows: the engine's last word on it ([pane], push_uv_pane_state() and the
+ * islands' placement), the unwrap's islands it holds ([geometry], kept while
+ * the engine sends none anew), the height map under them ([background]);
+ * the selection mode ([selectMode] 0 island, 1 vertex, 2 edge), the
+ * selected islands with the one picked last ([primary], selected_island())
+ * among them, Snap, "Mark seams" and "Path" with the path's start vertex
+ * ([anchor]) and its edges ([ring]); whether the pane fills the screen
+ * ([expanded]); the selected islands on the model ([highlight], triangles
+ * in the first model part's coordinates); and an island gesture before it
+ * is kept ([drag]).
+ */
+data class TextureUvEditorMode(
+    val pane: TextureUvFile? = null,
+    val geometry: TextureUvGeometry? = null,
+    val background: ScenePath? = null,
+    val selectMode: Int = 0,
+    val selection: List<Int> = emptyList(),
+    val primary: Int = -1,
+    val snap: Boolean = false,
+    val markSeams: Boolean = false,
+    val seamPath: Boolean = false,
+    val anchor: Int = -1,
+    val ring: FloatArray? = null,
+    val expanded: Boolean = false,
+    val highlight: FloatArray? = null,
+    val drag: TextureUvDrag? = null,
+) {
+    /** UVEditorCanvas::has_islands() */
+    val hasIslands: Boolean get() = pane?.unwrapped == true && geometry != null && (pane.islandCount > 0)
+}
+
+/**
+ * An island gesture in the UV editor (on_island_edited()), on the [island]
+ * picked with the [selection]: so far moved by [offsetU] and [offsetV]
+ * (unwrap millimetres), turned by [rotation] degrees and scaled by [scale].
+ */
+data class TextureUvDrag(
+    val island: Int,
+    val selection: List<Int>,
+    val offsetU: Double = 0.0,
+    val offsetV: Double = 0.0,
+    val rotation: Double = 0.0,
+    val scale: Double = 1.0,
+)
 
 /**
  * Pro mode's mesh preparation as the panel holds it (GLGizmoTextureDisplacement's
@@ -1467,7 +1545,7 @@ internal fun PlateState.toPrepareUiState(view: PrepareViewState): PrepareUiState
         plate = plate,
         importing = importing && loadProgress == null,
         // GLGizmoSimplify::init_model(): the decimated mesh is drawn in the volume's place.
-        sceneObjects = (view.simplify?.let { mode -> objects.withSimplified(mode, selectedInstance) } ?: objects).withTexturePreview(view.painting),
+        sceneObjects = (view.simplify?.let { mode -> objects.withSimplified(mode, selectedInstance) } ?: objects).withTexturePreview(view.painting).withTextureView(view.painting),
         sceneCopies = copies,
         selectedObject = selectedObject,
         selectedObjects = selectedIndexes,
@@ -1535,6 +1613,7 @@ internal fun PlateState.toPrepareUiState(view: PrepareViewState): PrepareUiState
             view.painting?.texture?.subdivision?.mesh?.let { setOf(it) }.orEmpty() +
             textureWireframe(view.painting),
         textureAdjust = textureAdjustView(view.painting, copies.getOrNull(selectedObject ?: -1)),
+        textureView = textureViewOf(view.painting),
         overhangNormalZ = overhangNormalZ,
         currentPlateCopies = copies.indices.filterTo(mutableSetOf()) { plateOf(copies[it].instance) == currentPlate },
         printSequence = validation?.sequence.orEmpty(),
@@ -1834,6 +1913,72 @@ private fun PlateState.textureAdjustView(painting: PaintingMode?, copy: SceneCop
         offsetV = settings.offsetV,
         aspect = layer.aspect,
     )
+}
+
+/**
+ * GLGizmoTextureDisplacement's drawings on its first model part
+ * (render_painter_gizmo()): the View row's Fast, Checker or Distortion from
+ * the engine's file, with the active layer as its controls show it; the
+ * islands selected in the UV editor, with an island gesture in the pane
+ * moving their texture in the fast view; and the seams of an Unwrap layer
+ * with the start of a seam path, over everything while they are being
+ * marked or "Wireframe" is on.
+ */
+private fun PlateState.textureViewOf(painting: PaintingMode?): TextureView? {
+    val texture = painting?.texture ?: return null
+    val owner = objects.firstOrNull { it.mesh == painting.mesh } ?: return null
+    val keys = if (texture.ownerVolume == 0) {
+        owner.instances.map { it.inspection.mesh.value }.toSet()
+    } else {
+        owner.parts.getOrNull(texture.ownerVolume - 1)?.mesh?.value?.let(::setOf) ?: return null
+    }
+    val settings = texture.active?.settings ?: return null
+    val editor = texture.uvEditor?.takeIf { texture.unwrapLayer }
+    val drag = editor?.drag
+    val pane = editor?.pane
+    val dragged = if (drag != null && pane != null) textureUvMoveSet(pane, drag.island, drag.selection, drag.rotation == 0.0 && drag.scale == 1.0) else emptySet()
+    return TextureView(
+        volumeKeys = keys,
+        view = texture.viewFile.takeIf { texture.shadedView != null },
+        depth = settings.depth,
+        tileSize = settings.tileSize,
+        rotation = settings.rotation,
+        offsetU = settings.offsetU,
+        offsetV = settings.offsetV,
+        invert = settings.invert,
+        midlevel = settings.midlevel,
+        tile = settings.tile,
+        mirroredRepeat = settings.tileMethod == TextureTileMethod.MIRRORED_REPEAT,
+        inObject = texture.uvInObject,
+        seams = texture.uvSeams.takeIf { texture.unwrapLayer },
+        ring = editor?.ring?.takeIf { editor.markSeams && editor.seamPath },
+        seamsOnTop = texture.wireframe || editor?.markSeams == true,
+        islands = editor?.highlight,
+        // The fast view moves the dragged island's relief with it (island_delta); only its own triangles move
+        // while it turns or scales, the selection with it while it moves.
+        draggedIslands = if (texture.shadedView == TextureViewKind.FAST) dragged else emptySet(),
+        islandDelta = if (drag != null && pane != null) textureUvDragDelta(pane, settings, drag) else null,
+    )
+}
+
+/**
+ * render_painter_gizmo()'s show_paint_overlay: the Fast view shows the paint
+ * of its own layer in its relief, Checker and Distortion show no paint on
+ * the part at all.
+ */
+private fun List<PlateObject>.withTextureView(painting: PaintingMode?): List<PlateObject> {
+    val texture = painting?.texture ?: return this
+    val kind = texture.shadedView?.takeIf { texture.viewFile != null } ?: return this
+    return map { plateObject ->
+        if (plateObject.mesh != painting.mesh) return@map plateObject
+        val kept = plateObject.paintedMeshes.filter { mesh ->
+            when (kind) {
+                TextureViewKind.FAST -> mesh.kind != PaintKind.TEXTURE_DISPLACEMENT
+                else -> mesh.volume != texture.ownerVolume
+            }
+        }
+        if (kept.size == plateObject.paintedMeshes.size) plateObject else plateObject.withPainted(plateObject.painted, kept)
+    }
 }
 
 /** [a] after [b], both column-major. */

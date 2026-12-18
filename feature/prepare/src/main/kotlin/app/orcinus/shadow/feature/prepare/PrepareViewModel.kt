@@ -92,6 +92,8 @@ import app.orcinus.shadow.core.model.TextureLayerEdit
 import app.orcinus.shadow.core.model.TextureLayerSettings
 import app.orcinus.shadow.core.model.TextureProjection
 import app.orcinus.shadow.core.model.TextureStackOptions
+import app.orcinus.shadow.core.model.TextureUvCommand
+import app.orcinus.shadow.core.model.TextureViewKind
 import app.orcinus.shadow.core.model.Transform3
 import app.orcinus.shadow.core.model.Vector3
 import app.orcinus.shadow.core.model.VolumeDescriptionOutcome
@@ -222,12 +224,15 @@ import app.orcinus.shadow.render.scene.ObjectTransforms
 import app.orcinus.shadow.render.scene.PlateGizmo
 import app.orcinus.shadow.render.scene.SurfaceHit
 import app.orcinus.shadow.render.scene.TextureAdjustTouch
+import app.orcinus.shadow.render.scene.TextureUvFile
+import app.orcinus.shadow.render.scene.TextureUvGeometry
 import app.orcinus.shadow.render.scene.WIPE_TOWER_INDEX
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -249,6 +254,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 class PrepareViewModel(
@@ -1867,10 +1873,15 @@ class PrepareViewModel(
         // The gap fill paints no strokes.
         if (mode.tool == PaintTool.GAP_FILL) return
         // The texture tool paints its active layer's mask, while nothing else has the painting closed;
-        // a stroke puts the "Normal" view away, as it no longer shows the paint.
+        // a stroke puts the "Normal" view and the Fast, Checker or Distortion view away, as they no longer show
+        // the paint. While the UV editor marks seams (on_mouse_seam()), a finger marks one instead.
         mode.texture?.let { texture ->
+            if (texture.uvEditor?.markSeams == true && texture.unwrapLayer) {
+                if (starts) rays.firstOrNull()?.let(::markTextureSeam)
+                return
+            }
             if (texture.busy || texture.active == null || texture.adjustPlacement) return
-            if (texture.preview != null) updateTexture { it.copy(preview = null, previewColors = emptyList()) }
+            if (texture.preview != null || texture.viewFile != null) updateTexture { it.copy(preview = null, previewColors = emptyList(), viewFile = null) }
         }
         val touch = rays.firstOrNull() ?: return
         if (starts) {
@@ -2003,6 +2014,8 @@ class PrepareViewModel(
             }
             is TextureDisplacementOutcome.Failure -> textureFailed(outcome.message)
         }
+        // An Unwrap layer shows its seams on the model from the start (render_seam_overlay()).
+        refreshTextureUv(mesh)
         reopenTexturePainting(mesh, placement)
     }
 
@@ -2064,7 +2077,8 @@ class PrepareViewModel(
         when (val outcome = tool.edit(mesh, edit, record)) {
             is TextureDisplacementOutcome.Success -> {
                 showTexture(outcome.state, active(outcome.state))
-                if (refresh) buildTextureNormalView(mesh)
+                // update_uv_editor() follows every edit: the pane its layer, the seams their layer.
+                if (refresh) buildTextureViews(mesh) else refreshTextureUv(mesh)
             }
             is TextureDisplacementOutcome.Failure -> textureFailed(outcome.message)
         }
@@ -2131,6 +2145,9 @@ class PrepareViewModel(
         }
         withTexturePaintingClosed { mesh ->
             storeTexturePanel(mesh)
+            // The Fast, Checker and Distortion views and the UV editor show the active layer.
+            buildTextureShadedView(mesh)
+            refreshTextureUv(mesh)
             null
         }
     }
@@ -2205,8 +2222,10 @@ class PrepareViewModel(
     fun toggleTexturePreview() {
         val open = textureOpen() ?: return
         if (open.texture?.normalView == true) return updateTexture { it.copy(normalView = false, preview = null, previewColors = emptyList()) }
-        // The subdivision's preview and the Normal view stand in for the same part: one at a time.
-        updateTexture { it.copy(normalView = true, subdivision = null) }
+        // The subdivision's preview and the Normal view stand in for the same part: one at a time; so do the
+        // Fast, Checker and Distortion views. IslandViewFollow::picked(): Normal picked while islands are
+        // highlighted stays.
+        updateTexture { it.copy(normalView = true, subdivision = null, shadedView = null, viewFile = null, islandSwitched = false, keepNormal = it.islandsHighlighted) }
         showTextureNormalView()
     }
 
@@ -2289,11 +2308,11 @@ class PrepareViewModel(
      * anew from the stroke (rebuild_preview() on a stroke's end).
      */
     fun endTextureStroke() {
-        if (textureOpen()?.texture?.normalView != true) return
+        if (textureOpen()?.texture?.followsStrokes != true) return
         val stroke = strokeJob
         viewModelScope.launch {
             stroke?.join()
-            if (textureOpen()?.texture?.normalView == true) showTextureNormalView()
+            if (textureOpen()?.texture?.followsStrokes == true) showTextureViews()
         }
     }
 
@@ -2305,6 +2324,337 @@ class PrepareViewModel(
 
     /** The View row's "Wireframe": the edges over the mesh on screen, whatever the view (refresh_wireframe()). */
     fun toggleTextureWireframe() = updateTexture { it.copy(wireframe = !it.wireframe) }
+
+    /** m_preview_generation of the Fast, Checker and Distortion views. */
+    private var textureShadedGeneration = 0L
+
+    /**
+     * The View row's "Fast", "Checker" or "Distortion" (apply_view_mode()),
+     * or picked again, put away: they stand in for the "Normal" view and the
+     * subdivision's preview. Checker and Distortion draw the unwrap, so they
+     * take a layer mapped with Unwrap and open the UV editor.
+     */
+    fun setTextureView(kind: TextureViewKind) {
+        val texture = textureOpen()?.texture ?: return
+        if (kind != TextureViewKind.FAST && !texture.unwrapLayer) return
+        val next = kind.takeIf { texture.shadedView != kind }
+        val opens = next != null && next != TextureViewKind.FAST
+        updateTexture { mode ->
+            mode.copy(
+                shadedView = next,
+                viewFile = null,
+                normalView = if (next != null) false else mode.normalView,
+                preview = if (next != null) null else mode.preview,
+                previewColors = if (next != null) emptyList() else mode.previewColors,
+                subdivision = if (next != null) null else mode.subdivision,
+                uvEditor = if (opens) mode.uvEditor ?: TextureUvEditorMode() else mode.uvEditor,
+                // IslandViewFollow::picked(): the user's view is theirs.
+                islandSwitched = false,
+                keepNormal = false,
+            )
+        }
+        showTextureViews()
+    }
+
+    /** rebuild_preview(): every view the tool shows built anew, with the painting's strokes kept with the object first. */
+    private fun showTextureViews() = withTexturePaintingClosed { mesh ->
+        buildTextureViews(mesh)
+        null
+    }
+
+    /** rebuild_preview(): the "Normal" view, the Fast, Checker or Distortion view, and the UV editor with the seams. */
+    private suspend fun buildTextureViews(mesh: ScenePath) {
+        // Either view of the unwrap over a layer that stopped being one shows nothing at all: back to none.
+        textureOpen()?.texture?.let { texture ->
+            if (texture.shadedView != null && texture.shadedView != TextureViewKind.FAST && !texture.unwrapLayer) {
+                updateTexture { it.copy(shadedView = null, viewFile = null) }
+            }
+        }
+        buildTextureNormalView(mesh)
+        buildTextureShadedView(mesh)
+        refreshTextureUv(mesh)
+    }
+
+    /**
+     * rebuild_shaded_preview_mesh() and rebuild_uvcheck_mesh(): the engine's
+     * file of the Fast, Checker or Distortion view of the active layer; none
+     * while nothing is painted with it, and the part shows as it is.
+     */
+    private suspend fun buildTextureShadedView(mesh: ScenePath) {
+        val tool = textureDisplacement ?: return
+        val texture = textureOpen()?.texture ?: return
+        val kind = texture.shadedView ?: return
+        val slot = texture.active?.settings?.slot ?: return updateTexture { it.copy(viewFile = null) }
+        val generation = ++textureShadedGeneration
+        when (val outcome = tool.preview(mesh, job = TextureJob.View(kind, slot))) {
+            is TextureDisplacementPreviewOutcome.Success -> updateTexture {
+                if (generation != textureShadedGeneration || it.shadedView != kind) it else it.copy(viewFile = outcome.meshes.firstOrNull())
+            }
+            TextureDisplacementPreviewOutcome.Cancelled -> Unit
+            is TextureDisplacementPreviewOutcome.Failure -> textureFailed(outcome.message)
+        }
+    }
+
+    /**
+     * update_uv_editor() and push_uv_pane_state(): the pane of the active
+     * layer while it is open - its islands, their placement and the height
+     * map under them - and the layer's seams on the model while it is mapped
+     * with Unwrap. A finger's [pick] finds the mesh vertex under it, which
+     * this answers (-1 for none). The highlight follows the selection, which
+     * a new unwrap of other islands drops (set_islands()).
+     */
+    private suspend fun refreshTextureUv(mesh: ScenePath, pick: PaintRay? = null): Int {
+        val tool = textureDisplacement ?: return -1
+        val texture = textureOpen()?.texture ?: return -1
+        val editor = texture.uvEditor
+        if (!texture.unwrapLayer) {
+            updateTexture { it.copy(uvSeams = null, uvIslands = -1) }
+            return -1
+        }
+        val slot = texture.active?.settings?.slot ?: return -1
+        val held = editor?.takeIf { it.geometry != null }?.pane?.generation ?: 0L
+        val job = TextureJob.UvEditor(slot, pane = editor != null, generation = held, pick = pick, instance = textureInstance(), anchor = editor?.anchor ?: -1)
+        val outcome = tool.preview(mesh, job = job)
+        if (outcome is TextureDisplacementPreviewOutcome.Failure) textureFailed(outcome.message)
+        val success = outcome as? TextureDisplacementPreviewOutcome.Success ?: return -1
+        val path = success.meshes.firstOrNull() ?: return -1
+        val file = withContext(Dispatchers.IO) { runCatching { TextureUvFile.read(File(path.value)) }.getOrNull() } ?: return -1
+        updateTexture { mode ->
+            mode.copy(
+                uvSeams = file.seams.takeIf { file.hasLayer && it.isNotEmpty() },
+                uvInObject = file.inObject,
+                uvIslands = if (file.unwrapped) file.islandCount else -1,
+                uvEditor = mode.uvEditor?.withPane(file, success.image),
+            )
+        }
+        followTextureIslands(mesh)
+        return file.picked
+    }
+
+    /** set_islands() and set_pane_state(): the pane takes the engine's file, keeping the islands it holds while none come anew. */
+    private fun TextureUvEditorMode.withPane(file: TextureUvFile, image: ScenePath?): TextureUvEditorMode {
+        val islands = when {
+            !file.unwrapped -> null
+            file.geometry != null -> file.geometry
+            pane?.generation == file.generation -> geometry
+            else -> null
+        }
+        // Re-uploads that keep the island and vertex counts keep the selection; another structure renumbers the islands.
+        val held = geometry
+        val same = held != null && islands != null && held.vertexCount == islands.vertexCount && pane?.islandCount == file.islandCount
+        val picked = primary.takeIf { it < file.islandCount } ?: -1
+        val kept = if (same) selection.filter { it < file.islandCount } else listOfNotNull(picked.takeIf { it >= 0 })
+        return copy(
+            pane = file,
+            geometry = islands,
+            background = image ?: background,
+            selection = kept,
+            primary = picked,
+            ring = file.ring.takeIf { it.isNotEmpty() },
+            highlight = islandHighlight(islands, kept),
+            drag = null,
+        )
+    }
+
+    /** rebuild_island_overlay(): the selected islands' triangles where they lie on the part, nine floats each. */
+    private fun islandHighlight(geometry: TextureUvGeometry?, selection: List<Int>): FloatArray? {
+        if (geometry == null || selection.isEmpty()) return null
+        val chosen = selection.toSet()
+        val triangles = geometry.triangles
+        val count = (0 until triangles.size / 3).count { geometry.islands.getOrElse(triangles[it * 3]) { -1 } in chosen }
+        if (count == 0) return null
+        val out = FloatArray(count * 9)
+        var at = 0
+        for (t in 0 until triangles.size / 3) {
+            if (geometry.islands.getOrElse(triangles[t * 3]) { -1 } !in chosen) continue
+            for (k in 0 until 3) {
+                val v = triangles[t * 3 + k]
+                for (axis in 0 until 3) out[at++] = geometry.positions[v * 3 + axis]
+            }
+        }
+        return out
+    }
+
+    /**
+     * follow_island_highlight(): the highlight lies on the undisplaced
+     * surface, so the "Normal" view gives way to Fast while islands are
+     * selected, and comes back once none are - unless the user picked Normal
+     * meanwhile. [mesh] is given while the painting is closed already.
+     */
+    private suspend fun followTextureIslands(mesh: ScenePath?) {
+        val texture = textureOpen()?.texture ?: return
+        if (!texture.islandsHighlighted) {
+            val restore = texture.islandSwitched && texture.shadedView == TextureViewKind.FAST
+            if (texture.islandSwitched || texture.keepNormal) updateTexture { it.copy(islandSwitched = false, keepNormal = false) }
+            if (!restore) return
+            updateTexture { it.copy(shadedView = null, viewFile = null, normalView = true) }
+        } else {
+            if (!texture.normalView || texture.shadedView != null || texture.keepNormal) return
+            updateTexture { it.copy(islandSwitched = true, shadedView = TextureViewKind.FAST, normalView = false, preview = null, previewColors = emptyList()) }
+        }
+        if (mesh != null) {
+            buildTextureNormalView(mesh)
+            buildTextureShadedView(mesh)
+        } else {
+            withTexturePaintingClosed { closed ->
+                buildTextureNormalView(closed)
+                buildTextureShadedView(closed)
+                null
+            }
+        }
+    }
+
+    /** "Open UV editor" (m_show_uv_editor): the pane over the view, the unwrap made at once when there is paint. */
+    fun openTextureUvEditor() {
+        if (textureOpen()?.texture == null) return
+        updateTexture { it.copy(uvEditor = it.uvEditor ?: TextureUvEditorMode()) }
+        withTexturePaintingClosed { mesh ->
+            refreshTextureUv(mesh)
+            null
+        }
+    }
+
+    /** The pane's close button (Command::PaneClosed): seams are no longer marked, and the highlight goes. */
+    fun closeTextureUvEditor() {
+        updateTexture { it.copy(uvEditor = null) }
+        viewModelScope.launch { followTextureIslands(null) }
+    }
+
+    /** The pane over the lower part of the view, or over all of it. */
+    fun expandTextureUvEditor() = updateTexture { mode -> mode.copy(uvEditor = mode.uvEditor?.let { it.copy(expanded = !it.expanded) }) }
+
+    /** Command::SetSelectMode */
+    fun setTextureUvSelectMode(mode: Int) = updateTexture { texture -> texture.copy(uvEditor = texture.uvEditor?.copy(selectMode = mode.coerceIn(0, 2))) }
+
+    /** Command::ToggleSnap */
+    fun toggleTextureUvSnap() = updateTexture { mode -> mode.copy(uvEditor = mode.uvEditor?.let { it.copy(snap = !it.snap) }) }
+
+    /** Command::SetMarkSeams: a finger on the model marks seams instead of painting; "Adjust placement" goes, the two being exclusive. */
+    fun setTextureUvMarkSeams(on: Boolean) = updateTexture { mode ->
+        mode.copy(
+            adjustPlacement = if (on) false else mode.adjustPlacement,
+            uvEditor = mode.uvEditor?.let { it.copy(markSeams = on, anchor = -1, ring = null) },
+        )
+    }
+
+    /** Command::SetSeamPath: two taps mark the shortest path between them; the start is picked anew. */
+    fun setTextureUvSeamPath(on: Boolean) = updateTexture { mode -> mode.copy(uvEditor = mode.uvEditor?.let { it.copy(seamPath = on, anchor = -1, ring = null) }) }
+
+    /**
+     * Command::SetBackground: the height map goes back to whichever of
+     * Normal and Fast was showing; the checker and the distortion are views
+     * of their own.
+     */
+    fun setTextureUvBackground(background: Int) {
+        val texture = textureOpen()?.texture ?: return
+        val kind = when (background) {
+            1 -> TextureViewKind.CHECKER
+            2 -> TextureViewKind.DISTORTION
+            else -> TextureViewKind.FAST.takeIf { texture.shadedView == TextureViewKind.FAST }
+        }
+        if (kind == texture.shadedView) return
+        updateTexture { mode ->
+            mode.copy(
+                shadedView = kind,
+                viewFile = null,
+                normalView = if (kind != null) false else mode.normalView,
+                preview = if (kind != null) null else mode.preview,
+                previewColors = if (kind != null) emptyList() else mode.previewColors,
+                subdivision = if (kind != null) null else mode.subdivision,
+            )
+        }
+        showTextureViews()
+    }
+
+    /** Command::SelectionChanged: the selected islands, shown on the model. */
+    fun selectTextureIslands(selection: List<Int>, primary: Int) {
+        updateTexture { mode ->
+            mode.copy(uvEditor = mode.uvEditor?.let { it.copy(selection = selection, primary = primary, highlight = islandHighlight(it.geometry, selection)) })
+        }
+        viewModelScope.launch { followTextureIslands(null) }
+    }
+
+    /**
+     * on_island_edited(): an island gesture moves the islands in the pane
+     * and their relief in the Fast view as it goes, and is kept once the
+     * fingers let go (one step of Undo, "Move texture island").
+     */
+    fun dragTextureIslands(drag: TextureUvDrag, finished: Boolean) {
+        val texture = textureOpen()?.texture ?: return
+        val slot = texture.active?.settings?.slot ?: return
+        if (!finished) return updateTexture { mode -> mode.copy(uvEditor = mode.uvEditor?.copy(drag = drag)) }
+        if (texture.busy) return updateTexture { mode -> mode.copy(uvEditor = mode.uvEditor?.copy(drag = null)) }
+        updateTexture { mode -> mode.copy(uvEditor = mode.uvEditor?.copy(drag = drag)) }
+        runTextureUvEdit(
+            TextureLayerEdit.Uv(
+                slot,
+                TextureUvCommand.MOVE_ISLANDS,
+                island = drag.island,
+                selection = drag.selection,
+                offsetU = drag.offsetU,
+                offsetV = drag.offsetV,
+                rotation = drag.rotation,
+                scale = drag.scale,
+            ),
+        )
+    }
+
+    /** on_uv_vertex_edited(): vertices or edges moved by hand, kept as the layer's UV edits ("Edit texture UV"). */
+    fun editTextureUvVertices(vertices: List<Int>, uvs: List<Double>) {
+        val slot = textureOpen()?.texture?.active?.settings?.slot ?: return
+        runTextureUvEdit(TextureLayerEdit.Uv(slot, TextureUvCommand.EDIT_VERTICES, vertices = vertices, vertexUvs = uvs))
+    }
+
+    /**
+     * run_uv_command(): Unwrap, Average scale, Cut, Join and Unjoin of the
+     * island picked last, Clear seams, Clear UV edits, the seam angle and
+     * "Connect islands" ([value]).
+     */
+    fun textureUvCommand(command: TextureUvCommand, value: Double = 0.0) {
+        val texture = textureOpen()?.texture ?: return
+        val slot = texture.active?.settings?.slot ?: return
+        val editor = texture.uvEditor
+        runTextureUvEdit(TextureLayerEdit.Uv(slot, command, island = editor?.primary ?: -1, selection = editor?.selection.orEmpty(), value = value))
+    }
+
+    /**
+     * A UV editor command on the object, the views and the pane built anew
+     * after it; each is a step of Undo as the gizmo's TakeSnapshot makes it,
+     * but Unwrap, the seam angle and "Connect islands", which take none.
+     */
+    private fun runTextureUvEdit(edit: TextureLayerEdit.Uv, after: suspend (ScenePath) -> Unit = {}) = withTexturePaintingClosed { mesh ->
+        val record = edit.command != TextureUvCommand.UNWRAP && edit.command != TextureUvCommand.SEAM_ANGLE && edit.command != TextureUvCommand.CONNECT_ISLANDS
+        editTexture(mesh, edit, record = record, refresh = true)
+        after(mesh)
+        null
+    }
+
+    /**
+     * on_mouse_seam(): a finger on the model while marking seams toggles the
+     * edge under it (toggle_seam_at()); with Path, the first marks where the
+     * path starts and each next one seams the shortest path to it and starts
+     * the next from there (mark_seam_path()).
+     */
+    private fun markTextureSeam(ray: PaintRay) {
+        val texture = textureOpen()?.texture ?: return
+        val editor = texture.uvEditor ?: return
+        val slot = texture.active?.settings?.slot ?: return
+        if (!editor.seamPath) {
+            return runTextureUvEdit(TextureLayerEdit.Uv(slot, TextureUvCommand.TOGGLE_SEAM, ray = ray, instance = textureInstance()))
+        }
+        val pickStart: suspend (ScenePath) -> Unit = { mesh ->
+            val picked = refreshTextureUv(mesh, ray)
+            if (picked >= 0) updateTexture { mode -> mode.copy(uvEditor = mode.uvEditor?.copy(anchor = picked)) }
+        }
+        if (editor.anchor < 0) {
+            withTexturePaintingClosed { mesh ->
+                pickStart(mesh)
+                null
+            }
+        } else {
+            runTextureUvEdit(TextureLayerEdit.Uv(slot, TextureUvCommand.SEAM_PATH, ray = ray, instance = textureInstance(), anchor = editor.anchor), pickStart)
+        }
+    }
 
     /**
      * "Adjust placement": turned on, the strokes are kept with the object and
@@ -2361,8 +2711,8 @@ class PrepareViewModel(
                 is TextureDisplacementOutcome.Failure -> textureFailed(outcome.message)
             }
             if (subdividing) previewSubdivision(now)
-            // The post-bake refresh of the "Normal" view.
-            buildTextureNormalView(now)
+            // The post-bake refresh of the "Normal" view, the other views and the UV editor.
+            buildTextureViews(now)
             changed
         }
     }
@@ -2471,6 +2821,8 @@ class PrepareViewModel(
     fun setTextureMapping(projection: TextureProjection, camera: TextureCamera?) {
         val layer = textureOpen()?.texture?.active ?: return
         val settings = layer.settings.copy(projection = projection)
+        // Unwrap and its tools live in the UV editor's pane, so picking it opens the pane.
+        if (projection == TextureProjection.LSCM) updateTexture { it.copy(uvEditor = it.uvEditor ?: TextureUvEditorMode()) }
         if (projection != TextureProjection.VIEW_PROJECTED || camera == null) return setTextureLayer(settings)
         updateTexture { mode -> mode.copy(layers = mode.layers.map { if (it.settings.slot == settings.slot) it.copy(settings = settings) else it }, preview = null) }
         withTexturePaintingClosed { mesh ->

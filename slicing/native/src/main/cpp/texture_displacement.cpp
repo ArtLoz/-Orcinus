@@ -16,8 +16,11 @@
 #include <mutex>
 #include <numeric>
 #include <optional>
+#include <queue>
+#include <set>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 #include <boost/algorithm/string/case_conv.hpp>
@@ -1799,6 +1802,1217 @@ Slic3r::DecodedHeightTexture adjust_source(const Slic3r::TextureDisplacementLaye
 // ADJUST_PREVIEW_MAX_PX: the size the panel's preview of the image is adjusted at.
 constexpr int ADJUST_PREVIEW_MAX_PX = 384;
 
+// GLGizmoTextureDisplacement's UV editor and its Fast, Checker and Distortion
+// views, which the desktop app keeps in its GUI library: update_uv_editor(),
+// compute_uv_editor_distortion_colors(), run_uv_command(), cut_island(),
+// on_island_edited(), on_uv_vertex_edited(), the seam marking
+// (seam_edge_at(), toggle_seam_at(), seam_vertex_at(), mark_seam_path(),
+// rebuild_seam_overlay(), rebuild_seam_anchor_overlay()), and
+// rebuild_shaded_preview_mesh() and rebuild_uvcheck_mesh() with
+// compute_layer_vertex_uvs(), compute_layer_corner_uvs(),
+// layer_projection_frame() and model_uv_corners(). What the panes draw goes
+// to the app as files (TextureViewFile and TextureUvFile of :render:scene).
+namespace uv {
+
+using namespace Slic3r;
+
+// HEIGHT_TEX_MAX_PX: the size the fast preview's height and colour are uploaded at.
+constexpr int HEIGHT_TEX_MAX_PX = 2048;
+// PALETTE_MAX_ENTRIES: the most palette entries the fast preview's shader matches against.
+constexpr std::size_t PALETTE_MAX_ENTRIES = 64;
+// The files' first bytes and version.
+constexpr char VIEW_MAGIC[4] = {'O', 'T', 'D', 'V'};
+constexpr char EDITOR_MAGIC[4] = {'O', 'T', 'D', 'U'};
+constexpr std::uint32_t FILE_VERSION = 1;
+
+// A file the app reads back, little-endian as the device is.
+class FileWriter {
+public:
+    explicit FileWriter(const std::string& path) : m_out(path, std::ios::binary | std::ios::trunc) {}
+
+    template<typename T>
+    void put(const T value)
+    {
+        static_assert(std::is_arithmetic_v<T>);
+        m_out.write(reinterpret_cast<const char*>(&value), sizeof(T));
+    }
+
+    template<typename T>
+    void put_all(const std::vector<T>& values)
+    {
+        static_assert(std::is_arithmetic_v<T>);
+        put(std::uint32_t(values.size()));
+        m_out.write(reinterpret_cast<const char*>(values.data()), std::streamsize(values.size() * sizeof(T)));
+    }
+
+    void put_string(const std::string& text)
+    {
+        put(std::uint32_t(text.size()));
+        m_out.write(text.data(), std::streamsize(text.size()));
+    }
+
+    void put_magic(const char (&magic)[4])
+    {
+        m_out.write(magic, 4);
+        put(FILE_VERSION);
+    }
+
+    bool finish()
+    {
+        m_out.flush();
+        return bool(m_out);
+    }
+
+private:
+    std::ofstream m_out;
+};
+
+// UVEditorState: everything the unwrap depends on. The layer's image is read anew
+// with every request, so it is known by its bytes rather than by its allocation.
+struct EditorState {
+    int slot{-1};
+    std::size_t image{0};
+    float seam_angle{-1.f};
+    float padding{-2.f};
+    TriangleSelector::TriangleSplittingData facets;
+    std::vector<std::pair<int, int>> seam_edges;
+
+    bool operator==(const EditorState& other) const
+    {
+        return slot == other.slot && image == other.image && seam_angle == other.seam_angle && padding == other.padding &&
+               facets == other.facets && seam_edges == other.seam_edges;
+    }
+};
+
+std::size_t image_hash(const TextureDisplacementLayer& layer)
+{
+    return layer.empty() ? 0
+                         : std::hash<std::string_view>{}(std::string_view(reinterpret_cast<const char*>(layer.image_data->data()), layer.image_data->size()));
+}
+
+EditorState editor_state(const ModelVolume& mv, const TextureDisplacementLayer& layer)
+{
+    EditorState state;
+    state.slot = layer.slot;
+    state.image = image_hash(layer);
+    state.seam_angle = layer.lscm_seam_angle_deg;
+    state.padding = layer.island_padding_mm;
+    state.facets = mv.texture_displacement_facet(layer.slot).get_data();
+    state.seam_edges = layer.lscm_seam_edges;
+    return state;
+}
+
+// The gizmo's m_uv_editor_* of the object last shown: its unwrap (m_uv_editor_unwrap) and the state it was made
+// from, the painted patch's vertices in the volume's own coordinates (rebuild_island_overlay() draws the selected
+// islands with them), the islands' distortion colours, m_uv_overrides_sig, and a number of its own, which tells
+// the app whether the islands it has are still these. Read and written under the engine's lock.
+struct Editor {
+    std::string model;
+    EditorState state;
+    PatchUnwrap unwrap;
+    std::vector<Vec3f> local;
+    std::vector<ColorRGBA> distortion;
+    std::size_t overrides{0};
+    std::int64_t generation{0};
+};
+Editor editor;
+std::int64_t editor_generations{0};
+
+// m_uv_overrides_sig: FNV-1a over the layer's UV edits, their uvs at 1/1024.
+std::size_t overrides_signature(const TextureDisplacementLayer& layer)
+{
+    std::size_t sig = 1469598103934665603ull;
+    const auto mix = [&sig](const std::uint64_t x) { sig = (sig ^ x) * 1099511628211ull; };
+    mix(layer.lscm_uv_overrides.size());
+    for (const auto& [v, raw] : layer.lscm_uv_overrides) {
+        mix(std::uint64_t(std::uint32_t(v)));
+        mix(std::uint64_t(std::uint32_t(std::int32_t(std::llround(raw.x() * 1024.f)))));
+        mix(std::uint64_t(std::uint32_t(std::int32_t(std::llround(raw.y() * 1024.f)))));
+    }
+    return sig;
+}
+
+// patch_in_world(): the bake's own frame, so the projection this feeds agrees with what bakes.
+indexed_triangle_set patch_in_world(const ModelVolume& mv, const indexed_triangle_set& patch)
+{
+    const Transform3d to_world = texture_displacement_bake_frame(texture_displacement_volume_to_world(mv));
+    if (to_world.matrix().isApprox(Transform3d::Identity().matrix())) {
+        return patch;
+    }
+    indexed_triangle_set world = patch;
+    for (Vec3f& v : world.vertices) {
+        v = (to_world * v.cast<double>()).cast<float>();
+    }
+    return world;
+}
+
+// compute_uv_editor_distortion_colors(): per island, how much the unwrap stretches it.
+std::vector<ColorRGBA> distortion_colors(const PatchUnwrap& u, const indexed_triangle_set& patch)
+{
+    std::vector<ColorRGBA> colors;
+    if (u.empty() || u.chart_count <= 0) {
+        return colors;
+    }
+    // log2(uv area / 3D area) per unwrap triangle - the same measure the 3D distortion overlay uses.
+    std::vector<float> tri_log(u.indices.size(), 0.f);
+    std::vector<int> tri_chart(u.indices.size(), -1);
+    for (std::size_t f = 0; f < u.indices.size(); ++f) {
+        const stl_triangle_vertex_indices& t = u.indices[f];
+        if (t[0] < 0 || std::size_t(t[0]) >= u.vertex_chart.size()) {
+            continue;
+        }
+        tri_chart[f] = u.vertex_chart[std::size_t(t[0])];
+        const auto p3 = [&](const int uv_idx) -> Vec3f {
+            const int sv = (std::size_t(uv_idx) < u.source_vertex.size()) ? u.source_vertex[std::size_t(uv_idx)] : -1;
+            return (sv >= 0 && std::size_t(sv) < patch.vertices.size()) ? patch.vertices[std::size_t(sv)] : Vec3f::Zero();
+        };
+        const float a3 = 0.5f * (p3(t[1]) - p3(t[0])).cross(p3(t[2]) - p3(t[0])).norm();
+        const Vec2f e0 = u.uvs[std::size_t(t[1])] - u.uvs[std::size_t(t[0])];
+        const Vec2f e1 = u.uvs[std::size_t(t[2])] - u.uvs[std::size_t(t[0])];
+        const float a2 = 0.5f * std::abs(e0.x() * e1.y() - e0.y() * e1.x());
+        tri_log[f] = (a3 > 1e-12f && a2 > 1e-12f) ? std::log2(a2 / a3) : 0.f;
+    }
+    // Centre on the median stretch, so a globally scaled unwrap reads as uniform and only *relative*
+    // stretching shows up - matching the 3D overlay's convention.
+    std::vector<float> sorted = tri_log;
+    float median = 0.f;
+    if (!sorted.empty()) {
+        std::nth_element(sorted.begin(), sorted.begin() + std::ptrdiff_t(sorted.size() / 2), sorted.end());
+        median = sorted[sorted.size() / 2];
+    }
+    std::vector<double> chart_sum(std::size_t(u.chart_count), 0.0);
+    std::vector<int> chart_cnt(std::size_t(u.chart_count), 0);
+    for (std::size_t f = 0; f < tri_log.size(); ++f) {
+        const int c = tri_chart[f];
+        if (c >= 0 && c < u.chart_count) {
+            chart_sum[std::size_t(c)] += tri_log[f];
+            ++chart_cnt[std::size_t(c)];
+        }
+    }
+    // Blue (compressed) -> green (ideal) -> red (stretched), +/- 2 stops spanning the full range.
+    const auto heat = [](float t) -> ColorRGBA {
+        t = std::clamp(t, 0.f, 1.f);
+        const ColorRGBA blue{0.15f, 0.35f, 1.0f, 0.5f}, green{0.2f, 0.9f, 0.3f, 0.5f}, red{1.0f, 0.2f, 0.15f, 0.5f};
+        if (t < 0.5f) {
+            const float s = t * 2.f;
+            return blue * (1.f - s) + green * s;
+        }
+        const float s = (t - 0.5f) * 2.f;
+        return green * (1.f - s) + red * s;
+    };
+    colors.resize(std::size_t(u.chart_count), heat(0.5f));
+    for (int c = 0; c < u.chart_count; ++c) {
+        if (chart_cnt[std::size_t(c)] > 0) {
+            const float avg = float(chart_sum[std::size_t(c)] / chart_cnt[std::size_t(c)]);
+            colors[std::size_t(c)] = heat(std::clamp(0.5f + (avg - median) / 4.f, 0.f, 1.f));
+        }
+    }
+    return colors;
+}
+
+// update_uv_editor()'s re-solve: the painted patch in world millimetres, the space the bake unwraps in, unwrapped
+// with no gap between the islands and the stored UV edits applied, so the pane shows what compute_lscm_uvs() bakes.
+// Nothing painted clears what the pane showed.
+void solve(const std::string& model, const ModelVolume& mv, const TextureDisplacementLayer& layer)
+{
+    editor.model = model;
+    editor.overrides = overrides_signature(layer);
+    editor.generation = ++editor_generations;
+    EditorState state = editor_state(mv, layer);
+    const indexed_triangle_set local = extract_painted_patch(mv.mesh().its, state.facets);
+    if (local.indices.empty()) {
+        editor.state = EditorState{};
+        editor.unwrap = PatchUnwrap{};
+        editor.local.clear();
+        editor.distortion.clear();
+        return;
+    }
+    const indexed_triangle_set world = patch_in_world(mv, local);
+    editor.unwrap = compute_patch_unwrap(world, layer.lscm_seam_angle_deg, 0.f, layer.lscm_seam_edges);
+    apply_lscm_uv_overrides(editor.unwrap, layer.lscm_uv_overrides);
+    editor.state = std::move(state);
+    editor.local = local.vertices;
+    // Relative stretch doesn't change when islands are merely moved, so it is made with the unwrap.
+    editor.distortion = distortion_colors(editor.unwrap, world);
+}
+
+// The unwrap on screen, when it is this object's.
+const PatchUnwrap* unwrap_of(const std::string& model)
+{
+    return editor.model == model && !editor.unwrap.empty() ? &editor.unwrap : nullptr;
+}
+
+// compute_connected_net() over every island of the layer (update_uv_editor() and SetConnectIslands).
+void apply_connected_net(TextureDisplacementLayer& layer, const PatchUnwrap& unwrap)
+{
+    std::vector<TextureIsland> net = compute_connected_net(unwrap);
+    if (net.size() != std::size_t(unwrap.chart_count)) {
+        return;
+    }
+    if (layer.islands.size() < net.size()) {
+        layer.islands.resize(net.size());
+    }
+    for (std::size_t i = 0; i < net.size(); ++i) {
+        layer.islands[i] = net[i];
+    }
+}
+
+int island_group_of(const std::vector<int>& groups, const int c)
+{
+    return (c >= 0 && std::size_t(c) < groups.size() && groups[std::size_t(c)] >= 0) ? groups[std::size_t(c)] : c;
+}
+
+void join_island_groups(std::vector<int>& groups, const int a, const int b, const int chart_count)
+{
+    if (a < 0 || b < 0 || chart_count <= 0) {
+        return;
+    }
+    // Materialise to a full explicit table first, so singletons (which were implicit) get a concrete id
+    // that the relabel loop below can match on.
+    if (int(groups.size()) < chart_count) {
+        const std::size_t old = groups.size();
+        groups.resize(std::size_t(chart_count));
+        for (std::size_t i = old; i < groups.size(); ++i) {
+            groups[i] = int(i);
+        }
+    }
+    for (std::size_t i = 0; i < groups.size(); ++i) {
+        if (groups[i] < 0) {
+            groups[i] = int(i);
+        }
+    }
+    if (std::size_t(a) >= groups.size() || std::size_t(b) >= groups.size()) {
+        return;
+    }
+    const int ga = groups[std::size_t(a)], gb = groups[std::size_t(b)];
+    if (ga == gb) {
+        return;
+    }
+    const int g = std::min(ga, gb);
+    for (int& x : groups) {
+        if (x == ga || x == gb) {
+            x = g;
+        }
+    }
+}
+
+// build_island_move_set(): the selection, each with every island joined to it, and the primary.
+std::vector<int> island_move_set(const TextureDisplacementLayer& layer, const int primary, const std::vector<int>& selection, const int chart_count)
+{
+    std::vector<int> set;
+    std::vector<int> seeds = selection;
+    if (seeds.empty() && primary >= 0) {
+        seeds.push_back(primary);
+    }
+    const auto add = [&set](const int c) {
+        if (c >= 0 && std::find(set.begin(), set.end(), c) == set.end()) {
+            set.push_back(c);
+        }
+    };
+    for (const int s : seeds) {
+        add(s);
+        // Pull in every chart sharing s's join group, so a joined pair moves as one.
+        const int gs = island_group_of(layer.island_groups, s);
+        for (int c = 0; c < chart_count; ++c) {
+            if (island_group_of(layer.island_groups, c) == gs) {
+                add(c);
+            }
+        }
+    }
+    add(primary);
+    return set;
+}
+
+// on_island_edited() of a whole gesture: a pure move goes to the selection and its join groups, a turn or a
+// scale to the island alone, about its own centroid.
+void edit_islands(TextureDisplacementLayer& layer, const TextureUvEdit& edit, const int chart_count)
+{
+    const int island = edit.island;
+    if (island < 0) {
+        return;
+    }
+    if (std::size_t(island) >= layer.islands.size()) {
+        layer.islands.resize(std::size_t(island) + 1);
+    }
+    const bool is_move = edit.rotation == 0.0 && edit.scale == 1.0;
+    const std::vector<int> targets = is_move ? island_move_set(layer, island, edit.selection, chart_count) : std::vector<int>{island};
+    const Vec2f offset(float(edit.offset_u), float(edit.offset_v));
+    for (const int c : targets) {
+        if (c < 0) {
+            continue;
+        }
+        if (std::size_t(c) >= layer.islands.size()) {
+            layer.islands.resize(std::size_t(c) + 1);
+        }
+        TextureIsland& target = layer.islands[std::size_t(c)];
+        target.offset += offset;
+        if (c == island) {
+            target.rotation_deg += float(edit.rotation);
+            // Guarded: a scale that reaches zero is unrecoverable and would collapse the island to a point.
+            target.scale = std::clamp(target.scale * float(edit.scale), 0.001f, 1000.f);
+        }
+    }
+}
+
+// on_uv_vertex_edited(): each moved unwrapped vertex keyed by that one copy, so a seam vertex dragged in one
+// island leaves its copies in the neighbouring islands where they are.
+void edit_vertices(TextureDisplacementLayer& layer, PatchUnwrap& unwrap, const TextureUvEdit& edit)
+{
+    for (std::size_t i = 0; i < edit.vertices.size() && 2 * i + 1 < edit.vertex_uvs.size(); ++i) {
+        const int unwrapped = edit.vertices[i];
+        if (unwrapped < 0 || std::size_t(unwrapped) >= unwrap.source_vertex.size()) {
+            continue;
+        }
+        const Vec2f raw_uv(float(edit.vertex_uvs[2 * i]), float(edit.vertex_uvs[2 * i + 1]));
+        // Keep the editor's own unwrap copy in step, so the pane and the bake agree without a re-solve.
+        if (std::size_t(unwrapped) < unwrap.uvs.size()) {
+            unwrap.uvs[std::size_t(unwrapped)] = raw_uv;
+        }
+        const int key = lscm_uv_override_key(unwrapped);
+        const auto it = std::find_if(layer.lscm_uv_overrides.begin(), layer.lscm_uv_overrides.end(),
+                                     [key](const std::pair<int, Vec2f>& p) { return p.first == key; });
+        if (it != layer.lscm_uv_overrides.end()) {
+            it->second = raw_uv;
+        } else {
+            layer.lscm_uv_overrides.emplace_back(key, raw_uv);
+        }
+    }
+}
+
+// cut_island(): the chart's edges crossing the plane through its 3D centroid, perpendicular to its longest axis,
+// become seams, so the next unwrap separates it.
+void cut_island(TextureDisplacementLayer& layer, const ModelVolume& mv, const PatchUnwrap& u, const int chart)
+{
+    const std::vector<Vec3f>& verts = mv.mesh().its.vertices;
+    // Collect the chart's triangles back in mesh-vertex space, and its 3D bounding box.
+    std::vector<std::array<int, 3>> tris;
+    Vec3f lo(std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max());
+    Vec3f hi(std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest());
+    for (const stl_triangle_vertex_indices& t : u.indices) {
+        if (t[0] < 0 || std::size_t(t[0]) >= u.vertex_chart.size() || u.vertex_chart[std::size_t(t[0])] != chart) {
+            continue;
+        }
+        std::array<int, 3> bt{};
+        bool ok = true;
+        for (int k = 0; k < 3; ++k) {
+            const int uvv = t[k];
+            if (uvv < 0 || std::size_t(uvv) >= u.source_vertex.size()) {
+                ok = false;
+                break;
+            }
+            const int base = u.source_vertex[std::size_t(uvv)];
+            if (base < 0 || std::size_t(base) >= verts.size()) {
+                ok = false;
+                break;
+            }
+            bt[std::size_t(k)] = base;
+            lo = lo.cwiseMin(verts[std::size_t(base)]);
+            hi = hi.cwiseMax(verts[std::size_t(base)]);
+        }
+        if (ok) {
+            tris.push_back(bt);
+        }
+    }
+    if (tris.empty()) {
+        return;
+    }
+    // Cut perpendicular to the longest axis, through the centroid - a long thin island is split
+    // across its narrow middle.
+    const Vec3f ext = hi - lo;
+    const int axis = (ext.x() >= ext.y() && ext.x() >= ext.z()) ? 0 : (ext.y() >= ext.z() ? 1 : 2);
+    const float mid = 0.5f * (lo[axis] + hi[axis]);
+    std::set<std::pair<int, int>> seams(layer.lscm_seam_edges.begin(), layer.lscm_seam_edges.end());
+    for (const std::array<int, 3>& bt : tris) {
+        for (std::size_t i = 0; i < 3; ++i) {
+            const int a = bt[i], b = bt[(i + 1) % 3];
+            // Endpoints on opposite sides of the plane -> this edge crosses it -> make it a seam.
+            if ((verts[std::size_t(a)][axis] < mid) != (verts[std::size_t(b)][axis] < mid)) {
+                seams.insert({std::min(a, b), std::max(a, b)});
+            }
+        }
+    }
+    layer.lscm_seam_edges.assign(seams.begin(), seams.end());
+}
+
+// MeshRaycaster::unproject_on_mesh() of the first model part: where the finger's ray (world) first meets it from
+// outside, above the bed, in the volume's own coordinates, and the facet it meets.
+bool unproject(const ModelVolume& mv, const Transform3d& trafo, const std::vector<double>& ray, Vec3f& hit, std::size_t& facet)
+{
+    if (ray.size() < 6) {
+        return false;
+    }
+    const AABBMesh mesh(mv.mesh());
+    const Transform3d inverse = trafo.inverse();
+    const Vec3d origin = inverse * Vec3d(ray[0], ray[1], ray[2]);
+    const Vec3d direction = inverse.linear() * Vec3d(ray[3], ray[4], ray[5]);
+    const std::vector<AABBMesh::hit_result> hits = mesh.query_ray_hits(origin, direction);
+    std::size_t i = 0;
+    for (; i < hits.size(); ++i) {
+        if ((trafo * hits[i].position()).z() >= SINKING_Z_THRESHOLD) {
+            break;
+        }
+    }
+    // An odd number of hits left means the nearest is from inside the mesh.
+    if (i == hits.size() || (hits.size() - i) % 2 != 0) {
+        return false;
+    }
+    hit = hits[i].position().cast<float>();
+    facet = std::size_t(hits[i].face());
+    return true;
+}
+
+// seam_edge_at(): the edge of the facet under the finger nearest to the hit.
+std::pair<int, int> seam_edge_at(const ModelVolume& mv, const Transform3d& trafo, const std::vector<double>& ray)
+{
+    Vec3f hit = Vec3f::Zero();
+    std::size_t facet = 0;
+    const indexed_triangle_set& its = mv.mesh().its;
+    if (!unproject(mv, trafo, ray, hit, facet) || facet >= its.indices.size()) {
+        return {-1, -1};
+    }
+    const stl_triangle_vertex_indices& tri = its.indices[facet];
+    // The facet edge nearest the hit point (point-to-segment distance in mesh space).
+    const auto seg_dist = [](const Vec3f& p, const Vec3f& a, const Vec3f& b) {
+        const Vec3f ab = b - a;
+        const float l2 = ab.squaredNorm();
+        const float t = (l2 > 1e-12f) ? std::clamp((p - a).dot(ab) / l2, 0.f, 1.f) : 0.f;
+        return (p - (a + ab * t)).norm();
+    };
+    int best_i = 0;
+    float best_d = std::numeric_limits<float>::max();
+    for (int i = 0; i < 3; ++i) {
+        const float d = seg_dist(hit, its.vertices[std::size_t(tri[i])], its.vertices[std::size_t(tri[(i + 1) % 3])]);
+        if (d < best_d) {
+            best_d = d;
+            best_i = i;
+        }
+    }
+    const int a = tri[best_i], b = tri[(best_i + 1) % 3];
+    return {std::min(a, b), std::max(a, b)};
+}
+
+// seam_vertex_at(): the vertex of the facet under the finger nearest to the hit.
+int seam_vertex_at(const ModelVolume& mv, const Transform3d& trafo, const std::vector<double>& ray)
+{
+    Vec3f hit = Vec3f::Zero();
+    std::size_t facet = 0;
+    const indexed_triangle_set& its = mv.mesh().its;
+    if (!unproject(mv, trafo, ray, hit, facet) || facet >= its.indices.size()) {
+        return -1;
+    }
+    const stl_triangle_vertex_indices& tri = its.indices[facet];
+    int best = tri[0];
+    float best_d = std::numeric_limits<float>::max();
+    for (int i = 0; i < 3; ++i) {
+        const float d = (hit - its.vertices[std::size_t(tri[i])]).squaredNorm();
+        if (d < best_d) {
+            best_d = d;
+            best = tri[i];
+        }
+    }
+    return best;
+}
+
+// toggle_seam_at()
+void toggle_seam(TextureDisplacementLayer& layer, const std::pair<int, int>& edge)
+{
+    if (edge.first < 0) {
+        return;
+    }
+    auto& seams = layer.lscm_seam_edges;
+    if (const auto it = std::find(seams.begin(), seams.end(), edge); it != seams.end()) {
+        seams.erase(it);
+    } else {
+        seams.push_back(edge);
+    }
+}
+
+// mark_seam_path(): every edge on the shortest path over the mesh's edges (Dijkstra, edge weight = length)
+// from one vertex to the other becomes a seam. False when there is no path.
+bool mark_seam_path(TextureDisplacementLayer& layer, const ModelVolume& mv, const int v_from, const int v_to)
+{
+    const indexed_triangle_set& its = mv.mesh().its;
+    const std::size_t n = its.vertices.size();
+    if (v_from < 0 || v_to < 0 || v_from == v_to || std::size_t(v_from) >= n || std::size_t(v_to) >= n) {
+        return false;
+    }
+    std::vector<std::vector<std::pair<int, float>>> adj(n);
+    for (const stl_triangle_vertex_indices& tri : its.indices) {
+        for (int i = 0; i < 3; ++i) {
+            const int a = tri[i], b = tri[(i + 1) % 3];
+            const float w = (its.vertices[std::size_t(a)] - its.vertices[std::size_t(b)]).norm();
+            adj[std::size_t(a)].push_back({b, w});
+            adj[std::size_t(b)].push_back({a, w});
+        }
+    }
+    std::vector<float> dist(n, std::numeric_limits<float>::infinity());
+    std::vector<int> prev(n, -1);
+    using QN = std::pair<float, int>;
+    std::priority_queue<QN, std::vector<QN>, std::greater<QN>> pq;
+    dist[std::size_t(v_from)] = 0.f;
+    pq.push({0.f, v_from});
+    while (!pq.empty()) {
+        const auto [d, u] = pq.top();
+        pq.pop();
+        if (d > dist[std::size_t(u)]) {
+            continue;
+        }
+        if (u == v_to) {
+            break;
+        }
+        for (const auto& [w, ew] : adj[std::size_t(u)]) {
+            const float nd = d + ew;
+            if (nd < dist[std::size_t(w)]) {
+                dist[std::size_t(w)] = nd;
+                prev[std::size_t(w)] = u;
+                pq.push({nd, w});
+            }
+        }
+    }
+    if (prev[std::size_t(v_to)] < 0) {
+        return false; // unreachable (disconnected components)
+    }
+    auto& seams = layer.lscm_seam_edges;
+    for (int v = v_to; v != v_from && v >= 0; v = prev[std::size_t(v)]) {
+        const int p = prev[std::size_t(v)];
+        if (p < 0) {
+            break;
+        }
+        const std::pair<int, int> e{std::min(v, p), std::max(v, p)};
+        if (std::find(seams.begin(), seams.end(), e) == seams.end()) {
+            seams.push_back(e);
+        }
+    }
+    return true;
+}
+
+// run_uv_command() and the seam marking of on_mouse_seam(), on the layer of the first model part. What it says
+// goes to dialogs (show_error()).
+void run_command(const std::string& model, Slic3r::ModelObject& object, ModelVolume& owner, TextureDisplacementLayer& layer, const TextureLayerEdit& edit,
+                 detail::SettingsDialogs& dialogs)
+{
+    const TextureUvEdit& request = edit.uv;
+    const PatchUnwrap* unwrap = unwrap_of(model);
+    const int chart_count = unwrap != nullptr ? std::max(unwrap->chart_count, 0) : 0;
+    const auto no_island = [&dialogs]() {
+        dialogs.error("texture_uv_no_island", {detail::ui_text("Select an island in the UV editor first.")});
+    };
+    switch (request.command) {
+    case TextureUvCommand::unwrap:
+        // The solve runs only on this - painting, the seam angle and seam marking never trigger it. A genuine
+        // re-unwrap may relayout the islands: a connected net, adjacent charts edge to edge (cube -> a net).
+        solve(model, owner, layer);
+        if (!editor.unwrap.empty()) {
+            if (layer.islands.size() < std::size_t(editor.unwrap.chart_count)) {
+                layer.islands.resize(std::size_t(editor.unwrap.chart_count));
+            }
+            if (layer.auto_connect_islands) {
+                apply_connected_net(layer, editor.unwrap);
+            }
+        }
+        break;
+    case TextureUvCommand::move_islands:
+        edit_islands(layer, request, chart_count);
+        break;
+    case TextureUvCommand::edit_vertices:
+        if (unwrap != nullptr) {
+            edit_vertices(layer, editor.unwrap, request);
+        }
+        break;
+    case TextureUvCommand::average_scale:
+        average_island_scales(layer.islands);
+        break;
+    case TextureUvCommand::cut:
+        if (request.island < 0 || unwrap == nullptr) {
+            no_island();
+            break;
+        }
+        cut_island(layer, owner, *unwrap, request.island);
+        break;
+    case TextureUvCommand::join: {
+        const int chart = request.island;
+        if (chart < 0 || unwrap == nullptr || chart >= unwrap->chart_count) {
+            no_island();
+            break;
+        }
+        // Join to whichever neighbouring island (one it shares an edge with) is currently placed
+        // nearest - i.e. the one it was dragged up against.
+        const Eigen::Matrix<float, 2, 3> sel_m = island_transform_matrix(chart, *unwrap, layer.islands);
+        const Vec2f sel_c = sel_m.block<2, 2>(0, 0) * unwrap->chart_centroid[std::size_t(chart)] + sel_m.col(2);
+        int best_parent = -1;
+        float best_d2 = std::numeric_limits<float>::max();
+        TextureIsland best_place, cand;
+        for (int p = 0; p < unwrap->chart_count; ++p) {
+            if (p == chart) {
+                continue;
+            }
+            if (!join_chart_placement(*unwrap, layer.islands, chart, p, cand)) {
+                continue; // not a neighbour
+            }
+            const Eigen::Matrix<float, 2, 3> pm = island_transform_matrix(p, *unwrap, layer.islands);
+            const Vec2f pc = pm.block<2, 2>(0, 0) * unwrap->chart_centroid[std::size_t(p)] + pm.col(2);
+            const float d2 = (pc - sel_c).squaredNorm();
+            if (d2 < best_d2) {
+                best_d2 = d2;
+                best_parent = p;
+                best_place = cand;
+            }
+        }
+        if (best_parent < 0) {
+            dialogs.error("texture_uv_no_neighbour", {detail::ui_text("This island has no neighbour it shares an edge with.")});
+            break;
+        }
+        if (layer.islands.size() <= std::size_t(chart)) {
+            layer.islands.resize(std::size_t(chart) + 1);
+        }
+        layer.islands[std::size_t(chart)] = best_place;
+        // Record the join so the two (and anything already grouped with either) move together from now on.
+        join_island_groups(layer.island_groups, chart, best_parent, unwrap->chart_count);
+        break;
+    }
+    case TextureUvCommand::unjoin: {
+        const int chart = request.island;
+        if (chart < 0 || std::size_t(chart) >= layer.islands.size()) {
+            no_island();
+            break;
+        }
+        layer.islands[std::size_t(chart)] = TextureIsland{}; // back to its own packed position
+        // Break its join link too, so it stops moving with the others (the rest stay grouped).
+        if (std::size_t(chart) < layer.island_groups.size()) {
+            layer.island_groups[std::size_t(chart)] = chart;
+        }
+        break;
+    }
+    case TextureUvCommand::seam_angle:
+        layer.lscm_seam_angle_deg = std::clamp(float(request.value), 5.f, 90.f);
+        break;
+    case TextureUvCommand::connect_islands: {
+        const bool connect = request.value != 0.0;
+        if (connect != layer.auto_connect_islands) {
+            layer.auto_connect_islands = connect;
+            // Apply (or, when turned off, just stop re-applying) right away rather than waiting for the next re-unwrap.
+            if (connect && unwrap != nullptr) {
+                apply_connected_net(layer, *unwrap);
+            }
+        }
+        break;
+    }
+    case TextureUvCommand::clear_seams:
+        layer.lscm_seam_edges.clear();
+        break;
+    case TextureUvCommand::clear_uv_edits:
+        // The pane re-solves on its next update, as the UV edits changed.
+        layer.lscm_uv_overrides.clear();
+        break;
+    case TextureUvCommand::toggle_seam:
+        toggle_seam(layer, seam_edge_at(owner, copy_trafo(object, edit.instance, owner), request.ray));
+        break;
+    case TextureUvCommand::seam_path:
+        mark_seam_path(layer, owner, request.anchor, seam_vertex_at(owner, copy_trafo(object, edit.instance, owner), request.ray));
+        break;
+    }
+}
+
+// layer_texture_aspect()
+float texture_aspect(const TextureDisplacementLayer& layer)
+{
+    const DecodedHeightTexture tex = decode_height_texture(layer);
+    return (tex.width > 0 && tex.height > 0) ? float(tex.width) / float(tex.height) : 1.f;
+}
+
+// model_uv_corners()
+std::vector<Vec2f> model_uv_corners(const ModelVolume& mv, const indexed_triangle_set& local_patch, const TextureDisplacementLayer& layer,
+                                    const std::vector<int>* patch_source)
+{
+    if (layer.projection_method != TextureProjectionMethod::ModelUV || patch_source == nullptr || !mv.has_texture_uv()) {
+        return {};
+    }
+    // The channel is indexed against the volume's *local* mesh, and a uv is a coordinate in the
+    // texture rather than on the model, so this never goes through patch_in_world().
+    std::vector<Vec2f> uv = compute_model_corner_uvs(mv.mesh().its, mv.texture_uv, local_patch, *patch_source);
+    for (Vec2f& p : uv) {
+        // Already a uv: no tiling scale, no aspect correction - see apply_uv_transform().
+        p = apply_uv_transform(p, layer, 1.f, /* normalized_uv */ true);
+    }
+    return uv;
+}
+
+// compute_layer_vertex_uvs(): the uvs the shaders cannot project themselves (Unwrap, From view, Model UV), one
+// per patch vertex; empty for the projections the shaders reconstruct.
+std::vector<Vec2f> layer_vertex_uvs(const ModelVolume& mv, const indexed_triangle_set& local_patch, const TextureDisplacementLayer& layer,
+                                    const std::vector<int>* patch_source)
+{
+    if (layer.projection_method == TextureProjectionMethod::ModelUV) {
+        return collapse_corner_uvs(local_patch, model_uv_corners(mv, local_patch, layer, patch_source));
+    }
+    // The bake maps the texture in world millimetres, so everything that has to agree with it projects
+    // from the same world positions, not from the volume's own.
+    const indexed_triangle_set patch = patch_in_world(mv, local_patch);
+    const float aspect = texture_aspect(layer);
+    if (layer.projection_method == TextureProjectionMethod::LSCM) {
+        // compute_lscm_uvs() leaves out the layer's tiling/rotation/offset, which the bake applies on top.
+        std::vector<Vec2f> uv = compute_lscm_uvs(patch, layer);
+        for (Vec2f& p : uv) {
+            p = apply_uv_transform(p, layer, aspect);
+        }
+        return uv;
+    }
+    if (layer.projection_method == TextureProjectionMethod::ViewProjected) {
+        std::vector<Vec2f> uv(patch.vertices.size());
+        for (std::size_t vi = 0; vi < patch.vertices.size(); ++vi) {
+            if (layer.view_project_projective) {
+                // A vertex behind the projector gets a uv far outside [0,1] so it samples as nothing.
+                if (!project_uv_projective(layer.view_project_matrix, patch.vertices[vi], uv[vi])) {
+                    uv[vi] = Vec2f(-1e6f, -1e6f);
+                }
+                continue;
+            }
+            // Negated up, as sample_layer_height()'s affine branch has it: v runs down the image.
+            const Vec2f planar(patch.vertices[vi].dot(layer.view_project_right), -patch.vertices[vi].dot(layer.view_project_up));
+            uv[vi] = apply_uv_transform(planar, layer, aspect);
+        }
+        return uv;
+    }
+    return {};
+}
+
+// layer_projection_frame(): the centre and axis Cylindrical and Spherical wrap around, and the shaders'
+// projection_mode (0 planar, 1 cylindrical, 2 spherical).
+int projection_frame(const ModelVolume& mv, const indexed_triangle_set& local_patch, const TextureDisplacementLayer& layer, Vec3f& center, Vec3f& axis)
+{
+    center = Vec3f::Zero();
+    axis = Vec3f::UnitZ();
+    if (layer.projection_method != TextureProjectionMethod::Cylindrical && layer.projection_method != TextureProjectionMethod::Spherical) {
+        return 0;
+    }
+    // The bake averages the *whole mesh's* vertex normals over the patch's corners, so this has to as well.
+    Vec3f average_normal;
+    texture_displacement_patch_frame(patch_in_world(mv, local_patch), texture_displacement_vertex_normals(patch_in_world(mv, mv.mesh().its)), center, axis,
+                                     average_normal);
+    return layer.projection_method == TextureProjectionMethod::Cylindrical ? 1 : 2;
+}
+
+// compute_layer_corner_uvs(): per triangle corner, so a seam vertex takes each island's own placement.
+std::vector<Vec2f> layer_corner_uvs(const ModelVolume& mv, const indexed_triangle_set& local_patch, const TextureDisplacementLayer& layer,
+                                    const std::vector<int>* patch_source)
+{
+    if (layer.projection_method == TextureProjectionMethod::ModelUV) {
+        return model_uv_corners(mv, local_patch, layer, patch_source);
+    }
+    if (layer.projection_method == TextureProjectionMethod::LSCM) {
+        const indexed_triangle_set patch = patch_in_world(mv, local_patch);
+        const float aspect = texture_aspect(layer);
+        std::vector<Vec2f> uv = compute_lscm_corner_uvs(patch, layer);
+        for (Vec2f& p : uv) {
+            p = apply_uv_transform(p, layer, aspect);
+        }
+        return uv;
+    }
+    // Single-valued per point: fan the per-vertex result out over the corners.
+    const std::vector<Vec2f> per_vertex = layer_vertex_uvs(mv, local_patch, layer, patch_source);
+    if (per_vertex.size() != local_patch.vertices.size()) {
+        return {};
+    }
+    std::vector<Vec2f> corner(local_patch.indices.size() * 3);
+    for (std::size_t f = 0; f < local_patch.indices.size(); ++f) {
+        for (int k = 0; k < 3; ++k) {
+            corner[f * 3 + std::size_t(k)] = per_vertex[std::size_t(local_patch.indices[f][k])];
+        }
+    }
+    return corner;
+}
+
+// upload_height_thumbnail() and upload_color_texture(): the image box-filtered down by a whole factor until
+// neither side exceeds max_px, in colour when it has colour (color_only: only then, else nothing).
+cv::Mat texture_image(const DecodedHeightTexture& decoded, const int max_px, const bool color_only)
+{
+    if (decoded.empty() || (color_only && !decoded.has_color())) {
+        return {};
+    }
+    const int scale = std::max(1, (std::max(decoded.width, decoded.height) + max_px - 1) / max_px);
+    const int w = std::max(1, decoded.width / scale);
+    const int h = std::max(1, decoded.height / scale);
+    const bool color = decoded.has_color();
+    cv::Mat image(h, w, color ? CV_8UC3 : CV_8UC1);
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            // Average the source block this destination pixel covers.
+            const int x0 = x * decoded.width / w, x1 = std::max(x0 + 1, (x + 1) * decoded.width / w);
+            const int y0 = y * decoded.height / h, y1 = std::max(y0 + 1, (y + 1) * decoded.height / h);
+            unsigned int sum[3] = {0, 0, 0};
+            unsigned int n = 0;
+            for (int sy = y0; sy < y1 && sy < decoded.height; ++sy) {
+                for (int sx = x0; sx < x1 && sx < decoded.width; ++sx, ++n) {
+                    const std::size_t si = std::size_t(sy) * std::size_t(decoded.width) + std::size_t(sx);
+                    for (int c = 0; c < 3; ++c) {
+                        sum[c] += color ? decoded.rgb[si * 3 + std::size_t(c)] : decoded.pixels[si];
+                    }
+                }
+            }
+            if (color) {
+                // BGR, as the PNG encoder takes it.
+                image.at<cv::Vec3b>(y, x) = cv::Vec3b((n > 0) ? (unsigned char) (sum[2] / n) : 0, (n > 0) ? (unsigned char) (sum[1] / n) : 0,
+                                                      (n > 0) ? (unsigned char) (sum[0] / n) : 0);
+            } else {
+                image.at<unsigned char>(y, x) = (n > 0) ? (unsigned char) (sum[0] / n) : 0;
+            }
+        }
+    }
+    return image;
+}
+
+bool write_png(const cv::Mat& image, const std::string& path)
+{
+    return !image.empty() && cv::imwrite(path, image, {cv::IMWRITE_PNG_COMPRESSION, 1});
+}
+
+// Where the first model part's own coordinates lie in the frame the app draws it in: the object's own mesh is
+// drawn in the object's coordinates (write_painted_meshes()), a part in its own. Column-major.
+void put_in_object(FileWriter& out, Slic3r::ModelObject& object, const ModelVolume* owner)
+{
+    const bool own_mesh = owner != nullptr && !object.volumes.empty() && object.volumes.front() == owner;
+    const Transform3d m = own_mesh ? owner->get_matrix() : Transform3d::Identity();
+    for (int i = 0; i < 16; ++i) {
+        out.put(float(m.matrix()(i % 4, i / 4)));
+    }
+}
+
+const TextureDisplacementLayer* layer_at(const ModelVolume& owner, const int slot)
+{
+    const auto found = std::find_if(owner.texture_displacement_layers.begin(), owner.texture_displacement_layers.end(),
+                                    [slot](const TextureDisplacementLayer& layer) { return layer.slot == slot; });
+    return found == owner.texture_displacement_layers.end() ? nullptr : &*found;
+}
+
+// rebuild_shaded_preview_mesh() (Fast) and rebuild_uvcheck_mesh() (Checker, Distortion) of the layer at the job's
+// slot on the first model part, written as a texture view file (TextureViewFile of :render:scene):
+//   "OTDV", version; the part's coordinates in the frame the app draws it in (put_in_object()); the view (0 Fast,
+//   1 Checker, 2 Distortion); use_vertex_uv; projection_mode; patch_center and
+//   patch_axis; tex_aspect; the palette's count, pure_only and prefer_pure_de, then per entry its rgb, Lab and two
+//   filaments; the height and colour images' files; the vertices, eight floats each (position, the normal's
+//   channels and the uv, as the shaders read them: the paint weight and the dragged island's flag for Fast, the
+//   distortion for Checker and Distortion); and for Fast the island of each painted triangle in the UV editor's
+//   unwrap (-1 for none), which the pane's drag moves (compute_shaded_active_faces()).
+// Nothing is written while nothing is painted with the layer.
+void write_texture_view(const std::string& model, Slic3r::ModelObject& object, const TextureJob& job, const std::string& output_prefix,
+                        TextureDisplacementPreview& result)
+{
+    result.status = SceneStatus::success;
+    ModelVolume* owner = texture_volume(object);
+    const TextureDisplacementLayer* layer = owner != nullptr ? layer_at(*owner, job.slot) : nullptr;
+    if (layer == nullptr || layer->empty()) {
+        return;
+    }
+    const int view = job.kind == TextureJobKind::fast ? 0 : job.kind == TextureJobKind::checker ? 1 : 2;
+    const TriangleMesh& mesh = owner->mesh();
+    TriangleSelector selector(mesh);
+    selector.deserialize(owner->texture_displacement_facet(layer->slot).get_data(), false);
+    // The source map comes along because a ModelUV layer's uvs are read per base-mesh triangle.
+    std::vector<int> patch_source;
+    const indexed_triangle_set patch = selector.get_facets_strict(EnforcerBlockerType::ENFORCER, &patch_source);
+    if (patch.indices.empty()) {
+        return;
+    }
+
+    std::vector<float> vertices;
+    std::vector<int> face_chart;
+    bool use_vertex_uv = false;
+    int projection_mode = 0;
+    Vec3f center = Vec3f::Zero();
+    Vec3f axis = Vec3f::UnitZ();
+    std::vector<PrintableColor> palette;
+    bool pure_only = false;
+    std::string height_path;
+    std::string color_path;
+    const auto add_vertex = [&vertices](const Vec3f& p, const Vec3f& n, const Vec2f& t) {
+        vertices.insert(vertices.end(), {p.x(), p.y(), p.z(), n.x(), n.y(), n.z(), t.x(), t.y()});
+    };
+    if (view == 0) {
+        // Unpainted triangles too, so the surrounding surface still renders in the volume's place.
+        const indexed_triangle_set rest = selector.get_facets_strict(EnforcerBlockerType::NONE);
+        // LSCM and the other uvs the shader cannot reconstruct go per corner, the rest project in-shader.
+        std::vector<Vec2f> corner_uv = layer_corner_uvs(*owner, patch, *layer, &patch_source);
+        use_vertex_uv = corner_uv.size() == patch.indices.size() * 3;
+        if (!use_vertex_uv) {
+            corner_uv.clear();
+        }
+        projection_mode = !use_vertex_uv ? projection_frame(*owner, patch, *layer, center, axis) : 0;
+        // The triangles of each island of the pane's unwrap, which a drag in the pane moves on the model.
+        face_chart.assign(patch.indices.size(), -1);
+        if (const PatchUnwrap* u = unwrap_of(model); u != nullptr && editor.state.slot == layer->slot && u->source_face.size() == u->indices.size()) {
+            for (std::size_t t = 0; t < u->indices.size(); ++t) {
+                const int f = u->source_face[t];
+                const int v0 = u->indices[t][0];
+                if (f >= 0 && std::size_t(f) < face_chart.size() && v0 >= 0 && std::size_t(v0) < u->vertex_chart.size()) {
+                    face_chart[std::size_t(f)] = u->vertex_chart[std::size_t(v0)];
+                }
+            }
+        }
+        // Colour is quantized per fragment in the shader, against the printable palette.
+        if (layer->color_enabled) {
+            palette = palette::cached_palette(*owner, *detail::engine().bundle).entries;
+        }
+        // Per-triangle weighting via a flat (unshared-vertex) mesh: every corner of a painted triangle weighs 1,
+        // every corner of an unpainted one 0.
+        vertices.reserve((patch.indices.size() + rest.indices.size()) * 3 * 8);
+        for (std::size_t f = 0; f < patch.indices.size(); ++f) {
+            for (int i = 0; i < 3; ++i) {
+                add_vertex(patch.vertices[std::size_t(patch.indices[f][i])], Vec3f(1.f, 0.f, 0.f),
+                           use_vertex_uv ? corner_uv[f * 3 + std::size_t(i)] : Vec2f::Zero());
+            }
+        }
+        for (const stl_triangle_vertex_indices& tri : rest.indices) {
+            for (int i = 0; i < 3; ++i) {
+                add_vertex(rest.vertices[std::size_t(tri[i])], Vec3f::Zero(), Vec2f::Zero());
+            }
+        }
+        // get_layer_height_texture() and get_layer_color_texture(): the full-resolution height, smoothing-aware.
+        const DecodedHeightTexture decoded = decode_height_texture(*layer);
+        height_path = output_prefix + "-texture-view-height-" + std::to_string(layer->slot) + ".png";
+        if (!write_png(texture_image(decoded, HEIGHT_TEX_MAX_PX, false), height_path)) {
+            height_path.clear();
+        }
+        if (layer->color_enabled) {
+            color_path = output_prefix + "-texture-view-color-" + std::to_string(layer->slot) + ".png";
+            if (!write_png(texture_image(decoded, HEIGHT_TEX_MAX_PX, true), color_path)) {
+                color_path.clear();
+            }
+        }
+        // A flat-colour image is matched against single filaments only, as the bake does.
+        pure_only = !color_path.empty() && analyze_texture_detail(*layer).flat_colors;
+    } else {
+        // The checker samples wherever the projection puts it; the projections the shader can't
+        // reconstruct (LSCM, ViewProjected) get a precomputed per-vertex uv, the rest project in-shader.
+        const std::vector<Vec2f> uv = layer_vertex_uvs(*owner, patch, *layer, &patch_source);
+        const bool have_uvs = uv.size() == patch.vertices.size();
+        use_vertex_uv = have_uvs;
+        projection_mode = have_uvs ? 0 : projection_frame(*owner, patch, *layer, center, axis);
+        // Per corner as well: under LSCM a seam vertex has a different uv in each island it borders.
+        const std::vector<Vec2f> corner_uv = layer_corner_uvs(*owner, patch, *layer, &patch_source);
+        const bool have_corner_uvs = have_uvs && corner_uv.size() == patch.indices.size() * 3;
+        // Per-vertex area distortion in [0,1] (0.5 == ideal), only when both requested and possible.
+        std::vector<float> distortion(patch.vertices.size(), 0.5f);
+        if (view == 2 && have_uvs) {
+            std::vector<float> tri_log(patch.indices.size(), 0.f);
+            for (std::size_t f = 0; f < patch.indices.size(); ++f) {
+                const stl_triangle_vertex_indices& t = patch.indices[f];
+                const float a3 = 0.5f * (patch.vertices[std::size_t(t[1])] - patch.vertices[std::size_t(t[0])])
+                                            .cross(patch.vertices[std::size_t(t[2])] - patch.vertices[std::size_t(t[0])])
+                                            .norm();
+                const Vec2f e0 = uv[std::size_t(t[1])] - uv[std::size_t(t[0])];
+                const Vec2f e1 = uv[std::size_t(t[2])] - uv[std::size_t(t[0])];
+                const float a2 = 0.5f * std::abs(e0.x() * e1.y() - e0.y() * e1.x());
+                tri_log[f] = (a3 > 1e-12f && a2 > 1e-12f) ? std::log2(a2 / a3) : 0.f;
+            }
+            // Centre the heatmap on the patch's own median stretch, so only *relative* stretching shows.
+            std::vector<float> sorted = tri_log;
+            float median = 0.f;
+            if (!sorted.empty()) {
+                std::nth_element(sorted.begin(), sorted.begin() + std::ptrdiff_t(sorted.size() / 2), sorted.end());
+                median = sorted[sorted.size() / 2];
+            }
+            std::vector<float> sum(patch.vertices.size(), 0.f);
+            std::vector<int> cnt(patch.vertices.size(), 0);
+            for (std::size_t f = 0; f < patch.indices.size(); ++f) {
+                // +/- 2 stops (4x stretch either way) spans the full blue->red range.
+                const float d = std::clamp(0.5f + (tri_log[f] - median) / 4.f, 0.f, 1.f);
+                for (int k = 0; k < 3; ++k) {
+                    sum[std::size_t(patch.indices[f][k])] += d;
+                    ++cnt[std::size_t(patch.indices[f][k])];
+                }
+            }
+            for (std::size_t v = 0; v < distortion.size(); ++v) {
+                if (cnt[v] > 0) {
+                    distortion[v] = sum[v] / float(cnt[v]);
+                }
+            }
+        }
+        vertices.reserve(patch.indices.size() * 3 * 8);
+        for (std::size_t f = 0; f < patch.indices.size(); ++f) {
+            for (int k = 0; k < 3; ++k) {
+                const std::size_t vi = std::size_t(patch.indices[f][k]);
+                add_vertex(patch.vertices[vi], Vec3f(distortion[vi], 0.f, 0.f),
+                           have_corner_uvs ? corner_uv[f * 3 + std::size_t(k)] : (have_uvs ? uv[vi] : Vec2f::Zero()));
+            }
+        }
+    }
+
+    const std::string path = output_prefix + "-texture-view-" + std::to_string(layer->slot) + ".view";
+    FileWriter out(path);
+    out.put_magic(VIEW_MAGIC);
+    put_in_object(out, object, owner);
+    out.put(std::int32_t(view));
+    out.put(std::int32_t(use_vertex_uv ? 1 : 0));
+    out.put(std::int32_t(projection_mode));
+    for (const float value : {center.x(), center.y(), center.z(), axis.x(), axis.y(), axis.z()}) {
+        out.put(value);
+    }
+    out.put(texture_aspect(*layer));
+    const std::size_t entries = color_path.empty() ? 0 : std::min(palette.size(), PALETTE_MAX_ENTRIES);
+    out.put(std::int32_t(entries));
+    out.put(std::int32_t(pure_only ? 1 : 0));
+    out.put(palette::PREFER_PURE_DE);
+    for (std::size_t i = 0; i < entries; ++i) {
+        const PrintableColor& e = palette[i];
+        const Vec3f lab = palette::srgb_to_lab(e.rgb);
+        for (const float value : {e.rgb.x(), e.rgb.y(), e.rgb.z(), lab.x(), lab.y(), lab.z()}) {
+            out.put(value);
+        }
+        out.put(std::int32_t(e.a));
+        out.put(std::int32_t(e.b));
+    }
+    out.put_string(height_path);
+    out.put_string(color_path);
+    out.put_all(vertices);
+    out.put_all(face_chart);
+    if (!out.finish()) {
+        result.status = SceneStatus::model_read_failed;
+        result.message = "The preview could not be written";
+        return;
+    }
+    result.meshes.push_back(path);
+    result.volumes.push_back(int(std::find(object.volumes.begin(), object.volumes.end(), owner) - object.volumes.begin()));
+}
+
+// update_uv_editor() and push_uv_pane_state() of the layer at the job's slot, written as a UV editor file
+// (TextureUvFile of :render:scene):
+//   "OTDU", version; the part's coordinates in the frame the app draws it in (put_in_object()); has_layer (an active
+//   layer mapped with Unwrap), unwrapped, unwrap_stale, has_seams,
+//   has_uv_edits and connect_islands; seam_angle_deg; the island count, the face count, the unwrap's number and the
+//   mesh vertex the job's ray picked (-1 for none); per island its centroid in the unwrap, its TextureIsland
+//   (offset, rotation, scale), its join group and its distortion colour (RGBA); whether the islands follow (only
+//   when the app has another unwrap than this one), then per unwrapped vertex its raw uv, its position on the
+//   volume and its island, the triangles and the outline edges (Islands); then rebuild_seam_overlay()'s seams and
+//   rebuild_seam_anchor_overlay()'s edges of the seam path's start vertex, as segments in the volume's own
+//   coordinates, six floats each. The pane's open, its unwrap is re-solved when the layer's UV edits changed (a
+//   vertex edit, or an undo of one), and the height map it shows under the islands is the PNG image.
+void write_uv_editor(const std::string& model, Slic3r::ModelObject& object, const TextureJob& job, const std::string& output_prefix,
+                     TextureDisplacementPreview& result)
+{
+    result.status = SceneStatus::success;
+    ModelVolume* owner = texture_volume(object);
+    const TextureDisplacementLayer* layer = owner != nullptr ? layer_at(*owner, job.slot) : nullptr;
+    const bool has_layer = layer != nullptr && layer->projection_method == TextureProjectionMethod::LSCM;
+    if (has_layer && job.uv_pane) {
+        // A vertex/edge edit committing (or an undo reverting one) changes the per-vertex UV overrides without
+        // going through Unwrap: re-solved, so the pane stays in step with what will bake. Another object than the
+        // one shown last starts afresh, as the gizmo opening on it would.
+        if (editor.model != model || overrides_signature(*layer) != editor.overrides) {
+            solve(model, *owner, *layer);
+        }
+        // The pane's background mirrors the height texture.
+        const DecodedHeightTexture height = decode_height_texture(*layer);
+        if (!height.empty()) {
+            cv::Mat gray(height.height, height.width, CV_8UC1, const_cast<uint8_t*>(height.pixels.data()));
+            const std::string image = output_prefix + "-texture-uv-height-" + std::to_string(layer->slot) + ".png";
+            if (write_png(gray, image)) {
+                result.image = image;
+            }
+        }
+    }
+    const PatchUnwrap* unwrap = has_layer ? unwrap_of(model) : nullptr;
+    const Transform3d trafo = owner != nullptr ? copy_trafo(object, job.uv_instance, *owner) : Transform3d::Identity();
+    const int picked = owner != nullptr && job.uv_ray.size() >= 6 ? seam_vertex_at(*owner, trafo, job.uv_ray) : -1;
+
+    const std::string path = output_prefix + "-texture-uv.uv";
+    FileWriter out(path);
+    out.put_magic(EDITOR_MAGIC);
+    put_in_object(out, object, owner);
+    out.put(std::int32_t(has_layer ? 1 : 0));
+    out.put(std::int32_t(unwrap != nullptr ? 1 : 0));
+    // Stale when the unwrap on screen was made from another layer, other paint, other seams or another seam angle.
+    out.put(std::int32_t(unwrap != nullptr && !(editor_state(*owner, *layer) == editor.state) ? 1 : 0));
+    out.put(std::int32_t(has_layer && !layer->lscm_seam_edges.empty() ? 1 : 0));
+    out.put(std::int32_t(has_layer && !layer->lscm_uv_overrides.empty() ? 1 : 0));
+    out.put(std::int32_t(!has_layer || layer->auto_connect_islands ? 1 : 0));
+    out.put(float(has_layer ? layer->lscm_seam_angle_deg : LSCM_DEFAULT_SEAM_ANGLE_DEG));
+    const int islands = unwrap != nullptr ? std::max(unwrap->chart_count, 0) : 0;
+    out.put(std::int32_t(islands));
+    out.put(std::int32_t(unwrap != nullptr ? unwrap->indices.size() : 0));
+    out.put(std::int64_t(unwrap != nullptr ? editor.generation : 0));
+    out.put(std::int32_t(picked));
+    for (int c = 0; c < islands; ++c) {
+        const Vec2f centroid = std::size_t(c) < unwrap->chart_centroid.size() ? unwrap->chart_centroid[std::size_t(c)] : Vec2f::Zero();
+        const TextureIsland island = std::size_t(c) < layer->islands.size() ? layer->islands[std::size_t(c)] : TextureIsland{};
+        const ColorRGBA color = std::size_t(c) < editor.distortion.size() ? editor.distortion[std::size_t(c)] : ColorRGBA(0.2f, 0.9f, 0.3f, 0.5f);
+        for (const float value : {centroid.x(), centroid.y(), island.offset.x(), island.offset.y(), island.rotation_deg, island.scale}) {
+            out.put(value);
+        }
+        out.put(std::int32_t(island_group_of(layer->island_groups, c)));
+        for (const float value : {color.r(), color.g(), color.b(), color.a()}) {
+            out.put(value);
+        }
+    }
+    const bool geometry = unwrap != nullptr && job.uv_generation != editor.generation;
+    out.put(std::int32_t(geometry ? 1 : 0));
+    if (geometry) {
+        std::vector<float> uvs;
+        std::vector<float> positions;
+        uvs.reserve(unwrap->uvs.size() * 2);
+        positions.reserve(unwrap->uvs.size() * 3);
+        for (std::size_t i = 0; i < unwrap->uvs.size(); ++i) {
+            uvs.insert(uvs.end(), {unwrap->uvs[i].x(), unwrap->uvs[i].y()});
+            const int sv = i < unwrap->source_vertex.size() ? unwrap->source_vertex[i] : -1;
+            const Vec3f p = sv >= 0 && std::size_t(sv) < editor.local.size() ? editor.local[std::size_t(sv)] : Vec3f::Zero();
+            positions.insert(positions.end(), {p.x(), p.y(), p.z()});
+        }
+        std::vector<std::int32_t> triangles;
+        triangles.reserve(unwrap->indices.size() * 3);
+        for (const stl_triangle_vertex_indices& t : unwrap->indices) {
+            triangles.insert(triangles.end(), {t[0], t[1], t[2]});
+        }
+        std::vector<std::int32_t> edges;
+        edges.reserve(unwrap->boundary_edges.size() * 2);
+        for (const auto& [a, b] : unwrap->boundary_edges) {
+            edges.insert(edges.end(), {a, b});
+        }
+        out.put_all(uvs);
+        out.put_all(positions);
+        out.put_all(std::vector<std::int32_t>(unwrap->vertex_chart.begin(), unwrap->vertex_chart.end()));
+        out.put_all(triangles);
+        out.put_all(edges);
+    }
+    // rebuild_seam_overlay(): the marked seams, always shown for an Unwrap layer; rebuild_seam_anchor_overlay():
+    // the edges of the seam path's start vertex.
+    std::vector<float> seams;
+    std::vector<float> ring;
+    if (owner != nullptr && has_layer) {
+        const indexed_triangle_set& its = owner->mesh().its;
+        const auto segment = [&its](std::vector<float>& out_segments, const int a, const int b) {
+            const Vec3f& pa = its.vertices[std::size_t(a)];
+            const Vec3f& pb = its.vertices[std::size_t(b)];
+            out_segments.insert(out_segments.end(), {pa.x(), pa.y(), pa.z(), pb.x(), pb.y(), pb.z()});
+        };
+        for (const auto& [a, b] : layer->lscm_seam_edges) {
+            if (a >= 0 && b >= 0 && std::size_t(a) < its.vertices.size() && std::size_t(b) < its.vertices.size()) {
+                segment(seams, a, b);
+            }
+        }
+        const int anchor = picked >= 0 ? picked : job.uv_anchor;
+        if (anchor >= 0 && std::size_t(anchor) < its.vertices.size()) {
+            for (const stl_triangle_vertex_indices& tri : its.indices) {
+                for (int i = 0; i < 3; ++i) {
+                    const int a = tri[i], b = tri[(i + 1) % 3];
+                    if (a == anchor || b == anchor) {
+                        segment(ring, a, b);
+                    }
+                }
+            }
+        }
+    }
+    out.put_all(seams);
+    out.put_all(ring);
+    if (!out.finish()) {
+        result.status = SceneStatus::model_read_failed;
+        result.message = "The preview could not be written";
+        return;
+    }
+    result.meshes.push_back(path);
+    result.volumes.push_back(owner != nullptr ? int(std::find(object.volumes.begin(), object.volumes.end(), owner) - object.volumes.begin()) : 0);
+}
+
+}  // namespace uv
+
 }  // namespace
 
 TextureDisplacementState texture_displacement_state(const PlateObject& object, const ProfileSelection& profiles, const std::string& output_prefix)
@@ -2057,6 +3271,12 @@ TextureDisplacementState edit_texture_displacement(
             }
             break;
         }
+        case TextureLayerEditKind::uv:
+            // The UV editor's commands work on the active layer, mapped with Unwrap.
+            if (Slic3r::TextureDisplacementLayer* layer = layer_of(edit.slot); layer != nullptr) {
+                uv::run_command(object.model_path, loaded, *owner, *layer, edit, dialogs);
+            }
+            break;
         }
         result = state_of(loaded, output_prefix, true);
         result.notices = dialogs.take_notices();
@@ -2121,6 +3341,15 @@ TextureDisplacementPreview preview_texture_displacement(
                     options.v2_refine_mm = float(std::max(0.0, job.refine_mm));
                     options.v2_max_triangles_k = std::max(-1, job.budget_k);
                 }
+            }
+            // The View row's Fast, Checker and Distortion, and the UV editor's pane: quick enough to make here.
+            if (job.kind == TextureJobKind::fast || job.kind == TextureJobKind::checker || job.kind == TextureJobKind::distortion) {
+                uv::write_texture_view(object.model_path, loaded, job, output_prefix, result);
+                return result;
+            }
+            if (job.kind == TextureJobKind::uv_editor) {
+                uv::write_uv_editor(object.model_path, loaded, job, output_prefix, result);
+                return result;
             }
             volumes = bake_volumes(loaded);
             if (const Slic3r::ModelVolume* owner = texture_volume(loaded)) {

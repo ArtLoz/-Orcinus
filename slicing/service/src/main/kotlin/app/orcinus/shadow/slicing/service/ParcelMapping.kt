@@ -28,6 +28,7 @@ import app.orcinus.shadow.core.model.DecomposeBaseColor
 import app.orcinus.shadow.core.model.DecomposeComponent
 import app.orcinus.shadow.core.model.DecomposeMissingComponent
 import app.orcinus.shadow.core.model.ExclusionVolume
+import app.orcinus.shadow.core.model.PaintRay
 import app.orcinus.shadow.core.model.StandardRecipe
 import app.orcinus.shadow.core.model.colorsOf
 import app.orcinus.shadow.core.model.cornerCounts
@@ -190,6 +191,8 @@ import app.orcinus.shadow.core.model.TexturePreviewColor
 import app.orcinus.shadow.core.model.TextureProjection
 import app.orcinus.shadow.core.model.TextureStackOptions
 import app.orcinus.shadow.core.model.TextureTileMethod
+import app.orcinus.shadow.core.model.TextureUvCommand
+import app.orcinus.shadow.core.model.TextureViewKind
 import app.orcinus.shadow.core.model.ThumbnailImage
 import app.orcinus.shadow.core.model.ThumbnailSize
 import app.orcinus.shadow.core.model.ThumbnailSizesOutcome
@@ -727,8 +730,28 @@ internal fun TextureJob.toParcel() = TextureJobParcel().also {
             it.adjustSlot = slot
             it.adjust = adjust.toValues()
         }
+        is TextureJob.View -> {
+            it.kind = kind.name
+            it.slot = slot
+            it.layer = layer?.toParcel()
+        }
+        is TextureJob.UvEditor -> {
+            it.kind = "UV_EDITOR"
+            it.slot = slot
+            it.uvPane = pane
+            it.uvGeneration = generation
+            it.uvRay = pick?.toValues()
+            it.uvInstance = instance
+            it.uvAnchor = anchor
+        }
     }
 }
+
+/** A ray as its origin, then its direction. */
+private fun PaintRay.toValues() = doubleArrayOf(origin.x, origin.y, origin.z, direction.x, direction.y, direction.z)
+
+private fun DoubleArray?.toRay(): PaintRay? =
+    this?.takeIf { it.size >= 6 }?.let { PaintRay(Vector3(it[0], it[1], it[2]), Vector3(it[3], it[4], it[5])) }
 
 internal fun TextureJobParcel.toJob(): TextureJob = when (kind) {
     "REMESH" -> TextureJob.Remesh(remeshEdgeMm, remeshSharpDeg)
@@ -736,6 +759,8 @@ internal fun TextureJobParcel.toJob(): TextureJob = when (kind) {
     "SUBDIVIDE_ADAPTIVE" -> TextureJob.SubdivideAdaptive(subdivTargetMm, subdivDetailMm, subdivMinEdgeMm, subdivBorderMm, subdivFeature, subdivBudgetK, subdivColorMm)
     "SMOOTH" -> TextureJob.Smooth
     "ADJUST_IMAGE" -> TextureJob.AdjustImage(adjustSlot, adjust.toTextureImageAdjust())
+    "FAST", "CHECKER", "DISTORTION" -> TextureJob.View(TextureViewKind.valueOf(kind), slot, layer?.toSettings())
+    "UV_EDITOR" -> TextureJob.UvEditor(slot, uvPane, uvGeneration, uvRay.toRay(), uvInstance, uvAnchor)
     else -> TextureJob.Bake(
         adjustSlot,
         adjust.toTextureImageAdjust(),
@@ -880,6 +905,23 @@ internal fun TextureLayerEdit.toParcel() = TextureLayerEditParcel().also {
             it.slot = slot
             it.otherSlot = to
         }
+        is TextureLayerEdit.Uv -> {
+            it.kind = "UV"
+            it.slot = slot
+            it.instance = instance
+            it.uvCommand = command.name
+            it.uvIsland = island
+            it.uvSelection = selection.toIntArray()
+            it.uvOffsetU = offsetU
+            it.uvOffsetV = offsetV
+            it.uvRotation = rotation
+            it.uvScale = scale
+            it.uvVertices = vertices.toIntArray()
+            it.uvVertexUvs = vertexUvs.toDoubleArray()
+            it.uvValue = value
+            it.uvRay = ray?.toValues()
+            it.uvAnchor = anchor
+        }
     }
 }
 
@@ -903,6 +945,22 @@ internal fun TextureLayerEditParcel.toEdit(): TextureLayerEdit = when (kind) {
     )
     "ADJUST_IMAGE" -> TextureLayerEdit.AdjustImage(slot, adjust.toTextureImageAdjust())
     "MOVE" -> TextureLayerEdit.Move(slot, otherSlot)
+    "UV" -> TextureLayerEdit.Uv(
+        slot = slot,
+        command = TextureUvCommand.valueOf(uvCommand.orEmpty()),
+        island = uvIsland,
+        selection = uvSelection?.toList().orEmpty(),
+        offsetU = uvOffsetU,
+        offsetV = uvOffsetV,
+        rotation = uvRotation,
+        scale = uvScale,
+        vertices = uvVertices?.toList().orEmpty(),
+        vertexUvs = uvVertexUvs?.toList().orEmpty(),
+        value = uvValue,
+        ray = uvRay.toRay(),
+        instance = instance,
+        anchor = uvAnchor,
+    )
     else -> throw IllegalArgumentException("Unknown texture layer edit $kind")
 }
 

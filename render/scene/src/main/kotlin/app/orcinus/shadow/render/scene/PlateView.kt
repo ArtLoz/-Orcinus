@@ -207,6 +207,12 @@ fun PlateView(
     textureAdjust: TextureAdjustView? = null,
     /** The placement the handle left the texture in. */
     onTextureAdjust: (TextureAdjustTouch) -> Unit = {},
+    /**
+     * The texture displacement tool's views of the part it textures ("Fast",
+     * "Checker", "Distortion"), the islands selected in its UV editor and the
+     * seams marked on its layer; null while the tool is closed.
+     */
+    textureView: TextureView? = null,
     /** The cut gizmo open on a copy: the view shows that copy alone, cut by the plane with its grabbers. */
     cut: CutView? = null,
     /** The plane a grabber moved or turned it to; [finished] once the finger let go. */
@@ -657,6 +663,12 @@ fun PlateView(
             withContext(Dispatchers.Default) { loaded.forEach { it.mesh.tree } }
         }
 
+        // GLGizmoTextureDisplacement's view of its part: the file the engine wrote for it, with its images.
+        val textureViewPath = textureView?.view
+        LaunchedEffect(textureViewPath) {
+            val loaded = withContext(Dispatchers.IO) { textureViewPath?.let { LoadedTextureView.load(it) } }
+            controller.setTextureViewFile(loaded)
+        }
         // GLGizmoCut3D: the outline and the section of the plane, which the
         // engine writes for every position of it.
         LaunchedEffect(cut?.contour, cut?.section) {
@@ -840,6 +852,7 @@ fun PlateView(
             controller.onPaintEnd = onPaintEnd
             controller.onTextureAdjust = onTextureAdjust
             controller.setTextureAdjust(textureAdjust)
+            controller.setTextureView(textureView)
             controller.onCutPlane = { plane, finished -> onCutPlane(Transform3(plane.elements().toList()), finished) }
             controller.onFlipCutPlane = onFlipCutPlane
             controller.onCutConnector = onCutConnector
@@ -2260,6 +2273,24 @@ internal class PlateViewController(private val surface: GLSurfaceView, private v
         if (exclusionIntersectionsCleared) return
         exclusionIntersectionsCleared = true
         renderer.setExclusion(shownExclusion())
+    }
+
+    /** GLGizmoTextureDisplacement's view of the part it textures, and its file as it was read. */
+    private var textureView: TextureView? = null
+    private var textureViewFile: LoadedTextureView? = null
+
+    fun setTextureView(view: TextureView?) {
+        if (view == textureView) return
+        textureView = view
+        renderer.setTextureView(view, textureViewFile)
+        invalidate()
+    }
+
+    fun setTextureViewFile(loaded: LoadedTextureView?) {
+        if (loaded === textureViewFile) return
+        textureViewFile = loaded
+        renderer.setTextureView(textureView, loaded)
+        invalidate()
     }
 
     fun setImexGhosts(ghosts: SceneImexGhosts?) {
