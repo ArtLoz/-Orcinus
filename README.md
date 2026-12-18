@@ -8,8 +8,8 @@ Prepare, slice, and send 3D prints from your phone or tablet.<br>
 No computer, no cloud, and the same G-code as desktop OrcaSlicer.
 
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
-[![OrcaSlicer 2.4.2](https://img.shields.io/badge/OrcaSlicer-2.4.2-009688)](https://github.com/OrcaSlicer/OrcaSlicer/releases/tag/v2.4.2)
-![Version 0.1.0](https://img.shields.io/badge/version-0.1.0-informational)
+[![OrcaSlicer 2.5.3](https://img.shields.io/badge/OrcaSlicer-2.5.3-009688)](https://github.com/OrcaSlicer/OrcaSlicer/releases/tag/v2.5.3)
+![Version 0.1.5](https://img.shields.io/badge/version-0.1.5-informational)
 ![Android 10+](https://img.shields.io/badge/Android-10%2B-3DDC84?logo=android&logoColor=white)
 ![arm64-v8a](https://img.shields.io/badge/ABI-arm64--v8a-555)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.3-7F52FF?logo=kotlin&logoColor=white)
@@ -27,17 +27,17 @@ No computer, no cloud, and the same G-code as desktop OrcaSlicer.
 
 Orcinus is a full 3D-printing slicer for Android. Instead of reimplementing a
 slicer or sending your models to a server, it compiles **OrcaSlicer's own C++
-engine** (`libslic3r`, its 17 dependencies, and the system profiles of all 66
+engine** (`libslic3r`, its 17 dependencies, and the system profiles of all 71
 printer vendors) for Android, and drives it from a touch-first interface.
 
 Every slicing decision comes from the OrcaSlicer code. A model sliced on the
-phone produces the G-code that desktop OrcaSlicer 2.4.2 produces with the same
+phone produces the G-code that desktop OrcaSlicer 2.5.3 produces with the same
 profiles, and an automated comparison checks this on every engine change.
 
 > [!NOTE]
-> **Status: pre-release (0.1.0).** OrcaSlicer 2.4.2's FFF workflow is ported
-> and verified on a device. The app is not yet published on Google Play; build
-> it from source as described [below](#building-from-source).
+> **Status: pre-release (0.1.5).** OrcaSlicer 2.5.3's FFF workflow is ported
+> and verified on a device. To build it yourself, see
+> [below](#building-from-source).
 
 ## Screenshots
 
@@ -58,13 +58,25 @@ profiles, and an automated comparison checks this on every engine change.
 - **Multi-plate workspace** with OrcaSlicer's 3D view: realistic shading with
   shadows and ambient occlusion, a view cube, object labels, overhang
   highlighting, and sequential-print clearances.
-- **Open almost anything:** STL, OBJ with colours, 3MF projects, STEP, AMF,
-  SVG, and ZIP archives, from the file picker, from *Open with* and *Share*,
-  or by drag and drop. OrcaSlicer's handy models and test models are built in.
+- **Open almost anything:** STL, OBJ, 3MF projects, STEP, AMF, glTF and GLB,
+  FBX, DRC, SVG, and ZIP archives, from the file picker, from *Open with* and
+  *Share*, or by drag and drop. OrcaSlicer's handy models and test models are
+  built in.
+- **Colour from textures:** the texture of an OBJ (with its MTL file and
+  images, or in a ZIP), glTF, GLB, or FBX model becomes painted filaments,
+  with a preview of the original and of the result.
+- **Mixed filaments:** new colours and gradients printed from the filaments
+  you have, with a gradient curve editor, colour decomposition, and automatic
+  CMYW and RYBW mixing.
 - **Object tools:** move, rotate, scale, lay on face, auto-orient, arrange and
   fill the bed, cut with connectors, mesh booleans, text and SVG embossing,
-  measure, brim ears, assembly view, simplify, and repair.
+  measure, brim ears, assembly view, simplify, repair, precise seam modifiers,
+  the centre of mass, and the X-ray and section views.
 - **Painting:** supports, seams, fuzzy skin, and multi-material colours.
+- **Texture displacement:** relief textures painted onto the surface in
+  layers, each with its own mapping, from planar to an unwrap you edit island
+  by island in the UV editor; fast, checker, and distortion previews; and
+  baking into the mesh.
 - **Per-object control:** an object list with parts, modifiers, height ranges,
   and copies; per-object and per-plate settings; variable layer height; and
   OrcaSlicer's Parameter Table for every object's key settings at once.
@@ -81,15 +93,20 @@ profiles, and an automated comparison checks this on every engine change.
   share through Android, or open any existing `.gcode` and `.gcode.3mf`.
 
 ### Printers, filaments, and settings
-- **OrcaSlicer's setup wizard** with the profiles of all 66 vendors, plus
+- **OrcaSlicer's setup wizard** with the profiles of all 71 vendors, plus
   online profile updates (can be turned off).
+- **More kinds of printers:** IDEX and IQEX printers with their copy and
+  mirror modes, belt printers with their tilted view and infinite length,
+  toolchangers with collision volumes, and dual-nozzle printers such as the
+  Bambu Lab H2D, with a card for each nozzle.
 - **The complete settings tabs** for printer, filament, and process: every
   page and option, with OrcaSlicer's validation, search, preset comparison,
   and the questions it asks before discarding or transferring changes.
 - **Multi-material:** filament slots, flushing volumes, wipe tower, and
-  ramming.
+  ramming; OrcaSlicer's colour picker with gradients, palettes, Bambu Lab's
+  official colours, and an eyedropper.
 - **Calibration:** temperature, flow ratio, pressure advance, retraction,
-  max flow rate, VFA, input shaping, and cornering.
+  max flow rate, VFA, input shaping, and cornering, also on belt printers.
 
 ### Print
 - **Send to 16 kinds of printer hosts:** OctoPrint/Klipper, Moonraker,
@@ -102,6 +119,7 @@ profiles, and an automated comparison checks this on every engine change.
 ### Everywhere
 - **Fully translated into OrcaSlicer's 22 languages**, with light and dark
   themes.
+- **Speed Dial** finds any command or setting by its name.
 - **Phones, tablets, and foldables:** touch-first controls on a phone;
   OrcaSlicer's desktop layout on a tablet, with its keyboard shortcuts and
   mouse controls; split screen, resizable windows, and a foldable's book and
@@ -132,7 +150,7 @@ flowchart LR
     subgraph slicer[":slicer process · foreground service"]
         direction TB
         service["SlicerService"] --> jni["JNI bridge"]
-        jni --> orca["OrcaSlicer libslic3r 2.4.2<br/>PresetBundle · Model · Print · GCode"]
+        jni --> orca["OrcaSlicer libslic3r 2.5.3<br/>PresetBundle · Model · Print · GCode"]
     end
     port -- AIDL --> service
     upstream[("upstream/OrcaSlicer<br/>pinned submodule")] -. "built by engine/" .-> orca
@@ -183,10 +201,10 @@ desktop OrcaSlicer. The engine is held to G.
 
 | Check | Latest result on a Pixel 8 Pro |
 | --- | --- |
-| OrcaSlicer's own `fff_print_tests` | 37 of 37 test cases |
-| OrcaSlicer's own `libslic3r_tests` | 114 test cases, 48,537 assertions |
-| App ↔ engine integration (`orca_engine_adapter_tests`) | 154 test cases, 5,296 assertions |
-| G-code vs. the official OrcaSlicer 2.4.2 build | 10 reference models: the same layers, filament within 0.03 %, print time within ±2 s |
+| OrcaSlicer's own `fff_print_tests` | 675 test cases (2 skipped by the suite itself), 646,333 assertions |
+| OrcaSlicer's own `libslic3r_tests` | 1,391 test cases (5 skipped by the suite itself), 106,304 assertions |
+| App ↔ engine integration (`orca_engine_adapter_tests`) | 184 test cases, 9,381 assertions |
+| G-code vs. the official OrcaSlicer 2.5.3 build | 10 reference models: the same layers, filament within 0.03 %, print time within ±3 s |
 
 The comparison downloads the official desktop release (pinned by hash),
 slices the same models with the same profiles on the desktop and on the phone,
@@ -244,7 +262,7 @@ More in [`engine/README.md`](engine/README.md).
 <summary><b>Update OrcaSlicer</b></summary>
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/update-orca.ps1 -Ref v2.4.3
+powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/update-orca.ps1 -Ref v2.5.4
 powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/engine.ps1 -Stage all -Target libslic3r_tests,fff_print_tests,orca_engine_adapter_tests
 ./gradlew.bat :domain:test :app:assembleDebug
 python scripts/notices/update_notices.py
@@ -269,10 +287,11 @@ repository, in `keystore.properties` or the `ORCINUS_*` environment variables
 ## Not included
 
 Some OrcaSlicer features depend on closed services or on a desktop and are
-out of scope: Bambu Lab's cloud, device monitor, AMS, and dual-nozzle printers
-(they need Bambu's closed network plug-in), Orca Cloud accounts and model
-downloads, desktop window and mouse settings, file associations, and USD, ABC,
-and PLY import (macOS-only in OrcaSlicer).
+out of scope: Bambu Lab's cloud, device monitor, and AMS sync (they need
+Bambu's closed network plug-in), Orca Cloud accounts, model downloads, and
+plugins, the Design tab, desktop window and mouse settings, file associations,
+and USD, ABC, and PLY import (macOS-only in OrcaSlicer). The nozzle count of
+the Bambu Lab H2C is not ported yet.
 
 ## Contributing
 
