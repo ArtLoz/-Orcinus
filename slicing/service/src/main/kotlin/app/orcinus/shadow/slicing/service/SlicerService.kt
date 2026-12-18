@@ -12,6 +12,7 @@ import app.orcinus.shadow.core.model.Axis
 import app.orcinus.shadow.core.model.BedShape
 import app.orcinus.shadow.core.model.BedShapeKind
 import app.orcinus.shadow.core.model.BrimPoint
+import app.orcinus.shadow.core.model.ColorDecomposeMode
 import app.orcinus.shadow.core.model.ComparedPresets
 import app.orcinus.shadow.core.model.ConfigExportKind
 import app.orcinus.shadow.core.model.ConfigOverwriteAnswer
@@ -19,7 +20,9 @@ import app.orcinus.shadow.core.model.CopyPlacement
 import app.orcinus.shadow.core.model.CreateFilamentRequest
 import app.orcinus.shadow.core.model.CutGroove
 import app.orcinus.shadow.core.model.CutPartSelection
+import app.orcinus.shadow.core.model.EmbossTransform
 import app.orcinus.shadow.core.model.ExportedMesh
+import app.orcinus.shadow.core.model.ExtruderCopy
 import app.orcinus.shadow.core.model.FilamentPresetChoice
 import app.orcinus.shadow.core.model.FlowRateCalibration
 import app.orcinus.shadow.core.model.FlushVolumesChange
@@ -32,7 +35,6 @@ import app.orcinus.shadow.core.model.ModelLoad
 import app.orcinus.shadow.core.model.ModelPath
 import app.orcinus.shadow.core.model.ModelSettings
 import app.orcinus.shadow.core.model.ModelSettingsOutcome
-import app.orcinus.shadow.core.model.ObjColorChoice
 import app.orcinus.shadow.core.model.ObjectEdit
 import app.orcinus.shadow.core.model.OutputPath
 import app.orcinus.shadow.core.model.PaintKind
@@ -56,8 +58,9 @@ import app.orcinus.shadow.core.model.SliceJobId
 import app.orcinus.shadow.core.model.SliceOutcome
 import app.orcinus.shadow.core.model.SliceRequest
 import app.orcinus.shadow.core.model.SlicedPlates
-import app.orcinus.shadow.core.model.EmbossTransform
 import app.orcinus.shadow.core.model.SvgFileEdit
+import app.orcinus.shadow.core.model.TextureMeshRepair
+import app.orcinus.shadow.core.model.TexturePaintingRequest
 import app.orcinus.shadow.core.model.ThumbnailImage
 import app.orcinus.shadow.core.model.ThumbnailSize
 import app.orcinus.shadow.core.model.Transform3
@@ -65,9 +68,9 @@ import app.orcinus.shadow.core.model.Vector3
 import app.orcinus.shadow.core.model.VolumeManipulation
 import app.orcinus.shadow.core.model.VolumeType
 import app.orcinus.shadow.core.model.clippingPlaneOf
-import app.orcinus.shadow.core.model.paintRaysOf
 import app.orcinus.shadow.core.model.cutConnectors
 import app.orcinus.shadow.core.model.numbers
+import app.orcinus.shadow.core.model.paintRaysOf
 import app.orcinus.shadow.slicing.api.AppConfigStore
 import app.orcinus.shadow.slicing.api.BrimEarsEditor
 import app.orcinus.shadow.slicing.api.EmbossEditor
@@ -78,6 +81,7 @@ import app.orcinus.shadow.slicing.api.PresetManager
 import app.orcinus.shadow.slicing.api.PresetSettingsEditor
 import app.orcinus.shadow.slicing.api.ProfileUpdater
 import app.orcinus.shadow.slicing.api.SlicerEngine
+import app.orcinus.shadow.slicing.api.TextureDisplacementEditor
 import app.orcinus.shadow.slicing.api.Troubleshooting
 import app.orcinus.shadow.slicing.api.bridgeValues
 import kotlinx.coroutines.CancellationException
@@ -99,7 +103,7 @@ import kotlinx.coroutines.runBlocking
  * itself when the job ends.
  */
 abstract class SlicerService<E> : Service()
-    where E : SlicerEngine, E : PlateInspector, E : PresetManager, E : PresetSettingsEditor, E : AppConfigStore, E : LayerHeightEditor, E : EmbossEditor, E : PlateMeasurer, E : BrimEarsEditor, E : ProfileUpdater, E : Troubleshooting {
+    where E : SlicerEngine, E : PlateInspector, E : PresetManager, E : PresetSettingsEditor, E : AppConfigStore, E : LayerHeightEditor, E : EmbossEditor, E : PlateMeasurer, E : BrimEarsEditor, E : TextureDisplacementEditor, E : ProfileUpdater, E : Troubleshooting {
     private val engine: E by lazy { createEngine() }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val jobLock = Any()
@@ -158,8 +162,9 @@ abstract class SlicerService<E> : Service()
             chosen: Boolean,
             stepMeshes: DoubleArray,
             askMulti: Boolean,
-            objColorCounts: IntArray,
-            objColorFilaments: IntArray,
+            textureAnswers: Array<String>,
+            textureCounts: IntArray,
+            textureFilaments: IntArray,
             progress: IModelLoadProgress?,
         ): ModelLoadParcel = runBlocking {
             engine.load(
@@ -172,7 +177,7 @@ abstract class SlicerService<E> : Service()
                 chosen,
                 stepMeshes.toStepMeshes(),
                 askMulti,
-                objColorChoices(objColorCounts, objColorFilaments),
+                textureChoices(textureAnswers, textureCounts, textureFilaments),
             ) { percent, file ->
                 try {
                     progress?.onProgress(percent, file)
@@ -480,8 +485,8 @@ abstract class SlicerService<E> : Service()
                 ?: DoubleArray(0)
         }
 
-        override fun generateBrimEars(points: DoubleArray, maxAngle: Double, detectionRadius: Double, headDiameter: Double): DoubleArray =
-            runBlocking { with(BrimPoint) { engine.generateBrimEars(BrimPoint.of(points), maxAngle, detectionRadius, headDiameter).values() } }
+        override fun generateBrimEars(points: DoubleArray, maxAngle: Double, detectionRadius: Double, headRadius: Double): DoubleArray =
+            runBlocking { with(BrimPoint) { engine.generateBrimEars(BrimPoint.of(points), maxAngle, detectionRadius, headRadius).values() } }
 
         override fun checkBrimEars(points: DoubleArray): IntArray = runBlocking { engine.checkBrimEars(BrimPoint.of(points)).toIntArray() }
 
@@ -685,7 +690,6 @@ abstract class SlicerService<E> : Service()
             source: String,
             profiles: ProfilesParcel,
             prefix: String,
-            objColorFilaments: IntArray?,
         ): ModelLoadParcel = runBlocking {
             engine.reloadVolumes(
                 plate.toPlacedModels(),
@@ -694,7 +698,6 @@ abstract class SlicerService<E> : Service()
                 ModelPath(source),
                 profiles.toProfiles(),
                 ScenePath(prefix),
-                objColorFilaments?.let { ObjColorChoice(it.toList()) },
             )
         }.toParcel()
 
@@ -727,13 +730,84 @@ abstract class SlicerService<E> : Service()
 
         override fun releaseStepFile() = runBlocking { engine.releaseStepFile() }
 
-        override fun objColorClusters(source: String, count: Int): Array<String> =
-            runBlocking { engine.objColorClusters(ModelPath(source), count) }.toTypedArray()
+        override fun texturePainting(
+            source: String,
+            colorCount: Int,
+            smooth: Int,
+            repair: String,
+            prefix: String,
+            progress: IModelLoadProgress?,
+        ): TexturePaintingParcel = runBlocking {
+            engine.texturePainting(
+                ModelPath(source),
+                TexturePaintingRequest(colorCount, smooth, TextureMeshRepair.valueOf(repair)),
+                ScenePath(prefix),
+            ) { percent ->
+                try {
+                    progress?.onProgress(percent, source)
+                } catch (_: RemoteException) {
+                    // The app is gone, and its dialog with it.
+                }
+            }
+        }.toParcel()
 
-        override fun releaseObjColors() = runBlocking { engine.releaseObjColors() }
+        override fun cancelTexturePainting() = engine.cancelTexturePainting()
 
-        override fun objColorPreview(source: String, filaments: IntArray, prefix: String): ModelLoadParcel =
-            runBlocking { engine.objColorPreview(ModelPath(source), ObjColorChoice(filaments.toList()), ScenePath(prefix)) }.toParcel()
+        override fun releaseTextures() = runBlocking { engine.releaseTextures() }
+
+        override fun textureDisplacement(plateObject: PlacedModelParcel, profiles: ProfilesParcel, prefix: String): TextureDisplacementStateParcel =
+            runBlocking { engine.textureDisplacement(arrayOf(plateObject).toPlacedModels().first(), profiles.toProfiles(), ScenePath(prefix)) }.toParcel()
+
+        override fun editTextureDisplacement(
+            plateObject: PlacedModelParcel,
+            edit: TextureLayerEditParcel,
+            profiles: ProfilesParcel,
+            prefix: String,
+        ): TextureDisplacementStateParcel = runBlocking {
+            engine.editTextureDisplacement(arrayOf(plateObject).toPlacedModels().first(), edit.toEdit(), profiles.toProfiles(), ScenePath(prefix))
+        }.toParcel()
+
+        override fun previewTextureDisplacement(
+            plateObject: PlacedModelParcel,
+            profiles: ProfilesParcel,
+            prefix: String,
+            progress: IModelLoadProgress?,
+            job: TextureJobParcel,
+        ): TextureDisplacementPreviewParcel = runBlocking {
+            engine.previewTextureDisplacement(arrayOf(plateObject).toPlacedModels().first(), profiles.toProfiles(), ScenePath(prefix), { percent ->
+                try {
+                    progress?.onProgress(percent, "")
+                } catch (_: RemoteException) {
+                    // The app is gone, and its tool with it.
+                }
+            }, job.toJob())
+        }.toParcel()
+
+        override fun bakeTextureDisplacement(
+            plate: Array<PlacedModelParcel>,
+            index: Int,
+            profiles: ProfilesParcel,
+            prefix: String,
+            progress: IModelLoadProgress?,
+            job: TextureJobParcel,
+        ): ModelLoadParcel = runBlocking {
+            engine.bakeTextureDisplacement(plate.toPlacedModels(), index, profiles.toProfiles(), ScenePath(prefix), { percent ->
+                try {
+                    progress?.onProgress(percent, "")
+                } catch (_: RemoteException) {
+                    // The app is gone, and its tool with it.
+                }
+            }, job.toJob())
+        }.toParcel()
+
+        override fun cancelTextureDisplacement() = engine.cancelTextureDisplacement()
+
+        override fun textureLibrary(): Array<TextureLibraryEntryParcel> =
+            runBlocking { engine.textureLibrary() }.map { it.toParcel() }.toTypedArray()
+
+        override fun importTexture(source: String, name: String): TextureImportParcel = runBlocking { engine.importTexture(source, name) }.toParcel()
+
+        override fun removeUserTexture(path: String): String? = runBlocking { engine.removeUserTexture(path) }
 
         override fun addPrimitive(
             plate: Array<PlacedModelParcel>,
@@ -741,8 +815,9 @@ abstract class SlicerService<E> : Service()
             name: String,
             profiles: ProfilesParcel,
             prefix: String,
+            size: DoubleArray,
         ): ModelLoadParcel = runBlocking {
-            engine.addPrimitive(plate.toPlacedModels(), shape, name, profiles.toProfiles(), ScenePath(prefix))
+            engine.addPrimitive(plate.toPlacedModels(), shape, name, profiles.toProfiles(), ScenePath(prefix), size.toList())
         }.toParcel()
 
         override fun handyModel(file: String): String? = runBlocking { engine.handyModel(file) }?.value
@@ -882,6 +957,15 @@ abstract class SlicerService<E> : Service()
             engine.paintedColors(arrayOf(plateObject).toPlacedModels().first(), profiles.toProfiles(), ScenePath(meshPrefix))
         }.toParcel()
 
+        override fun shiftPaintedFilaments(
+            plateObject: PlacedModelParcel,
+            firstFilament: Int,
+            profiles: ProfilesParcel,
+            outputPrefix: String,
+        ): PaintingParcel = runBlocking {
+            engine.shiftPaintedFilaments(arrayOf(plateObject).toPlacedModels().first(), firstFilament, profiles.toProfiles(), ScenePath(outputPrefix))
+        }.toParcel()
+
         override fun renumberPaintedFilaments(
             plateObject: PlacedModelParcel,
             filamentCount: Int,
@@ -908,13 +992,14 @@ abstract class SlicerService<E> : Service()
             instance: Int,
             assemblyView: Boolean,
             explosionRatio: Double,
+            textureSlot: Int,
         ): PaintingParcel = runBlocking {
             engine.beginPainting(
                 plateObject = arrayOf(plateObject).toPlacedModels().first(),
                 kind = PaintKind.valueOf(kind),
                 profiles = profiles.toProfiles(),
                 meshPrefix = ScenePath(meshPrefix),
-                placement = PaintPlacement(instance, assemblyView, explosionRatio),
+                placement = PaintPlacement(instance, assemblyView, explosionRatio, textureSlot),
             )
         }.toParcel()
 
@@ -985,6 +1070,16 @@ abstract class SlicerService<E> : Service()
                 ?.value
         }
 
+        override fun sectionViewCut(
+            plate: Array<PlacedModelParcel>,
+            profiles: ProfilesParcel,
+            plane: DoubleArray,
+            meshPath: String,
+        ): String? = runBlocking {
+            val clipping = clippingPlaneOf(plane) ?: return@runBlocking null
+            engine.sectionViewCut(plate.toPlacedModels(), profiles.toProfiles(), clipping, ScenePath(meshPath))?.value
+        }
+
         override fun undoPainting(meshPrefix: String): PaintingParcel = runBlocking { engine.undoPainting(ScenePath(meshPrefix)) }.toParcel()
 
         override fun redoPainting(meshPrefix: String): PaintingParcel = runBlocking { engine.redoPainting(ScenePath(meshPrefix)) }.toParcel()
@@ -1010,6 +1105,16 @@ abstract class SlicerService<E> : Service()
             engine.describeWipeTower(plate.toPlacedModels(), profiles.toProfiles(), plateSettings.toModelSettings())
         }.toParcel()
 
+        override fun ensureBeltPurgeTower(
+            plate: Array<PlacedModelParcel>,
+            profiles: ProfilesParcel,
+            plateSettings: ModelSettingsParcel,
+            signatures: LongArray,
+            prefix: String,
+        ): BeltPurgeTowerParcel = runBlocking {
+            engine.ensureBeltPurgeTower(plate.toPlacedModels(), profiles.toProfiles(), plateSettings.toModelSettings(), signatures.toList(), ScenePath(prefix))
+        }.toParcel()
+
         override fun flatteningPlanes(plateObject: PlacedModelParcel, profiles: ProfilesParcel, placement: DoubleArray): FlatteningPlanesParcel =
             runBlocking {
                 engine.flatteningPlanes(arrayOf(plateObject).toPlacedModels().first(), profiles.toProfiles(), Transform3(placement.toList()))
@@ -1026,6 +1131,7 @@ abstract class SlicerService<E> : Service()
             type: String,
             profiles: ProfilesParcel,
             meshPath: String,
+            size: DoubleArray,
         ): InspectionParcel = runBlocking {
             engine.addPart(
                 arrayOf(plateObject).toPlacedModels().first(),
@@ -1033,6 +1139,7 @@ abstract class SlicerService<E> : Service()
                 VolumeType.valueOf(type),
                 profiles.toProfiles(),
                 ScenePath(meshPath),
+                size.toList(),
             )
         }.toParcel()
 
@@ -1062,20 +1169,36 @@ abstract class SlicerService<E> : Service()
 
         override fun selectBedType(value: String): PresetsParcel = runBlocking { engine.selectBedType(value) }.toParcel()
 
-        override fun resetProjectPresets(): PresetsParcel = runBlocking { engine.resetProjectPresets() }.toParcel()
+        override fun selectNozzleVolumeType(extruder: Int, volumeType: Int): PresetsParcel =
+            runBlocking { engine.selectNozzleVolumeType(extruder, volumeType) }.toParcel()
+
+        override fun setExtruderAmsCount(extruder: Int, ams4: Int, ams1: Int): PresetsParcel =
+            runBlocking { engine.setExtruderAmsCount(extruder, ams4, ams1) }.toParcel()
+
+        override fun resetProjectPresets(keep: Boolean, untickedKinds: Array<String>, untickedIds: Array<String>): PresetsParcel =
+            runBlocking { engine.resetProjectPresets(if (keep) untickedOf(untickedKinds, untickedIds) else null) }.toParcel()
 
         override fun updateSavedPresets() = runBlocking { engine.updateSavedPresets() }
 
-        override fun selectPreset(kind: String, value: String, answers: Array<String>): PresetsParcel =
-            runBlocking { engine.selectPreset(presetChoiceOf(kind, value), answers.map(PresetChangeAction::valueOf)) }.toParcel()
+        override fun selectPreset(kind: String, value: String, answers: Array<PresetChangeAnswerParcel>): PresetsParcel =
+            runBlocking { engine.selectPreset(presetChoiceOf(kind, value), answers.toAnswers()) }.toParcel()
 
         override fun setupPrinters(): SetupPrintersParcel = runBlocking { engine.setupPrinters() }.toParcel()
 
         override fun setupFilaments(models: Array<String>): SetupFilamentsParcel =
             runBlocking { engine.setupFilaments(models.toList()) }.toParcel()
 
-        override fun applySetup(models: Array<String>, filaments: Array<String>, keepChanges: Boolean): PresetsParcel =
-            runBlocking { engine.applySetup(models.toList(), filaments.toList(), keepChanges) }.toParcel()
+        override fun applySetup(
+            models: Array<String>,
+            filaments: Array<String>,
+            keepChanges: Boolean,
+            untickedKinds: Array<String>,
+            untickedIds: Array<String>,
+        ): PresetsParcel = runBlocking { engine.applySetup(models.toList(), filaments.toList(), keepChanges, untickedOf(untickedKinds, untickedIds)) }.toParcel()
+
+        /** The changes a project's UnsavedChangesDialog left unticked, by the PresetKind named beside each. */
+        private fun untickedOf(kinds: Array<String>, ids: Array<String>): Map<PresetKind, List<String>> =
+            kinds.zip(ids).groupBy({ PresetKind.valueOf(it.first) }, { it.second })
 
         override fun setupChangesInstallation(models: Array<String>, filaments: Array<String>): Boolean =
             runBlocking { engine.setupChangesInstallation(models.toList(), filaments.toList()) }
@@ -1169,7 +1292,7 @@ abstract class SlicerService<E> : Service()
             engine.setCompatiblePresets(PresetKind.valueOf(kind), page, key, presets.toList(), answersOf(answerIds, answers))
         }.toParcel()
 
-        override fun addFilament(color: String?): PresetsParcel = runBlocking { engine.addFilament(color) }.toParcel()
+        override fun addFilament(color: String?, preset: String?): PresetsParcel = runBlocking { engine.addFilament(color, preset) }.toParcel()
 
         override fun removeFilament(index: Int): PresetsParcel = runBlocking { engine.removeFilament(index) }.toParcel()
 
@@ -1184,8 +1307,26 @@ abstract class SlicerService<E> : Service()
         override fun selectFilament(index: Int, name: String, action: String): PresetsParcel =
             runBlocking { engine.selectFilament(index, ProfileId(name), PresetChangeAction.valueOf(action)) }.toParcel()
 
-        override fun setFilamentColor(index: Int, color: String): PresetsParcel =
-            runBlocking { engine.setFilamentColor(index, color) }.toParcel()
+        override fun setFilamentColor(index: Int, colors: Array<String>, gradient: Boolean): PresetsParcel =
+            runBlocking { engine.setFilamentColor(index, colors.toList(), gradient) }.toParcel()
+
+        override fun addMixedFilament(mix: MixedFilamentParcel): PresetsParcel = runBlocking { engine.addMixedFilament(mix.toMix()) }.toParcel()
+
+        override fun editMixedFilament(slot: Int, mix: MixedFilamentParcel): PresetsParcel =
+            runBlocking { engine.editMixedFilament(slot, mix.toMix()) }.toParcel()
+
+        override fun previewMixedFilament(mix: MixedFilamentParcel): MixedFilamentPreviewParcel? =
+            runBlocking { engine.previewMixedFilament(mix.toMix()) }?.toParcel()
+
+        override fun filamentColorCodes(index: Int): FilamentColorCodesParcel = runBlocking { engine.filamentColorCodes(index) }.toParcel()
+
+        override fun decomposeColor(slot: Int, target: String, preferredType: String): ColorDecompositionParcel? =
+            runBlocking { engine.decomposeColor(slot, target, preferredType) }?.toParcel()
+
+        override fun standardRecipes(colors: Array<String>, mode: Int): Array<StandardRecipeParcel>? =
+            runBlocking { engine.standardRecipes(colors.toList(), ColorDecomposeMode.entries.getOrElse(mode) { ColorDecomposeMode.CMYW }) }
+                ?.map { it.toParcel() }
+                ?.toTypedArray()
 
         override fun printerConnection(): PrinterConnectionParcel = runBlocking { engine.printerConnection() }.toParcel()
 
@@ -1313,6 +1454,18 @@ abstract class SlicerService<E> : Service()
             engine.setRammingParameters(PresetKind.valueOf(kind), page, parameters, answersOf(answerIds, answers))
         }.toParcel()
 
+        override fun setImexModes(
+            kind: String,
+            page: String,
+            names: Array<String>,
+            tools: Array<String>,
+            gcodes: Array<String>,
+            answerIds: Array<String>,
+            answers: BooleanArray,
+        ): PresetSettingsParcel = runBlocking {
+            engine.setImexModes(PresetKind.valueOf(kind), page, names.toList(), tools.toList(), gcodes.toList(), answersOf(answerIds, answers))
+        }.toParcel()
+
         override fun bedShape(): BedShapeParcel = runBlocking { engine.bedShape() }.toParcel()
 
         override fun loadBedShape(path: String): BedShapeParcel = runBlocking { engine.loadBedShape(ModelPath(path)) }.toParcel()
@@ -1381,6 +1534,20 @@ abstract class SlicerService<E> : Service()
             )
         }.toParcel()
 
+        override fun extruderSync(kind: String, page: String): ExtruderSyncParcel =
+            runBlocking { engine.extruderSync(PresetKind.valueOf(kind), page) }.toParcel()
+
+        override fun syncExtruders(
+            kind: String,
+            page: String,
+            keys: Array<String>,
+            indexes: IntArray,
+            answerIds: Array<String>,
+            answers: BooleanArray,
+        ): PresetSettingsParcel = runBlocking {
+            engine.syncExtruders(PresetKind.valueOf(kind), page, keys.zip(indexes.toList(), ::ExtruderCopy), answersOf(answerIds, answers))
+        }.toParcel()
+
         override fun settingTooltip(kind: String, id: String): Array<OrcaTextParcel> =
             runBlocking { engine.settingTooltip(PresetKind.valueOf(kind), id) }.toParcels()
 
@@ -1393,8 +1560,8 @@ abstract class SlicerService<E> : Service()
 
         override fun suppressFilamentTemperatureWarning(preset: String) = runBlocking { engine.suppressFilamentTemperatureWarning(preset) }
 
-        override fun savePreset(kind: String, name: String, detach: Boolean, saveToProject: Boolean): PresetSettingsParcel =
-            runBlocking { engine.savePreset(PresetKind.valueOf(kind), name, detach, saveToProject) }.toParcel()
+        override fun savePreset(kind: String, name: String, detach: Boolean, saveToProject: Boolean, unticked: Array<String>): PresetSettingsParcel =
+            runBlocking { engine.savePreset(PresetKind.valueOf(kind), name, detach, saveToProject, unticked.toList()) }.toParcel()
 
         override fun deletePreset(kind: String, answerIds: Array<String>, answers: BooleanArray): PresetSettingsParcel =
             runBlocking { engine.deletePreset(PresetKind.valueOf(kind), answersOf(answerIds, answers)) }.toParcel()
@@ -1423,8 +1590,20 @@ abstract class SlicerService<E> : Service()
         override fun validatePlate(plate: Array<PlacedModelParcel>, profiles: ProfilesParcel, plateSettings: ModelSettingsParcel): PlateValidationParcel? =
             runBlocking { engine.validatePlate(plate.toPlacedModels(), profiles.toProfiles(), plateSettings.toModelSettings()) }?.toParcel()
 
+        override fun imexPreSliceWarnings(
+            plate: Array<PlacedModelParcel>,
+            profiles: ProfilesParcel,
+            plateSettings: Array<ModelSettingsParcel>,
+            plates: IntArray,
+        ): ImexWarningsParcel = runBlocking {
+            engine.imexPreSliceWarnings(plate.toPlacedModels(), profiles.toProfiles(), plateSettings.map { it.toModelSettings() }, plates.toList())
+        }.toImexWarningsParcel()
+
         override fun overhangNormalZ(profiles: ProfilesParcel): Double =
             runBlocking { engine.overhangNormalZ(profiles.toProfiles()) }?.toDouble() ?: Double.NaN
+
+        override fun objectMasses(plate: Array<PlacedModelParcel>, profiles: ProfilesParcel): ObjectMassesParcel? =
+            runBlocking { engine.objectMasses(plate.toPlacedModels(), profiles.toProfiles()) }?.toObjectMassesParcel()
 
         override fun thumbnailSizes(profiles: ProfilesParcel): ThumbnailSizesParcel =
             runBlocking { engine.thumbnailSizes(profiles.toProfiles()) }.toParcel()

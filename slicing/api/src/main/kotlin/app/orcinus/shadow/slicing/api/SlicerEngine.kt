@@ -4,9 +4,12 @@ import app.orcinus.shadow.core.model.AppConfigOutcome
 import app.orcinus.shadow.core.model.BedPreview
 import app.orcinus.shadow.core.model.BedShape
 import app.orcinus.shadow.core.model.BedShapeOutcome
+import app.orcinus.shadow.core.model.BeltPurgeTowerOutcome
 import app.orcinus.shadow.core.model.CalibrationParams
 import app.orcinus.shadow.core.model.CalibrationPrinterOutcome
 import app.orcinus.shadow.core.model.ClippingPlane
+import app.orcinus.shadow.core.model.ColorDecomposeMode
+import app.orcinus.shadow.core.model.ColorDecomposition
 import app.orcinus.shadow.core.model.ComparedPresets
 import app.orcinus.shadow.core.model.ConfigExportKind
 import app.orcinus.shadow.core.model.ConfigExportOptionsOutcome
@@ -26,6 +29,9 @@ import app.orcinus.shadow.core.model.CutPartsOutcome
 import app.orcinus.shadow.core.model.CutPlaneOutcome
 import app.orcinus.shadow.core.model.DirtyPresetsOutcome
 import app.orcinus.shadow.core.model.EngineStatus
+import app.orcinus.shadow.core.model.ExtruderCopy
+import app.orcinus.shadow.core.model.ExtruderSyncOutcome
+import app.orcinus.shadow.core.model.FilamentColorCodesOutcome
 import app.orcinus.shadow.core.model.FilamentPresetsOutcome
 import app.orcinus.shadow.core.model.FilamentTemperatureWarning
 import app.orcinus.shadow.core.model.FlatteningPlanesOutcome
@@ -40,6 +46,8 @@ import app.orcinus.shadow.core.model.Manipulation
 import app.orcinus.shadow.core.model.MeshBooleanOperation
 import app.orcinus.shadow.core.model.MeshExportOutcome
 import app.orcinus.shadow.core.model.MeshFormat
+import app.orcinus.shadow.core.model.MixedFilament
+import app.orcinus.shadow.core.model.MixedFilamentPreview
 import app.orcinus.shadow.core.model.ModelInspectionOutcome
 import app.orcinus.shadow.core.model.ModelLoad
 import app.orcinus.shadow.core.model.ModelLoadOutcome
@@ -48,11 +56,11 @@ import app.orcinus.shadow.core.model.ModelSettings
 import app.orcinus.shadow.core.model.ModelSettingsOutcome
 import app.orcinus.shadow.core.model.ModelSettingsRequest
 import app.orcinus.shadow.core.model.ModelSource
-import app.orcinus.shadow.core.model.ObjColorChoice
-import app.orcinus.shadow.core.model.OutputPath
 import app.orcinus.shadow.core.model.ObjectCut
 import app.orcinus.shadow.core.model.ObjectEdit
+import app.orcinus.shadow.core.model.ObjectMass
 import app.orcinus.shadow.core.model.OrcaText
+import app.orcinus.shadow.core.model.OutputPath
 import app.orcinus.shadow.core.model.PaintKind
 import app.orcinus.shadow.core.model.PaintPlacement
 import app.orcinus.shadow.core.model.PaintStroke
@@ -67,6 +75,7 @@ import app.orcinus.shadow.core.model.PlateValidation
 import app.orcinus.shadow.core.model.Point2
 import app.orcinus.shadow.core.model.PresetBundlesOutcome
 import app.orcinus.shadow.core.model.PresetChangeAction
+import app.orcinus.shadow.core.model.PresetChangeAnswer
 import app.orcinus.shadow.core.model.PresetChoice
 import app.orcinus.shadow.core.model.PresetComparisonOutcome
 import app.orcinus.shadow.core.model.PresetCreationOutcome
@@ -94,7 +103,11 @@ import app.orcinus.shadow.core.model.SliceProgress
 import app.orcinus.shadow.core.model.SliceRequest
 import app.orcinus.shadow.core.model.SlicedPlates
 import app.orcinus.shadow.core.model.SlicingProfileSelection
+import app.orcinus.shadow.core.model.StandardRecipe
 import app.orcinus.shadow.core.model.StepMeshOptions
+import app.orcinus.shadow.core.model.TextureImportChoice
+import app.orcinus.shadow.core.model.TexturePaintingOutcome
+import app.orcinus.shadow.core.model.TexturePaintingRequest
 import app.orcinus.shadow.core.model.ThumbnailImage
 import app.orcinus.shadow.core.model.ThumbnailSizesOutcome
 import app.orcinus.shadow.core.model.Transform3
@@ -168,11 +181,32 @@ interface PlateInspector {
     suspend fun overhangNormalZ(profiles: SlicingProfileSelection): Float? = null
 
     /**
+     * GLCanvas3D::CenterOfMass::model_markers(): what the canvas's center of
+     * mass markers weigh of every object of [plate], in its order and in its
+     * own coordinates, with the filament densities of [profiles]; null when
+     * they cannot be read.
+     */
+    suspend fun objectMasses(plate: List<PlacedModel>, profiles: SlicingProfileSelection): List<ObjectMass>? = null
+
+    /**
      * Plater::priv::update_background_process(): [plate] applied to its print
      * and validated, as the desktop app does after every change; null when it
      * cannot be read.
      */
     suspend fun validatePlate(plate: List<PlacedModel>, profiles: SlicingProfileSelection, plateSettings: ModelSettings): PlateValidation? = null
+
+    /**
+     * Plater.cpp's collect_imex_warnings() before the slice button slices: of
+     * the plates at [plates], among the plates whose own settings
+     * [plateSettings] are and whose objects stand in [plate], what a parallel
+     * IDEX/IQEX mode warns of; one list per plate asked for, empty for none.
+     */
+    suspend fun imexPreSliceWarnings(
+        plate: List<PlacedModel>,
+        profiles: SlicingProfileSelection,
+        plateSettings: List<ModelSettings>,
+        plates: List<Int>,
+    ): List<List<String>> = plates.map { emptyList() }
 
     /**
      * Loads [model], writes its mesh to [mesh], and places it as OrcaSlicer
@@ -211,8 +245,8 @@ interface PlateInspector {
         /** StepMeshDialog's answers for the STEP files that asked, by their place among [sources]. */
         stepMeshes: Map<Int, StepMeshOptions> = emptyMap(),
         askMulti: Boolean = false,
-        /** ObjColorDialog's answers for the OBJ files that asked, by their place among [sources]. */
-        objColors: Map<Int, ObjColorChoice> = emptyMap(),
+        /** TextureImportDialog's answers for the files that asked, by their place among [sources]. */
+        textures: Map<Int, TextureImportChoice> = emptyMap(),
         /** The load's percent and the name of the file it reads ("Loading file: %s"). */
         progress: (percent: Int, file: String) -> Unit = { _, _ -> },
     ): ModelLoadOutcome
@@ -397,8 +431,7 @@ interface PlateInspector {
      * the [volumes] (ModelObject::volumes) of the object at [index] that came
      * from a file of its name or are named after it; the engine writes the
      * object anew, named after [prefix], when one changed, and names the
-     * volumes the file had nothing for (ModelLoadOutcome.Success.failed). An
-     * OBJ file with colours waits for ObjColorDialog until [objColor] answers it.
+     * volumes the file had nothing for (ModelLoadOutcome.Success.failed).
      */
     suspend fun reloadVolumes(
         plate: List<PlacedModel>,
@@ -407,7 +440,6 @@ interface PlateInspector {
         source: ModelPath,
         profiles: SlicingProfileSelection,
         prefix: ScenePath,
-        objColor: ObjColorChoice? = null,
     ): ModelLoadOutcome = ModelLoadOutcome.Failure("Reloading volumes from a file is not supported")
 
     /**
@@ -442,26 +474,31 @@ interface PlateInspector {
     suspend fun releaseStepFile()
 
     /**
-     * ObjColorPanel::deal_algo(): the colours of the OBJ file [source] that
-     * waits for ObjColorDialog, clustered into [count] ("#RRGGBB").
+     * TextureImportDialog::start_computation(): the textured mesh of the file
+     * [source] that waits for the dialog, painted as [request] asks, its
+     * meshes written into files whose names start with [prefix]; [progress] is
+     * told the percentage done, on any thread.
      */
-    suspend fun objColorClusters(source: ModelPath, count: Int): List<String> = emptyList()
+    suspend fun texturePainting(
+        source: ModelPath,
+        request: TexturePaintingRequest,
+        prefix: ScenePath,
+        progress: (percent: Int) -> Unit = {},
+    ): TexturePaintingOutcome = TexturePaintingOutcome.Failed
 
-    /** The colours kept for ObjColorDialog are let go. */
-    suspend fun releaseObjColors() {}
+    /** The computation that runs stops at its next check; it returns at once, from any thread. */
+    fun cancelTexturePainting() = Unit
 
-    /**
-     * ObjColorPanel::deal_thumbnail(): the OBJ file [source] that waits for
-     * ObjColorDialog, painted as [choice] says, as one object with one copy
-     * whose meshes are written into files whose names start with [prefix].
-     */
-    suspend fun objColorPreview(source: ModelPath, choice: ObjColorChoice, prefix: ScenePath): ModelLoadOutcome =
-        ModelLoadOutcome.Failure("The OBJ colour thumbnail is not supported")
+    /** The textured meshes kept for TextureImportDialog are let go. */
+    suspend fun releaseTextures() {}
 
     /**
      * ObjectList::load_shape_object(): a [shape] of create_mesh() joins [plate]
      * as an object named [name], in the empty cell nearest to the centre of
-     * the plate. The engine writes its meshes named after [prefix].
+     * the plate. The engine writes its meshes named after [prefix]. [size] holds
+     * the dimensions PrimitiveSizeDialog asks for, in primitive_size_fields()
+     * order; empty, or not one finite value above zero per field, gives the
+     * default size.
      */
     suspend fun addPrimitive(
         plate: List<PlacedModel>,
@@ -469,6 +506,7 @@ interface PlateInspector {
         name: String,
         profiles: SlicingProfileSelection,
         prefix: ScenePath,
+        size: List<Double> = emptyList(),
     ): ModelLoadOutcome
 
     /** One of OrcaSlicer's handy models, the [file] under resources/handy_models; null when it is not there. */
@@ -639,6 +677,24 @@ interface PlateInspector {
     ): WipeTowerOutcome
 
     /**
+     * Plater::priv::ensure_belt_purge_tower(), which update_background_process()
+     * runs on every change: the auto-generated belt purge prisms of a belt
+     * printer, one per plate whose parts print with more than one filament, kept
+     * in sync with the presets, [plateSettings] and what stands on the plates.
+     * [signatures] are the inputs the prisms were last made from, as the last
+     * call answered them (empty at first); a prism whose inputs did not change
+     * stays where it stands. The engine writes the new prisms' meshes named
+     * after [prefix].
+     */
+    suspend fun ensureBeltPurgeTower(
+        plate: List<PlacedModel>,
+        profiles: SlicingProfileSelection,
+        plateSettings: ModelSettings,
+        signatures: List<Long>,
+        prefix: ScenePath,
+    ): BeltPurgeTowerOutcome = BeltPurgeTowerOutcome.Failure("Not supported")
+
+    /**
      * The flushing volumes of the plate (WipingDialog): the matrix the project
      * carries in [plateSettings] as flush_volumes_matrix and flush_multiplier,
      * beside the volumes OrcaSlicer works out from the filament colours.
@@ -707,6 +763,18 @@ interface PlateInspector {
         outputPrefix: ScenePath,
     ): PaintingOutcome = PaintingOutcome.Failure("Renumbering painted filaments is not supported")
 
+    /**
+     * Sidebar::add_custom_filament() with mixed filaments: a physical filament
+     * goes in before them, and what the object is painted with from
+     * [firstFilament] (from 1) on moves up one, as their slots do.
+     */
+    suspend fun shiftPaintedFilaments(
+        plateObject: PlacedModel,
+        firstFilament: Int,
+        profiles: SlicingProfileSelection,
+        outputPrefix: ScenePath,
+    ): PaintingOutcome = PaintingOutcome.Failure("Shifting painted filaments is not supported")
+
     /** One touch of a finger on the model being painted. */
     suspend fun paint(stroke: PaintStroke, meshPrefix: ScenePath): PaintingOutcome
 
@@ -743,6 +811,18 @@ interface PlateInspector {
         plateObject: PlacedModel,
         profiles: SlicingProfileSelection,
         placement: Transform3,
+        plane: ClippingPlane,
+        meshPath: ScenePath,
+    ): ScenePath? = null
+
+    /**
+     * GLCanvas3D::_render_section_view_caps() of the canvas's section view:
+     * every model part of every copy of [plate] cut by [plane], kept above
+     * the plate, written to [meshPath]; null while the plane meets nothing.
+     */
+    suspend fun sectionViewCut(
+        plate: List<PlacedModel>,
+        profiles: SlicingProfileSelection,
         plane: ClippingPlane,
         meshPath: ScenePath,
     ): ScenePath? = null
@@ -807,7 +887,7 @@ interface PlateInspector {
      * ObjectList::load_generic_subobject(): one of OrcaSlicer's shapes joins
      * [plateObject] as a part, a negative volume, a modifier, or a support
      * blocker or enforcer. The engine writes the part's mesh to [mesh] and
-     * reports where it stands in the object.
+     * reports where it stands in the object. [size] is as addPrimitive() takes it.
      */
     suspend fun addPart(
         plateObject: PlacedModel,
@@ -815,6 +895,7 @@ interface PlateInspector {
         type: VolumeType,
         profiles: SlicingProfileSelection,
         mesh: ScenePath,
+        size: List<Double> = emptyList(),
     ): ModelInspectionOutcome
 
     /** The faces [plateObject], with its parts, can lie on with the instance transformation [placement]. */
@@ -885,7 +966,7 @@ interface PresetManager {
      * preset, then of the presets that depend on it; [answers] are what the
      * user answered so far, in that order.
      */
-    suspend fun selectPreset(choice: PresetChoice, answers: List<PresetChangeAction> = emptyList()): PresetsOutcome
+    suspend fun selectPreset(choice: PresetChoice, answers: List<PresetChangeAnswer> = emptyList()): PresetsOutcome
 
     /**
      * GUI_App::has_current_preset_changes(): the presets of the process,
@@ -902,8 +983,29 @@ interface PresetManager {
      */
     suspend fun selectBedType(value: String): PresetsOutcome = presets()
 
-    /** A new project: the presets the project before brought go (reset_project_embedded_presets). */
-    suspend fun resetProjectPresets(): PresetsOutcome = presets()
+    /**
+     * combo_flow of a sidebar extruder card (TabPrinter::set_extruder_volume_type()):
+     * [extruder], -1 for the card of a printer that is not a dual one, takes
+     * the nozzle volume type [volumeType] (NozzleVolumeType), which OrcaSlicer
+     * remembers for the printer.
+     */
+    suspend fun selectNozzleVolumeType(extruder: Int, volumeType: Int): PresetsOutcome = presets()
+
+    /**
+     * AMSCountPopupWindow::SetAMSCount(): the AMS of four slots [ams4] and of
+     * one slot [ams1] installed on [extruder], which the filament grouping plans with.
+     */
+    suspend fun setExtruderAmsCount(extruder: Int, ams4: Int, ams1: Int): PresetsOutcome = presets()
+
+    /**
+     * A new project: the presets the project before brought go
+     * (reset_project_embedded_presets). With [kept], the Transfer of
+     * GUI_App::check_and_keep_current_preset_changes(): every preset with
+     * unsaved changes first keeps those whose box was ticked, all but the ids
+     * [kept] holds for its kind (get_selected_options(type)), and the presets
+     * left selected take them (apply_keeped_preset_modifications()).
+     */
+    suspend fun resetProjectPresets(kept: Map<PresetKind, List<String>>? = null): PresetsOutcome = presets()
 
     /**
      * GUI_App::update_saved_preset_from_current_preset(): a saved or new
@@ -968,8 +1070,12 @@ interface PresetManager {
     suspend fun addFilamentPreset(filamentId: String, printer: String, preset: String, answers: Map<String, Boolean> = emptyMap()): PresetCreationOutcome =
         PresetCreationOutcome.Failure("not supported")
 
-    /** Sidebar::add_custom_filament(): another filament joins the plate, with [color] ("#RRGGBB") or the palette's next one. */
-    suspend fun addFilament(color: String? = null): PresetsOutcome
+    /**
+     * Sidebar::add_custom_filament(): another filament joins the plate, with
+     * [color] ("#RRGGBB") or the palette's next one, and the preset [preset]
+     * when it names one (TextureImportDialog's new filaments).
+     */
+    suspend fun addFilament(color: String? = null, preset: String? = null): PresetsOutcome
 
     /** Sidebar::delete_filament(): the filament at [index] leaves it; the first one stays. */
     suspend fun removeFilament(index: Int): PresetsOutcome
@@ -977,8 +1083,42 @@ interface PresetManager {
     /** The preset of the filament at [index]. */
     suspend fun selectFilament(index: Int, name: ProfileId, action: PresetChangeAction = PresetChangeAction.ASK): PresetsOutcome
 
-    /** The colour the sidebar shows for the filament at [index]. */
-    suspend fun setFilamentColor(index: Int, color: String): PresetsOutcome
+    /**
+     * PlaterPresetComboBox::sync_colour_config() after the colour picker's OK:
+     * the filament at [index] takes [colors] ("#RRGGBB", or "#RRGGBBAA" with
+     * transparency; the first is its filament_colour), fading when [gradient].
+     */
+    suspend fun setFilamentColor(index: Int, colors: List<String>, gradient: Boolean): PresetsOutcome
+
+    /** Sidebar::add_mixed_filament() after MixedFilamentDialog's OK: the mix joins the plate as its last filament. */
+    suspend fun addMixedFilament(mix: MixedFilament): PresetsOutcome = PresetsOutcome.Failure("Mixed filaments are not supported")
+
+    /** Sidebar::edit_mixed_filament() after the dialog's OK: the mixed filament at [slot] takes the mix. */
+    suspend fun editMixedFilament(slot: Int, mix: MixedFilament): PresetsOutcome = PresetsOutcome.Failure("Mixed filaments are not supported")
+
+    /** MixedFilamentDialog's preview, OK state and recommendations for the mix; null when the engine cannot tell. */
+    suspend fun previewMixedFilament(mix: MixedFilament): MixedFilamentPreview? = null
+
+    /**
+     * ColorDecomposeDialog of the filament at [slot] (Sidebar::decompose_filament_color()),
+     * or of [target] with no source filament ([slot] -1, TextureImportDialog's
+     * "Decompose Color"): the results of its modes for [preferredType], empty
+     * for the type the dialog opens with; null when the engine cannot tell.
+     */
+    suspend fun decomposeColor(slot: Int, target: String = "", preferredType: String = ""): ColorDecomposition? = null
+
+    /**
+     * PlaterPresetComboBox's clr_picker: what FilamentPickerDialog offers for
+     * the filament at [index], Bambu Lab's official colours of its preset.
+     */
+    suspend fun filamentColorCodes(index: Int): FilamentColorCodesOutcome = FilamentColorCodesOutcome.Failure("The official colours are not supported")
+
+    /**
+     * TextureImportDialog::apply_auto_standard_mix(): lookup_standard_recipe()
+     * of each of [colors] in [mode] (CMYW or RYBW) for PLA Basic, null for a
+     * colour without one; null when the engine cannot tell.
+     */
+    suspend fun standardRecipes(colors: List<String>, mode: ColorDecomposeMode): List<StandardRecipe?>? = null
 
     /** ParamsDialog closing (Sidebar::finish_param_edit()): the filament tab edits no slot any more. */
     suspend fun finishFilamentEdit() {}
@@ -995,9 +1135,16 @@ interface PresetManager {
     /**
      * The Setup Wizard's Finish: installs the printer models with the ids
      * [models], each with all its nozzle diameters, and the [filaments] in place
-     * of the installed ones, and selects the printer it added first.
+     * of the installed ones, and selects the printer it added first. With
+     * [keepChanges], the presets it leaves selected take the unsaved changes
+     * but for the ones left unticked, [unticked] by preset kind.
      */
-    suspend fun applySetup(models: List<String>, filaments: List<String>, keepChanges: Boolean = false): PresetsOutcome
+    suspend fun applySetup(
+        models: List<String>,
+        filaments: List<String>,
+        keepChanges: Boolean = false,
+        unticked: Map<PresetKind, List<String>> = emptyMap(),
+    ): PresetsOutcome
 
     /**
      * GuideFrame::apply_config()'s check_unsaved_preset_changes: the wizard
@@ -1165,6 +1312,21 @@ interface PresetSettingsEditor {
         answers: Map<String, Boolean> = emptyMap(),
     ): PresetSettingsOutcome
 
+    /**
+     * IMEXModesCtrl::on_change of the printer tab's "Modes": the IDEX/IQEX
+     * mode table as the editor holds it, one entry of [names], [tools] and
+     * [gcodes] per row, becomes the edited printer's imex_mode_names,
+     * imex_mode_active_tools and imex_mode_gcodes.
+     */
+    suspend fun setImexModes(
+        kind: PresetKind,
+        page: String,
+        names: List<String>,
+        tools: List<String>,
+        gcodes: List<String>,
+        answers: Map<String, Boolean> = emptyMap(),
+    ): PresetSettingsOutcome = PresetSettingsOutcome.Failure("The IDEX/IQEX modes cannot be edited")
+
     /** BedShapeDialog: the printable area of the edited printer, as its dialog shows it. */
     suspend fun bedShape(): BedShapeOutcome
 
@@ -1202,6 +1364,22 @@ interface PresetSettingsEditor {
         model: ModelSettingsRequest = ModelSettingsRequest(),
     ): PresetSettingsOutcome
 
+    /**
+     * Tab::m_extruder_sync's button: what Tab::sync_excluder()'s dialog offers
+     * to copy on [page], from the switch's selection to the other extruders
+     * (or a filament's other nozzle variants).
+     */
+    suspend fun extruderSync(kind: PresetKind, page: String): ExtruderSyncOutcome =
+        ExtruderSyncOutcome.Failure("Copying between extruders is not supported")
+
+    /** The dialog's Yes: the values of the ticked boxes, [copies], take the source's. */
+    suspend fun syncExtruders(
+        kind: PresetKind,
+        page: String,
+        copies: List<ExtruderCopy>,
+        answers: Map<String, Boolean> = emptyMap(),
+    ): PresetSettingsOutcome = PresetSettingsOutcome.Failure("Copying between extruders is not supported")
+
     /** The tooltip of the setting [id]'s field, with the parent preset's value and the range; empty when unknown. */
     suspend fun settingTooltip(kind: PresetKind, id: String): List<OrcaText>
 
@@ -1211,9 +1389,17 @@ interface PresetSettingsEditor {
     /**
      * Saves the edited preset as [name] and selects it: a new preset as a user
      * preset, or inside the project with [saveToProject]; [detach] cuts it from
-     * its parent (SavePresetDialog's "Detach from parent").
+     * its parent (SavePresetDialog's "Detach from parent"). The changes
+     * UnsavedChangesDialog's Save left unticked, [unticked], go back to the
+     * saved values first.
      */
-    suspend fun savePreset(kind: PresetKind, name: String, detach: Boolean = false, saveToProject: Boolean = false): PresetSettingsOutcome
+    suspend fun savePreset(
+        kind: PresetKind,
+        name: String,
+        detach: Boolean = false,
+        saveToProject: Boolean = false,
+        unticked: List<String> = emptyList(),
+    ): PresetSettingsOutcome
 
     /**
      * Tab::validate_filament_temperature_pairs() of the edited filament preset,

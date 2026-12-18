@@ -10,6 +10,7 @@ import app.orcinus.shadow.core.model.BedPreview
 import app.orcinus.shadow.core.model.BedShape
 import app.orcinus.shadow.core.model.BedShapeOutcome
 import app.orcinus.shadow.core.model.BedTypeChoice
+import app.orcinus.shadow.core.model.BeltPurgeTowerOutcome
 import app.orcinus.shadow.core.model.BoundingSphere
 import app.orcinus.shadow.core.model.BrimEarHit
 import app.orcinus.shadow.core.model.BrimEarsOutcome
@@ -22,56 +23,9 @@ import app.orcinus.shadow.core.model.CalibrationParams
 import app.orcinus.shadow.core.model.CalibrationPrinter
 import app.orcinus.shadow.core.model.CalibrationPrinterOutcome
 import app.orcinus.shadow.core.model.ClippingPlane
-import app.orcinus.shadow.core.model.EmbossData
-import app.orcinus.shadow.core.model.EmbossKind
-import app.orcinus.shadow.core.model.EmbossPlacement
-import app.orcinus.shadow.core.model.EmbossVolume
-import app.orcinus.shadow.core.model.EmbossVolumeOutcome
-import app.orcinus.shadow.core.model.ExportedMesh
-import app.orcinus.shadow.core.model.FilamentTemperatureWarning
-import app.orcinus.shadow.core.model.FontFace
-import app.orcinus.shadow.core.model.LayerEditing
-import app.orcinus.shadow.core.model.LayerEditingOutcome
-import app.orcinus.shadow.core.model.LayerHeightEdit
-import app.orcinus.shadow.core.model.MeasureHoverOutcome
-import app.orcinus.shadow.core.model.MeasureOutcome
-import app.orcinus.shadow.core.model.MeasureRay
-import app.orcinus.shadow.core.model.MeasureReset
-import app.orcinus.shadow.core.model.MeasureEdit
-import app.orcinus.shadow.core.model.MeasureEditOutcome
-import app.orcinus.shadow.core.model.MeasuredVolume
-import app.orcinus.shadow.core.model.MeshBooleanOperation
-import app.orcinus.shadow.core.model.MeshErrors
-import app.orcinus.shadow.core.model.ObjColorChoice
-import app.orcinus.shadow.core.model.ObjColorQuestion
-import app.orcinus.shadow.core.model.PaintPlacement
-import app.orcinus.shadow.core.model.PlateCircle
-import app.orcinus.shadow.core.model.PlateNotice
-import app.orcinus.shadow.core.model.PlateNoticeKind
-import app.orcinus.shadow.core.model.PresetBundleInfo
-import app.orcinus.shadow.core.model.PresetBundleType
-import app.orcinus.shadow.core.model.PresetBundlesOutcome
-import app.orcinus.shadow.core.model.PrintedObject
-import app.orcinus.shadow.core.model.ProfileCheckAnswer
-import app.orcinus.shadow.core.model.ProfileDownload
-import app.orcinus.shadow.core.model.ProfileUpdate
-import app.orcinus.shadow.core.model.ProfileUpdateRequest
-import app.orcinus.shadow.core.model.ProfilesOverview
-import app.orcinus.shadow.core.model.SelectedCopy
-import app.orcinus.shadow.core.model.SliceNotice
-import app.orcinus.shadow.core.model.SliceNoticeLevel
-import app.orcinus.shadow.core.model.SlicedPlates
-import app.orcinus.shadow.core.model.StoredTextStyles
-import app.orcinus.shadow.core.model.SvgFileEdit
-import app.orcinus.shadow.core.model.SvgPreview
-import app.orcinus.shadow.core.model.SvgPreviewOutcome
-import app.orcinus.shadow.core.model.SvgWarning
-import app.orcinus.shadow.core.model.TextHorizontalAlign
-import app.orcinus.shadow.core.model.TextStyle
-import app.orcinus.shadow.core.model.TextStylesOutcome
-import app.orcinus.shadow.core.model.EmbossTransform
-import app.orcinus.shadow.core.model.TextVerticalAlign
-import app.orcinus.shadow.core.model.Vector3
+import app.orcinus.shadow.core.model.ColorDecomposeMode
+import app.orcinus.shadow.core.model.ColorDecomposeResult
+import app.orcinus.shadow.core.model.ColorDecomposition
 import app.orcinus.shadow.core.model.ColorRgba
 import app.orcinus.shadow.core.model.ComparedPresets
 import app.orcinus.shadow.core.model.ConfigExportEntry
@@ -80,6 +34,16 @@ import app.orcinus.shadow.core.model.ConfigExportOptionsOutcome
 import app.orcinus.shadow.core.model.ConfigOverwriteAnswer
 import app.orcinus.shadow.core.model.ConfigTransferOutcome
 import app.orcinus.shadow.core.model.CopyClearance
+import app.orcinus.shadow.core.model.CopyIndex
+import app.orcinus.shadow.core.model.DecomposeBaseColor
+import app.orcinus.shadow.core.model.DecomposeComponent
+import app.orcinus.shadow.core.model.DecomposeMissingComponent
+import app.orcinus.shadow.core.model.ExtruderCopy
+import app.orcinus.shadow.core.model.ExtruderSyncOutcome
+import app.orcinus.shadow.core.model.PresetChangeAnswer
+import app.orcinus.shadow.core.model.StandardRecipe
+import app.orcinus.shadow.core.model.colorsOf
+import app.orcinus.shadow.core.model.exclusionVolumesOf
 import app.orcinus.shadow.core.model.CopyPlacement
 import app.orcinus.shadow.core.model.CreateFilamentOptionsOutcome
 import app.orcinus.shadow.core.model.CreateFilamentRequest
@@ -99,11 +63,23 @@ import app.orcinus.shadow.core.model.CutPlaneOutcome
 import app.orcinus.shadow.core.model.CutPreviewPart
 import app.orcinus.shadow.core.model.DirtyPreset
 import app.orcinus.shadow.core.model.DirtyPresetsOutcome
+import app.orcinus.shadow.core.model.EmbossData
+import app.orcinus.shadow.core.model.EmbossKind
+import app.orcinus.shadow.core.model.EmbossPlacement
+import app.orcinus.shadow.core.model.EmbossTransform
+import app.orcinus.shadow.core.model.EmbossVolume
+import app.orcinus.shadow.core.model.EmbossVolumeOutcome
 import app.orcinus.shadow.core.model.EngineStatus
 import app.orcinus.shadow.core.model.EngineVersion
+import app.orcinus.shadow.core.model.ExportedMesh
 import app.orcinus.shadow.core.model.FilamentPresetChoice
 import app.orcinus.shadow.core.model.FilamentPresetList
+import app.orcinus.shadow.core.model.FilamentColorCode
+import app.orcinus.shadow.core.model.FilamentColorCodes
+import app.orcinus.shadow.core.model.FilamentColorCodesOutcome
+import app.orcinus.shadow.core.model.FilamentColorType
 import app.orcinus.shadow.core.model.FilamentPresetsOutcome
+import app.orcinus.shadow.core.model.FilamentTemperatureWarning
 import app.orcinus.shadow.core.model.FlatteningPlane
 import app.orcinus.shadow.core.model.FlatteningPlanesOutcome
 import app.orcinus.shadow.core.model.FlowRateCalibration
@@ -111,41 +87,73 @@ import app.orcinus.shadow.core.model.FlushOption
 import app.orcinus.shadow.core.model.FlushVolumes
 import app.orcinus.shadow.core.model.FlushVolumesChange
 import app.orcinus.shadow.core.model.FlushVolumesOutcome
+import app.orcinus.shadow.core.model.FontFace
 import app.orcinus.shadow.core.model.GcodeLoadOutcome
 import app.orcinus.shadow.core.model.GcodePlaceholderInfo
 import app.orcinus.shadow.core.model.GcodePlaceholdersOutcome
 import app.orcinus.shadow.core.model.GcodeSettingsIds
+import app.orcinus.shadow.core.model.GradientPoint
+import app.orcinus.shadow.core.model.LayerEditing
+import app.orcinus.shadow.core.model.LayerEditingOutcome
 import app.orcinus.shadow.core.model.LayerGcode
 import app.orcinus.shadow.core.model.LayerGcodeRules
 import app.orcinus.shadow.core.model.LayerGcodeType
+import app.orcinus.shadow.core.model.LayerHeightEdit
 import app.orcinus.shadow.core.model.LayerRange
 import app.orcinus.shadow.core.model.LoadedObject
 import app.orcinus.shadow.core.model.LoadedProject
 import app.orcinus.shadow.core.model.Manipulation
+import app.orcinus.shadow.core.model.MeasureEdit
+import app.orcinus.shadow.core.model.MeasureEditOutcome
+import app.orcinus.shadow.core.model.MeasureHoverOutcome
+import app.orcinus.shadow.core.model.MeasureOutcome
+import app.orcinus.shadow.core.model.MeasureRay
+import app.orcinus.shadow.core.model.MeasureReset
+import app.orcinus.shadow.core.model.MeasuredVolume
+import app.orcinus.shadow.core.model.MeshBooleanOperation
+import app.orcinus.shadow.core.model.MeshErrors
 import app.orcinus.shadow.core.model.MeshExportOutcome
 import app.orcinus.shadow.core.model.MeshFormat
+import app.orcinus.shadow.core.model.MixedFilament
+import app.orcinus.shadow.core.model.MixedFilamentPreview
+import app.orcinus.shadow.core.model.MixedFilamentRecommendation
+import app.orcinus.shadow.core.model.MixedFilamentSlot
+import app.orcinus.shadow.core.model.ExtruderCard
+import app.orcinus.shadow.core.model.NozzleFlowType
 import app.orcinus.shadow.core.model.ModelDimensions
 import app.orcinus.shadow.core.model.ModelInspection
 import app.orcinus.shadow.core.model.ModelInspectionOutcome
 import app.orcinus.shadow.core.model.ModelLoad
 import app.orcinus.shadow.core.model.ModelLoadOutcome
 import app.orcinus.shadow.core.model.ModelPath
+import app.orcinus.shadow.core.model.ImexCarriage
+import app.orcinus.shadow.core.model.ImexGhostHead
+import app.orcinus.shadow.core.model.ImexMarkerPlan
+import app.orcinus.shadow.core.model.ImexModeChoice
+import app.orcinus.shadow.core.model.ImexModeKind
+import app.orcinus.shadow.core.model.ImexVizTheme
+import app.orcinus.shadow.core.model.ImexZone
+import app.orcinus.shadow.core.model.ImexZoneKind
 import app.orcinus.shadow.core.model.ModelSettings
 import app.orcinus.shadow.core.model.ModelSettingsOutcome
 import app.orcinus.shadow.core.model.ModelSettingsRequest
 import app.orcinus.shadow.core.model.ModelSource
 import app.orcinus.shadow.core.model.ObjectCut
 import app.orcinus.shadow.core.model.ObjectEdit
+import app.orcinus.shadow.core.model.ObjectMass
 import app.orcinus.shadow.core.model.ObjectPart
 import app.orcinus.shadow.core.model.ObjectVolume
 import app.orcinus.shadow.core.model.OrcaText
 import app.orcinus.shadow.core.model.OutputPath
 import app.orcinus.shadow.core.model.PaintKind
+import app.orcinus.shadow.core.model.PaintPlacement
+import app.orcinus.shadow.core.model.PaintRay
 import app.orcinus.shadow.core.model.PaintStroke
 import app.orcinus.shadow.core.model.PaintedFacets
 import app.orcinus.shadow.core.model.PaintedSurface
 import app.orcinus.shadow.core.model.PaintingOutcome
 import app.orcinus.shadow.core.model.PlacedModel
+import app.orcinus.shadow.core.model.PlateCircle
 import app.orcinus.shadow.core.model.PlateDescription
 import app.orcinus.shadow.core.model.PlateDescriptionOutcome
 import app.orcinus.shadow.core.model.PlateGeometry
@@ -154,9 +162,14 @@ import app.orcinus.shadow.core.model.PlateInstance
 import app.orcinus.shadow.core.model.PlateJob
 import app.orcinus.shadow.core.model.PlateJobProgress
 import app.orcinus.shadow.core.model.PlateManipulation
+import app.orcinus.shadow.core.model.PlateNotice
+import app.orcinus.shadow.core.model.PlateNoticeKind
 import app.orcinus.shadow.core.model.PlateValidation
 import app.orcinus.shadow.core.model.PlateValidationMessage
 import app.orcinus.shadow.core.model.Point2
+import app.orcinus.shadow.core.model.PresetBundleInfo
+import app.orcinus.shadow.core.model.PresetBundleType
+import app.orcinus.shadow.core.model.PresetBundlesOutcome
 import app.orcinus.shadow.core.model.PresetChange
 import app.orcinus.shadow.core.model.PresetChangeAction
 import app.orcinus.shadow.core.model.PresetChoice
@@ -171,12 +184,19 @@ import app.orcinus.shadow.core.model.PresetNamesOutcome
 import app.orcinus.shadow.core.model.PresetSettingsOutcome
 import app.orcinus.shadow.core.model.Presets
 import app.orcinus.shadow.core.model.PresetsOutcome
+import app.orcinus.shadow.core.model.PrintedObject
 import app.orcinus.shadow.core.model.PrinterConnectionOutcome
+import app.orcinus.shadow.core.model.ProfileCheckAnswer
+import app.orcinus.shadow.core.model.ProfileDownload
 import app.orcinus.shadow.core.model.ProfileId
+import app.orcinus.shadow.core.model.ProfileUpdate
+import app.orcinus.shadow.core.model.ProfileUpdateRequest
+import app.orcinus.shadow.core.model.ProfilesOverview
 import app.orcinus.shadow.core.model.ProjectPlate
 import app.orcinus.shadow.core.model.ProjectSaveOutcome
 import app.orcinus.shadow.core.model.ScenePath
 import app.orcinus.shadow.core.model.SearchCatalogOutcome
+import app.orcinus.shadow.core.model.SelectedCopy
 import app.orcinus.shadow.core.model.SettingsMode
 import app.orcinus.shadow.core.model.SettingsTabOutcome
 import app.orcinus.shadow.core.model.SetupFilament
@@ -187,17 +207,54 @@ import app.orcinus.shadow.core.model.SimplifyConfig
 import app.orcinus.shadow.core.model.SimplifyOutcome
 import app.orcinus.shadow.core.model.SliceFailureCode
 import app.orcinus.shadow.core.model.SliceJobId
+import app.orcinus.shadow.core.model.SliceNotice
+import app.orcinus.shadow.core.model.SliceNoticeLevel
 import app.orcinus.shadow.core.model.SliceOutcome
 import app.orcinus.shadow.core.model.SliceProgress
 import app.orcinus.shadow.core.model.SliceRequest
 import app.orcinus.shadow.core.model.SliceStage
 import app.orcinus.shadow.core.model.SliceStatistics
+import app.orcinus.shadow.core.model.SlicedPlates
 import app.orcinus.shadow.core.model.SlicingProfileSelection
+import app.orcinus.shadow.core.model.SolidMass
 import app.orcinus.shadow.core.model.StepMeshOptions
+import app.orcinus.shadow.core.model.StoredTextStyles
+import app.orcinus.shadow.core.model.SvgFileEdit
+import app.orcinus.shadow.core.model.SvgPreview
+import app.orcinus.shadow.core.model.SvgPreviewOutcome
+import app.orcinus.shadow.core.model.SvgWarning
+import app.orcinus.shadow.core.model.TextHorizontalAlign
+import app.orcinus.shadow.core.model.TextStyle
+import app.orcinus.shadow.core.model.TextStylesOutcome
+import app.orcinus.shadow.core.model.TextVerticalAlign
+import app.orcinus.shadow.core.model.TextureAnchor
+import app.orcinus.shadow.core.model.TextureBlend
+import app.orcinus.shadow.core.model.TextureDisplacementOutcome
+import app.orcinus.shadow.core.model.TextureDisplacementPreviewOutcome
+import app.orcinus.shadow.core.model.TextureDisplacementState
+import app.orcinus.shadow.core.model.TextureFilamentEntry
+import app.orcinus.shadow.core.model.TextureFilamentKind
+import app.orcinus.shadow.core.model.TextureImportChoice
+import app.orcinus.shadow.core.model.TextureImportOutcome
+import app.orcinus.shadow.core.model.TextureImageAdjust
+import app.orcinus.shadow.core.model.TextureImportQuestion
+import app.orcinus.shadow.core.model.TextureJob
+import app.orcinus.shadow.core.model.TextureLayerEdit
+import app.orcinus.shadow.core.model.TextureLayerSettings
+import app.orcinus.shadow.core.model.TextureLayerState
+import app.orcinus.shadow.core.model.TextureLibraryEntry
+import app.orcinus.shadow.core.model.TexturePaintingOutcome
+import app.orcinus.shadow.core.model.TexturePaintingRequest
+import app.orcinus.shadow.core.model.TexturePreviewColor
+import app.orcinus.shadow.core.model.TextureProjection
+import app.orcinus.shadow.core.model.TextureStackOptions
+import app.orcinus.shadow.core.model.TextureTileMethod
+import app.orcinus.shadow.core.model.TextureViewKind
 import app.orcinus.shadow.core.model.ThumbnailImage
 import app.orcinus.shadow.core.model.ThumbnailSize
 import app.orcinus.shadow.core.model.ThumbnailSizesOutcome
 import app.orcinus.shadow.core.model.Transform3
+import app.orcinus.shadow.core.model.Vector3
 import app.orcinus.shadow.core.model.VolumeDescription
 import app.orcinus.shadow.core.model.VolumeDescriptionOutcome
 import app.orcinus.shadow.core.model.VolumeManipulation
@@ -222,6 +279,7 @@ import app.orcinus.shadow.slicing.api.PresetSettingsEditor
 import app.orcinus.shadow.slicing.api.ProfileUpdater
 import app.orcinus.shadow.slicing.api.SliceProgressListener
 import app.orcinus.shadow.slicing.api.SlicerEngine
+import app.orcinus.shadow.slicing.api.TextureDisplacementEditor
 import app.orcinus.shadow.slicing.api.Troubleshooting
 import app.orcinus.shadow.slicing.api.profilesOverviewOf
 import java.io.File
@@ -245,6 +303,7 @@ class NativeSlicerEngine(context: Context) :
     EmbossEditor,
     PlateMeasurer,
     BrimEarsEditor,
+    TextureDisplacementEditor,
     ProfileUpdater,
     Troubleshooting {
     private val applicationContext = context.applicationContext
@@ -366,11 +425,76 @@ class NativeSlicerEngine(context: Context) :
                             )
                         }
                     },
+                    imexZones = imexZones(plate),
+                    imexTheme = ImexVizTheme.entries.getOrElse(plate.imexVizTheme) { ImexVizTheme.STANDARD },
+                    imexMarkerPlans = imexMarkerPlans(plate),
+                    imexGhostHeads = plate.imexGhostHeads.indices.map { index ->
+                        ImexGhostHead(
+                            mode = plate.imexGhostModes[index],
+                            head = plate.imexGhostHeads[index],
+                            transform = Transform3(List(16) { plate.imexGhostTransforms[index * 16 + it] }),
+                        )
+                    },
+                    exclusionVolumes = exclusionVolumesOf(
+                        plate.exclusionVolumeExtruders,
+                        plate.exclusionVolumeRanges,
+                        plate.exclusionVolumeCounts,
+                        List(plate.exclusionVolumePoints.size / 2) {
+                            Point2(plate.exclusionVolumePoints[it * 2].toDouble(), plate.exclusionVolumePoints[it * 2 + 1].toDouble())
+                        },
+                    ),
+                    exclusionColors = colorsOf(plate.exclusionExtruderColors),
+                    beltOpenY = plate.beltOpenY,
+                    gravityUp = plate.gravityUp.takeIf { it.size == 3 }?.let { Vector3(it[0], it[1], it[2]) },
                 ),
                 filamentColor = decodeColor(plate.filamentColour),
                 hotendModel = plate.hotendModelMesh.ifBlank { null }?.let(::ScenePath),
             ),
         )
+    }
+
+    /** GCodeViewer::resolve_imex_marker_plan() of the plate's modes, each its carriages from the carriages one after another. */
+    private fun imexMarkerPlans(plate: NativePlateDescription): List<ImexMarkerPlan> {
+        var at = 0
+        return plate.imexMarkerModes.indices.map { index ->
+            val count = plate.imexMarkerCounts[index]
+            val carriages = List(count) { carriage ->
+                val values = plate.imexMarkerCarriages
+                val base = (at + carriage) * 6
+                ImexCarriage(
+                    head = plate.imexMarkerHeads[at + carriage],
+                    mirrorX = values[base] != 0f,
+                    mirrorY = values[base + 1] != 0f,
+                    xTerm = values[base + 2].toDouble(),
+                    yTerm = values[base + 3].toDouble(),
+                    boxOffsetX = values[base + 4].toDouble(),
+                    boxOffsetY = values[base + 5].toDouble(),
+                )
+            }
+            at += count
+            ImexMarkerPlan(
+                mode = plate.imexMarkerModes[index],
+                primaryHead = plate.imexMarkerPrimaryHeads[index],
+                primaryBoxOffsetX = plate.imexMarkerBoxes[index * 4].toDouble(),
+                primaryBoxOffsetY = plate.imexMarkerBoxes[index * 4 + 1].toDouble(),
+                boxWidthX = plate.imexMarkerBoxes[index * 4 + 2].toDouble(),
+                boxWidthY = plate.imexMarkerBoxes[index * 4 + 3].toDouble(),
+                carriages = carriages,
+            )
+        }
+    }
+
+    /** The IDEX/IQEX zones of the plate's modes, each its corners from the triangles one after another. */
+    private fun imexZones(plate: NativePlateDescription): List<ImexZone> {
+        var at = 0
+        return plate.imexZoneCounts.indices.mapNotNull { index ->
+            val count = plate.imexZoneCounts[index]
+            val corners = List(count) { corner ->
+                Point2(plate.imexZoneTriangles[(at + corner) * 2].toDouble(), plate.imexZoneTriangles[(at + corner) * 2 + 1].toDouble())
+            }
+            at += count
+            ImexZoneKind.entries.getOrNull(plate.imexZoneKinds[index])?.let { ImexZone(plate.imexZoneModes[index], it, corners) }
+        }
     }
 
     override suspend fun inspect(
@@ -404,7 +528,7 @@ class NativeSlicerEngine(context: Context) :
         chosen: Boolean,
         stepMeshes: Map<Int, StepMeshOptions>,
         askMulti: Boolean,
-        objColors: Map<Int, ObjColorChoice>,
+        textures: Map<Int, TextureImportChoice>,
         progress: (percent: Int, file: String) -> Unit,
     ): ModelLoadOutcome = withContext(Dispatchers.IO) {
         val engineStatus = status()
@@ -412,7 +536,7 @@ class NativeSlicerEngine(context: Context) :
             return@withContext ModelLoadOutcome.Failure(engineStatus.message ?: "OrcaSlicer engine is not ready")
         }
         val stepMesh = sources.indices.map { stepMeshes[it] }
-        val objColor = sources.indices.map { objColors[it] }
+        val texture = sources.indices.map { textures[it] }
         loadCancelled = false
         // The dialog changes only when what it shows does.
         var shown: Pair<Int, String>? = null
@@ -433,8 +557,9 @@ class NativeSlicerEngine(context: Context) :
             stepAngle = stepMesh.map { it?.angleDeflection ?: 0.0 }.toDoubleArray(),
             stepSplit = stepMesh.map { it?.splitCompound ?: false }.toBooleanArray(),
             askMulti = askMulti,
-            objColorChosen = objColor.map { it != null }.toBooleanArray(),
-            objColorFilaments = objColor.map { it?.clusterFilaments.orEmpty().toIntArray() }.toTypedArray(),
+            // TextureImportAnswer in orca_engine_adapter.hpp: none for a file not answered.
+            textureAnswers = texture.map { (it?.answer?.ordinal?.plus(1) ?: 0).toLong() }.toLongArray(),
+            textureFilaments = texture.map { it?.clusterFilaments.orEmpty().toIntArray() }.toTypedArray(),
             progressListener = { percent, file ->
                 if (shown != percent to file) {
                     shown = percent to file
@@ -1046,7 +1171,7 @@ class NativeSlicerEngine(context: Context) :
             if (ears.status != NativeSceneStatus.SUCCESS) {
                 BrimEarsOutcome.Failure(ears.message.ifBlank { "OrcaSlicer could not open the brim ears" })
             } else {
-                BrimEarsOutcome.Success(BrimEarsSetup(ears.detectionRadiusMax, ears.defaultHeadDiameter, ears.painted))
+                BrimEarsOutcome.Success(BrimEarsSetup(ears.detectionRadiusMax, ears.defaultHeadRadius, ears.painted))
             }
         }
 
@@ -1056,9 +1181,9 @@ class NativeSlicerEngine(context: Context) :
         }
     }
 
-    override suspend fun generateBrimEars(points: List<BrimPoint>, maxAngle: Double, detectionRadius: Double, headDiameter: Double): List<BrimPoint> =
+    override suspend fun generateBrimEars(points: List<BrimPoint>, maxAngle: Double, detectionRadius: Double, headRadius: Double): List<BrimPoint> =
         withContext(Dispatchers.IO) {
-            BrimPoint.of(NativeBindings.generateBrimEars(with(BrimPoint) { points.values() }, maxAngle, detectionRadius, headDiameter))
+            BrimPoint.of(NativeBindings.generateBrimEars(with(BrimPoint) { points.values() }, maxAngle, detectionRadius, headRadius))
         }
 
     override suspend fun checkBrimEars(points: List<BrimPoint>): List<Int> = withContext(Dispatchers.IO) {
@@ -1066,6 +1191,205 @@ class NativeSlicerEngine(context: Context) :
     }
 
     override suspend fun endBrimEars() = withContext(Dispatchers.IO) { NativeBindings.endBrimEars() }
+
+    override suspend fun textureDisplacement(plateObject: PlacedModel, profiles: SlicingProfileSelection, prefix: ScenePath): TextureDisplacementOutcome =
+        withContext(Dispatchers.IO) {
+            val engineStatus = status()
+            if (!engineStatus.ready) return@withContext TextureDisplacementOutcome.Failure(engineStatus.message ?: "OrcaSlicer engine is not ready")
+            NativeBindings.textureDisplacement(
+                plateObject = nativePlate(listOf(plateObject)),
+                printerProfile = profiles.printer.value,
+                filamentProfile = profiles.filament.value,
+                filamentProfiles = profiles.allFilaments.map(ProfileId::value).toTypedArray(),
+                processProfile = profiles.process.value,
+                outputPrefix = prefix.value,
+            ).toOutcome()
+        }
+
+    override suspend fun editTextureDisplacement(
+        plateObject: PlacedModel,
+        edit: TextureLayerEdit,
+        profiles: SlicingProfileSelection,
+        prefix: ScenePath,
+    ): TextureDisplacementOutcome = withContext(Dispatchers.IO) {
+        val engineStatus = status()
+        if (!engineStatus.ready) return@withContext TextureDisplacementOutcome.Failure(engineStatus.message ?: "OrcaSlicer engine is not ready")
+        NativeBindings.editTextureDisplacement(
+            plateObject = nativePlate(listOf(plateObject)),
+            edit = edit.toNative(),
+            printerProfile = profiles.printer.value,
+            filamentProfile = profiles.filament.value,
+            filamentProfiles = profiles.allFilaments.map(ProfileId::value).toTypedArray(),
+            processProfile = profiles.process.value,
+            outputPrefix = prefix.value,
+        ).toOutcome()
+    }
+
+    override suspend fun previewTextureDisplacement(
+        plateObject: PlacedModel,
+        profiles: SlicingProfileSelection,
+        prefix: ScenePath,
+        progress: (percent: Int) -> Unit,
+        job: TextureJob,
+    ): TextureDisplacementPreviewOutcome = withContext(Dispatchers.IO) {
+        val engineStatus = status()
+        if (!engineStatus.ready) return@withContext TextureDisplacementPreviewOutcome.Failure(engineStatus.message ?: "OrcaSlicer engine is not ready")
+        val preview = NativeBindings.previewTextureDisplacement(
+            plateObject = nativePlate(listOf(plateObject)),
+            printerProfile = profiles.printer.value,
+            filamentProfile = profiles.filament.value,
+            filamentProfiles = profiles.allFilaments.map(ProfileId::value).toTypedArray(),
+            processProfile = profiles.process.value,
+            outputPrefix = prefix.value,
+            progressListener = { percent, _ ->
+                progress(percent)
+                true
+            },
+            job = job.toNative(),
+        )
+        when {
+            preview.status != NativeSceneStatus.SUCCESS ->
+                TextureDisplacementPreviewOutcome.Failure(preview.message.ifBlank { "OrcaSlicer could not preview the texture displacement" })
+            preview.cancelled -> TextureDisplacementPreviewOutcome.Cancelled
+            else -> TextureDisplacementPreviewOutcome.Success(
+                meshes = preview.meshes.map(::ScenePath),
+                volumes = preview.volumes.toList(),
+                triangles = preview.triangles,
+                image = preview.image.takeIf(String::isNotEmpty)?.let(::ScenePath),
+                colors = preview.colorMeshes.indices.map { index ->
+                    TexturePreviewColor(preview.colorVolumes[index], ScenePath(preview.colorMeshes[index]), preview.colorValues[index])
+                },
+            )
+        }
+    }
+
+    override suspend fun bakeTextureDisplacement(
+        plate: List<PlacedModel>,
+        index: Int,
+        profiles: SlicingProfileSelection,
+        prefix: ScenePath,
+        progress: (percent: Int) -> Unit,
+        job: TextureJob,
+    ): ModelLoadOutcome = withContext(Dispatchers.IO) {
+        val engineStatus = status()
+        if (!engineStatus.ready) return@withContext ModelLoadOutcome.Failure(engineStatus.message ?: "OrcaSlicer engine is not ready")
+        NativeBindings.bakeTextureDisplacement(
+            plate = nativePlate(plate),
+            objectIndex = index,
+            printerProfile = profiles.printer.value,
+            filamentProfile = profiles.filament.value,
+            filamentProfiles = profiles.allFilaments.map(ProfileId::value).toTypedArray(),
+            processProfile = profiles.process.value,
+            outputPrefix = prefix.value,
+            progressListener = { percent, _ ->
+                progress(percent)
+                true
+            },
+            job = job.toNative(),
+        ).toOutcome()
+    }
+
+    override fun cancelTextureDisplacement() = NativeBindings.cancelTextureDisplacement()
+
+    override suspend fun textureLibrary(): List<TextureLibraryEntry> = whenReady({ emptyList() }) {
+        NativeBindings.textureLibrary().map { it.toEntry() }
+    }
+
+    override suspend fun importTexture(source: String, name: String): TextureImportOutcome = whenReady(TextureImportOutcome::Failure) {
+        val imported = NativeBindings.importTextureToLibrary(source, name)
+        if (imported.error.isNotEmpty() || imported.entry.path.isEmpty()) {
+            TextureImportOutcome.Failure(imported.error.ifBlank { "Failed to save the imported texture." })
+        } else {
+            TextureImportOutcome.Success(imported.entry.toEntry())
+        }
+    }
+
+    override suspend fun removeUserTexture(path: String): String? = whenReady({ it }) {
+        NativeBindings.removeUserTexture(path)?.ifBlank { "Could not remove the texture." }
+    }
+
+    /** TextureDisplacementState in orca_engine_adapter.hpp. */
+    private fun NativeTextureDisplacementState.toOutcome(): TextureDisplacementOutcome =
+        if (status != NativeSceneStatus.SUCCESS) {
+            TextureDisplacementOutcome.Failure(message.ifBlank { "OrcaSlicer could not read the texture displacement" })
+        } else {
+            TextureDisplacementOutcome.Success(
+                TextureDisplacementState(
+                    layers = layers.map { layer ->
+                        TextureLayerState(
+                            settings = layer.settings.toSettings(),
+                            image = layer.image.takeIf(String::isNotEmpty)?.let(::ScenePath),
+                            painted = layer.painted,
+                            hasColor = layer.hasColor,
+                            anchor = layer.anchor.toTextureAnchor(),
+                            aspect = layer.aspect,
+                        )
+                    },
+                    refineMm = refineMm,
+                    budgetK = budgetK,
+                    recommendedRefineMm = recommendedRefineMm,
+                    recommendedBudgetK = recommendedBudgetK,
+                    baseTriangles = baseTriangles,
+                    facets = PaintedFacets(facets),
+                    partFacets = partFacets.map(::PaintedFacets),
+                    options = options.toOptions(),
+                    meanEdgeMm = meanEdgeMm,
+                    paintedAreaMm2 = paintedAreaMm2,
+                    hasModelUv = hasModelUv,
+                    notices = notices.map { it.toDialog() },
+                    colors = colors,
+                    printableColors = printableColors,
+                    colorFilaments = colorFilaments,
+                    maxMixes = maxMixes,
+                    ownerVolume = ownerVolume,
+                    handleHalf = handleHalf,
+                ),
+            )
+        }
+
+    private fun TextureLayerEdit.toNative(): NativeTextureLayerEdit = when (this) {
+        is TextureLayerEdit.Add -> NativeTextureLayerEdit(NativeTextureLayerEdit.ADD, texture = texture.orEmpty())
+        is TextureLayerEdit.Remove -> NativeTextureLayerEdit(NativeTextureLayerEdit.REMOVE, slot = slot)
+        is TextureLayerEdit.Swap -> NativeTextureLayerEdit(NativeTextureLayerEdit.SWAP, slot = slot, otherSlot = otherSlot)
+        is TextureLayerEdit.SetTexture -> NativeTextureLayerEdit(NativeTextureLayerEdit.SET_TEXTURE, slot = slot, texture = texture)
+        is TextureLayerEdit.SetSettings ->
+            NativeTextureLayerEdit(NativeTextureLayerEdit.SET_SETTINGS, slot = settings.slot, settings = settings.toNative())
+        is TextureLayerEdit.SetQuality -> NativeTextureLayerEdit(NativeTextureLayerEdit.SET_QUALITY, refineMm = refineMm, budgetK = budgetK)
+        is TextureLayerEdit.SetOptions -> NativeTextureLayerEdit(NativeTextureLayerEdit.SET_OPTIONS, options = options.toNative())
+        is TextureLayerEdit.SelectWholeModel -> NativeTextureLayerEdit(NativeTextureLayerEdit.SELECT_WHOLE_MODEL, slot = slot)
+        is TextureLayerEdit.ProjectView -> NativeTextureLayerEdit(
+            NativeTextureLayerEdit.PROJECT_VIEW,
+            slot = slot,
+            settings = settings?.toNative(),
+            viewMatrix = camera.view.toDoubleArray(),
+            projectionMatrix = camera.projection.toDoubleArray(),
+            viewport = camera.viewport.toDoubleArray(),
+            frameRect = frameRect?.toDoubleArray() ?: DoubleArray(0),
+            capture = capture,
+            visibleOnly = visibleOnly,
+            frame = frameRect != null,
+            instance = instance,
+        )
+        is TextureLayerEdit.AdjustImage -> NativeTextureLayerEdit(NativeTextureLayerEdit.ADJUST_IMAGE, slot = slot, adjust = adjust.toNative())
+        is TextureLayerEdit.Move -> NativeTextureLayerEdit(NativeTextureLayerEdit.MOVE, slot = slot, otherSlot = to)
+        is TextureLayerEdit.Uv -> NativeTextureLayerEdit(
+            NativeTextureLayerEdit.UV,
+            slot = slot,
+            instance = instance,
+            uvCommand = command.ordinal.toLong(),
+            uvIsland = island,
+            uvSelection = selection.toIntArray(),
+            uvOffsetU = offsetU,
+            uvOffsetV = offsetV,
+            uvRotation = rotation,
+            uvScale = scale,
+            uvVertices = vertices.toIntArray(),
+            uvVertexUvs = vertexUvs.toDoubleArray(),
+            uvValue = value,
+            uvRay = ray?.toNative() ?: DoubleArray(0),
+            uvAnchor = anchor,
+        )
+    }
 
     private suspend fun layerEditing(call: () -> NativeLayerEditing): LayerEditingOutcome = withContext(Dispatchers.IO) {
         val engineStatus = status()
@@ -1388,7 +1712,6 @@ class NativeSlicerEngine(context: Context) :
         source: ModelPath,
         profiles: SlicingProfileSelection,
         prefix: ScenePath,
-        objColor: ObjColorChoice?,
     ): ModelLoadOutcome = withContext(Dispatchers.IO) {
         val engineStatus = status()
         if (!engineStatus.ready) {
@@ -1404,8 +1727,6 @@ class NativeSlicerEngine(context: Context) :
             filamentProfiles = profiles.allFilaments.map(ProfileId::value).toTypedArray(),
             processProfile = profiles.process.value,
             outputPrefix = prefix.value,
-            objColorChosen = objColor != null,
-            objColorFilaments = objColor?.clusterFilaments.orEmpty().toIntArray(),
         ).toOutcome()
     }
 
@@ -1449,13 +1770,34 @@ class NativeSlicerEngine(context: Context) :
 
     override suspend fun releaseStepFile() = withContext(Dispatchers.IO) { NativeBindings.releaseStepFile() }
 
-    override suspend fun objColorClusters(source: ModelPath, count: Int): List<String> =
-        withContext(Dispatchers.IO) { NativeBindings.objColorClusters(source.value, count).toList() }
+    override suspend fun texturePainting(
+        source: ModelPath,
+        request: TexturePaintingRequest,
+        prefix: ScenePath,
+        progress: (percent: Int) -> Unit,
+    ): TexturePaintingOutcome = withContext(Dispatchers.IO) {
+        val painting = NativeBindings.texturePainting(
+            path = source.value,
+            colorCount = request.colorCount,
+            smooth = request.smooth,
+            repair = request.repair.ordinal.toLong(),
+            outputPrefix = prefix.value,
+            progressListener = { percent, _ ->
+                progress(percent)
+                true
+            },
+        )
+        when {
+            painting.cancelled -> TexturePaintingOutcome.Cancelled
+            painting.repairRequired -> TexturePaintingOutcome.RepairRequired
+            !painting.ok -> TexturePaintingOutcome.Failed
+            else -> TexturePaintingOutcome.Painted(painting.clusterColors.toList(), ScenePath(painting.paintedMesh), ScenePath(painting.paintedColors))
+        }
+    }
 
-    override suspend fun releaseObjColors() = withContext(Dispatchers.IO) { NativeBindings.releaseObjColors() }
+    override fun cancelTexturePainting() = NativeBindings.cancelTexturePainting()
 
-    override suspend fun objColorPreview(source: ModelPath, choice: ObjColorChoice, prefix: ScenePath): ModelLoadOutcome =
-        withContext(Dispatchers.IO) { NativeBindings.objColorPreview(source.value, choice.clusterFilaments.toIntArray(), prefix.value).toOutcome() }
+    override suspend fun releaseTextures() = withContext(Dispatchers.IO) { NativeBindings.releaseTextures() }
 
     override suspend fun addPrimitive(
         plate: List<PlacedModel>,
@@ -1463,6 +1805,7 @@ class NativeSlicerEngine(context: Context) :
         name: String,
         profiles: SlicingProfileSelection,
         prefix: ScenePath,
+        size: List<Double>,
     ): ModelLoadOutcome = withContext(Dispatchers.IO) {
         val engineStatus = status()
         if (!engineStatus.ready) {
@@ -1471,6 +1814,7 @@ class NativeSlicerEngine(context: Context) :
         NativeBindings.addPrimitive(
             plate = nativePlate(plate),
             shape = shape,
+            size = size.toDoubleArray(),
             name = name,
             printerProfile = profiles.printer.value,
             filamentProfile = profiles.filament.value,
@@ -1514,7 +1858,16 @@ class NativeSlicerEngine(context: Context) :
             if (printer.status != NativeSceneStatus.SUCCESS) {
                 CalibrationPrinterOutcome.Failure(printer.message)
             } else {
-                CalibrationPrinterOutcome.Success(CalibrationPrinter(printer.gcodeFlavor, printer.junctionDeviation, printer.shaperTypes.toList()))
+                CalibrationPrinterOutcome.Success(
+                    CalibrationPrinter(
+                        printer.gcodeFlavor,
+                        printer.junctionDeviation,
+                        printer.shaperTypes.toList(),
+                        beltPrinter = printer.beltPrinter,
+                        beltTilted = printer.beltTilted,
+                        beltTempTowers = printer.beltTempTowers.toList().chunked(2) { it[0] to it[1] },
+                    ),
+                )
             }
         }
 
@@ -1555,6 +1908,8 @@ class NativeSlicerEngine(context: Context) :
         shaperType = shaperType,
         accelerations = accelerations.toDoubleArray(),
         speeds = speeds.toDoubleArray(),
+        vfaLayerHeight = vfaLayerHeight,
+        nozzleBasedResize = nozzleBasedResize,
     )
 
     override suspend fun handyModel(file: String): ModelPath? = withContext(Dispatchers.IO) {
@@ -1705,6 +2060,37 @@ class NativeSlicerEngine(context: Context) :
         )
     }
 
+    override suspend fun ensureBeltPurgeTower(
+        plate: List<PlacedModel>,
+        profiles: SlicingProfileSelection,
+        plateSettings: ModelSettings,
+        signatures: List<Long>,
+        prefix: ScenePath,
+    ): BeltPurgeTowerOutcome = withContext(Dispatchers.IO) {
+        val engineStatus = status()
+        if (!engineStatus.ready) {
+            return@withContext BeltPurgeTowerOutcome.Failure(engineStatus.message ?: "OrcaSlicer engine is not ready")
+        }
+        val towers = NativeBindings.ensureBeltPurgeTower(
+            plate = nativePlate(plate),
+            plateSettingKeys = plateSettings.keys(),
+            plateSettingValues = plateSettings.values(),
+            printerProfile = profiles.printer.value,
+            filamentProfile = profiles.filament.value,
+            filamentProfiles = profiles.allFilaments.map(ProfileId::value).toTypedArray(),
+            processProfile = profiles.process.value,
+            signatures = signatures.toLongArray(),
+            outputPrefix = prefix.value,
+        )
+        if (towers.status != NativeSliceResult.SUCCESS) {
+            return@withContext BeltPurgeTowerOutcome.Failure(towers.message)
+        }
+        when (val added = towers.added.toOutcome()) {
+            is ModelLoadOutcome.Success -> BeltPurgeTowerOutcome.Success(towers.removed.toList(), added.objects, towers.signatures.toList())
+            else -> BeltPurgeTowerOutcome.Failure(towers.message)
+        }
+    }
+
     override suspend fun describeFlushVolumes(
         plate: List<PlacedModel>,
         profiles: SlicingProfileSelection,
@@ -1786,6 +2172,29 @@ class NativeSlicerEngine(context: Context) :
             )
         }
 
+    override suspend fun shiftPaintedFilaments(
+        plateObject: PlacedModel,
+        firstFilament: Int,
+        profiles: SlicingProfileSelection,
+        outputPrefix: ScenePath,
+    ): PaintingOutcome = withContext(Dispatchers.IO) {
+        val engineStatus = status()
+        if (!engineStatus.ready) {
+            return@withContext PaintingOutcome.Failure(engineStatus.message ?: "OrcaSlicer engine is not ready")
+        }
+        painting(
+            NativeBindings.shiftPaintedFilaments(
+                plateObject = nativePlate(listOf(plateObject)),
+                firstFilament = firstFilament,
+                printerProfile = profiles.printer.value,
+                filamentProfile = profiles.filament.value,
+                filamentProfiles = profiles.allFilaments.map(ProfileId::value).toTypedArray(),
+                processProfile = profiles.process.value,
+                outputPrefix = outputPrefix.value,
+            ),
+        )
+    }
+
     override suspend fun renumberPaintedFilaments(
         plateObject: PlacedModel,
         filamentCount: Int,
@@ -1836,6 +2245,7 @@ class NativeSlicerEngine(context: Context) :
                 instance = placement.instance,
                 assemblyView = placement.assemblyView,
                 explosionRatio = placement.explosionRatio,
+                textureSlot = placement.textureSlot,
             ),
         )
     }
@@ -1907,6 +2317,24 @@ class NativeSlicerEngine(context: Context) :
             filamentProfiles = profiles.allFilaments.map(ProfileId::value).toTypedArray(),
             processProfile = profiles.process.value,
             placement = placement.columns.toDoubleArray(),
+            plane = plane.values(),
+            meshPath = meshPath.value,
+        ).takeIf { it.isNotEmpty() }?.let(::ScenePath)
+    }
+
+    override suspend fun sectionViewCut(
+        plate: List<PlacedModel>,
+        profiles: SlicingProfileSelection,
+        plane: ClippingPlane,
+        meshPath: ScenePath,
+    ): ScenePath? = withContext(Dispatchers.IO) {
+        if (!status().ready) return@withContext null
+        NativeBindings.sectionViewCut(
+            plate = nativePlate(plate),
+            printerProfile = profiles.printer.value,
+            filamentProfile = profiles.filament.value,
+            filamentProfiles = profiles.allFilaments.map(ProfileId::value).toTypedArray(),
+            processProfile = profiles.process.value,
             plane = plane.values(),
             meshPath = meshPath.value,
         ).takeIf { it.isNotEmpty() }?.let(::ScenePath)
@@ -2044,6 +2472,7 @@ class NativeSlicerEngine(context: Context) :
         type: VolumeType,
         profiles: SlicingProfileSelection,
         mesh: ScenePath,
+        size: List<Double>,
     ): ModelInspectionOutcome = withContext(Dispatchers.IO) {
         val engineStatus = status()
         if (!engineStatus.ready) {
@@ -2052,6 +2481,7 @@ class NativeSlicerEngine(context: Context) :
         NativeBindings.addObjectPart(
             plateObject = nativePlate(listOf(plateObject)),
             shape = shape,
+            size = size.toDoubleArray(),
             type = type.ordinal.toLong(),
             printerProfile = profiles.printer.value,
             filamentProfile = profiles.filament.value,
@@ -2175,10 +2605,23 @@ class NativeSlicerEngine(context: Context) :
         NativeBindings.selectBedType(value).toOutcome()
     }
 
+    override suspend fun selectNozzleVolumeType(extruder: Int, volumeType: Int): PresetsOutcome = whenReady(PresetsOutcome::Failure) {
+        NativeBindings.selectNozzleVolumeType(extruder, volumeType).toOutcome()
+    }
+
+    override suspend fun setExtruderAmsCount(extruder: Int, ams4: Int, ams1: Int): PresetsOutcome = whenReady(PresetsOutcome::Failure) {
+        NativeBindings.setExtruderAmsCount(extruder, ams4, ams1).toOutcome()
+    }
+
     override suspend fun updateSavedPresets() = whenReady({ }) { NativeBindings.updateSavedPresets() }
 
-    override suspend fun resetProjectPresets(): PresetsOutcome = whenReady(PresetsOutcome::Failure) {
-        NativeBindings.resetProjectPresets().toOutcome()
+    override suspend fun resetProjectPresets(kept: Map<PresetKind, List<String>>?): PresetsOutcome = whenReady(PresetsOutcome::Failure) {
+        val unselected = kept.orEmpty().entries.flatMap { (kind, ids) -> ids.map { kind to it } }
+        NativeBindings.resetProjectPresets(
+            kept != null,
+            unselected.map { it.first.native }.toLongArray(),
+            unselected.map { it.second }.toTypedArray(),
+        ).toOutcome()
     }
 
     /** PresetChangeAction in orca_engine_adapter.hpp. */
@@ -2190,16 +2633,22 @@ class NativeSlicerEngine(context: Context) :
             PresetChangeAction.CANCEL -> NativePresetChangeAction.CANCEL
         }
 
-    override suspend fun selectPreset(choice: PresetChoice, answers: List<PresetChangeAction>): PresetsOutcome = whenReady(PresetsOutcome::Failure) {
-        val selection = answers.map { it.native }.toLongArray()
+    override suspend fun selectPreset(choice: PresetChoice, answers: List<PresetChangeAnswer>): PresetsOutcome = whenReady(PresetsOutcome::Failure) {
+        val selection = answers.map { it.action.native }.toLongArray()
+        // The unticked changes side by side with the answer each belongs to.
+        val untickedOf = answers.flatMapIndexed { index, answer -> answer.unticked.map { index.toLong() } }.toLongArray()
+        val untickedIds = answers.flatMap { it.unticked }.toTypedArray()
+        val select = { native: Long, value: String -> NativeBindings.selectPreset(native, value, selection, untickedOf, untickedIds) }
         when (choice) {
-            is PresetChoice.Printer -> NativeBindings.selectPreset(NativePresetChoice.PRINTER, choice.preset.value, selection)
-            is PresetChoice.PrinterModel -> NativeBindings.selectPreset(NativePresetChoice.PRINTER_MODEL, choice.model, selection)
-            is PresetChoice.NozzleDiameter -> NativeBindings.selectPreset(NativePresetChoice.NOZZLE_DIAMETER, choice.diameter, selection)
-            is PresetChoice.Filament -> NativeBindings.selectPreset(NativePresetChoice.FILAMENT, choice.preset.value, selection)
-            is PresetChoice.Process -> NativeBindings.selectPreset(NativePresetChoice.PROCESS, choice.preset.value, selection)
-            is PresetChoice.SlotFilament -> NativeBindings.selectPreset(NativePresetChoice.SLOT_FILAMENT, choice.preset.value, selection)
-            is PresetChoice.EditFilament -> NativeBindings.selectPreset(NativePresetChoice.EDIT_FILAMENT, choice.slot.toString(), selection)
+            is PresetChoice.Printer -> select(NativePresetChoice.PRINTER, choice.preset.value)
+            is PresetChoice.PrinterModel -> select(NativePresetChoice.PRINTER_MODEL, choice.model)
+            is PresetChoice.NozzleDiameter -> select(NativePresetChoice.NOZZLE_DIAMETER, choice.diameter)
+            // EXTRUDER_DIAMETERS: the left and right diameters, separated by commas.
+            is PresetChoice.ExtruderDiameters -> select(NativePresetChoice.EXTRUDER_DIAMETERS, choice.diameters.joinToString(","))
+            is PresetChoice.Filament -> select(NativePresetChoice.FILAMENT, choice.preset.value)
+            is PresetChoice.Process -> select(NativePresetChoice.PROCESS, choice.preset.value)
+            is PresetChoice.SlotFilament -> select(NativePresetChoice.SLOT_FILAMENT, choice.preset.value)
+            is PresetChoice.EditFilament -> select(NativePresetChoice.EDIT_FILAMENT, choice.slot.toString())
         }.toOutcome()
     }
 
@@ -2241,8 +2690,20 @@ class NativeSlicerEngine(context: Context) :
         NativeBindings.setupChangesInstallation(models.toTypedArray(), filaments.toTypedArray())
     }
 
-    override suspend fun applySetup(models: List<String>, filaments: List<String>, keepChanges: Boolean): PresetsOutcome = whenReady(PresetsOutcome::Failure) {
-        NativeBindings.applySetup(models.toTypedArray(), filaments.toTypedArray(), keepChanges).toOutcome()
+    override suspend fun applySetup(
+        models: List<String>,
+        filaments: List<String>,
+        keepChanges: Boolean,
+        unticked: Map<PresetKind, List<String>>,
+    ): PresetsOutcome = whenReady(PresetsOutcome::Failure) {
+        val unselected = unticked.entries.flatMap { (kind, ids) -> ids.map { kind to it } }
+        NativeBindings.applySetup(
+            models.toTypedArray(),
+            filaments.toTypedArray(),
+            keepChanges,
+            unselected.map { it.first.native }.toLongArray(),
+            unselected.map { it.second }.toTypedArray(),
+        ).toOutcome()
     }
 
     override suspend fun applyDefaultSetup(): PresetsOutcome = whenReady(PresetsOutcome::Failure) {
@@ -2507,8 +2968,8 @@ class NativeSlicerEngine(context: Context) :
             NativeBindings.addFilamentPreset(filamentId, printer, preset, answers.answerIds(), answers.answerFlags()).toOutcome()
         }
 
-    override suspend fun addFilament(color: String?): PresetsOutcome = whenReady(PresetsOutcome::Failure) {
-        NativeBindings.addFilament(color.orEmpty()).toOutcome()
+    override suspend fun addFilament(color: String?, preset: String?): PresetsOutcome = whenReady(PresetsOutcome::Failure) {
+        NativeBindings.addFilament(color.orEmpty(), preset.orEmpty()).toOutcome()
     }
 
     override suspend fun removeFilament(index: Int): PresetsOutcome = whenReady(PresetsOutcome::Failure) {
@@ -2530,8 +2991,110 @@ class NativeSlicerEngine(context: Context) :
 
     override suspend fun cleanSystemProfiles(): Boolean = whenReady({ false }) { NativeBindings.cleanSystemProfiles() }
 
-    override suspend fun setFilamentColor(index: Int, color: String): PresetsOutcome = whenReady(PresetsOutcome::Failure) {
-        NativeBindings.setFilamentColor(index.toLong(), color).toOutcome()
+    override suspend fun addMixedFilament(mix: MixedFilament): PresetsOutcome = whenReady(PresetsOutcome::Failure) {
+        NativeBindings.addMixedFilament(mix.toNative()).toOutcome()
+    }
+
+    override suspend fun editMixedFilament(slot: Int, mix: MixedFilament): PresetsOutcome = whenReady(PresetsOutcome::Failure) {
+        NativeBindings.editMixedFilament(slot, mix.toNative()).toOutcome()
+    }
+
+    override suspend fun previewMixedFilament(mix: MixedFilament): MixedFilamentPreview? = withContext(Dispatchers.IO) {
+        if (!status().ready) return@withContext null
+        val preview = NativeBindings.previewMixedFilament(mix.toNative())
+        if (preview.status != NativeSceneStatus.SUCCESS) return@withContext null
+        MixedFilamentPreview(
+            color = preview.color,
+            ramp = preview.ramp.toList(),
+            hasUnselected = preview.hasUnselected,
+            mismatchedTypes = preview.mismatchedTypes.toList(),
+            mismatchedSlots = preview.mismatchedSlots.map(IntArray::toList),
+            recommendations = preview.recommendationColors.indices.map { index ->
+                MixedFilamentRecommendation(
+                    components = preview.recommendationComponents[index].toList(),
+                    ratios = preview.recommendationRatios[index].toList(),
+                    color = preview.recommendationColors[index],
+                    names = preview.recommendationNames[index],
+                )
+            },
+        )
+    }
+
+    override suspend fun filamentColorCodes(index: Int): FilamentColorCodesOutcome = whenReady(FilamentColorCodesOutcome::Failure) {
+        val result = NativeBindings.filamentColorCodes(index.toLong())
+        if (result.status != NativeSceneStatus.SUCCESS) {
+            FilamentColorCodesOutcome.Failure(result.message.ifBlank { "OrcaSlicer could not read the official colours" })
+        } else {
+            FilamentColorCodesOutcome.Success(
+                FilamentColorCodes(
+                    filamentType = result.filamentType,
+                    official = result.official,
+                    currentColors = result.currentColors.toList(),
+                    currentType = FilamentColorType.entries.getOrElse(result.currentType) { FilamentColorType.SINGLE },
+                    codes = result.codes.map { code ->
+                        FilamentColorCode(
+                            code = code.code,
+                            colors = code.colors.toList(),
+                            type = FilamentColorType.entries.getOrElse(code.type) { FilamentColorType.SINGLE },
+                            names = code.nameLanguages.zip(code.names).toMap(),
+                        )
+                    },
+                    currentCode = result.currentCode.toInt(),
+                ),
+            )
+        }
+    }
+
+    override suspend fun decomposeColor(slot: Int, target: String, preferredType: String): ColorDecomposition? = withContext(Dispatchers.IO) {
+        if (!status().ready) return@withContext null
+        val dialog = NativeBindings.decomposeColor(slot.toLong(), target, preferredType)
+        if (dialog.status != NativeSceneStatus.SUCCESS) return@withContext null
+        ColorDecomposition(
+            target = dialog.target,
+            colors = dialog.colors.toList(),
+            names = dialog.names.toList(),
+            types = dialog.types.toList(),
+            official = dialog.official.toList(),
+            source = dialog.source,
+            filamentCount = dialog.filamentCount,
+            preferredType = dialog.preferredType,
+            results = dialog.results.map { result ->
+                ColorDecomposeResult(
+                    mode = ColorDecomposeMode.entries.getOrElse(result.mode) { ColorDecomposeMode.MATERIAL_LIST },
+                    matchedColor = result.matchedColor,
+                    components = result.componentColors.indices.map { index ->
+                        DecomposeComponent(
+                            color = result.componentColors[index],
+                            ratio = result.componentRatios[index],
+                            filament = result.componentFilaments[index],
+                            base = DecomposeBaseColor.entries.getOrElse(result.componentBases[index]) { DecomposeBaseColor.NONE },
+                        )
+                    },
+                    newPhysical = result.newPhysical,
+                    mix = if (result.mixable) result.mix.toMix() else null,
+                    missing = result.missingComponents.indices.map { index ->
+                        DecomposeMissingComponent(
+                            component = result.missingComponents[index],
+                            color = result.missingColors[index],
+                            preset = result.missingPresets[index],
+                            base = DecomposeBaseColor.entries.getOrElse(result.missingBases[index]) { DecomposeBaseColor.NONE },
+                            basicType = result.missingTypes[index],
+                        )
+                    },
+                )
+            },
+        )
+    }
+
+    override suspend fun standardRecipes(colors: List<String>, mode: ColorDecomposeMode): List<StandardRecipe?>? = withContext(Dispatchers.IO) {
+        if (!status().ready) return@withContext null
+        NativeBindings.standardRecipes(colors.toTypedArray(), mode.ordinal.toLong()).map { recipe ->
+            if (recipe.valid) StandardRecipe(recipe.matchedColor, recipe.colors.toList(), recipe.ratios.toList()) else null
+        }
+    }
+
+    override suspend fun setFilamentColor(index: Int, colors: List<String>, gradient: Boolean): PresetsOutcome = whenReady(PresetsOutcome::Failure) {
+        NativeBindings.setFilamentColor(index.toLong(), colors.toTypedArray(), gradient).toOutcome()
     }
 
     override suspend fun printerConnection(): PrinterConnectionOutcome = whenReady(PrinterConnectionOutcome::Failure) {
@@ -2674,7 +3237,9 @@ class NativeSlicerEngine(context: Context) :
         if (!result.read) return@withContext null
         PlateValidation(
             error = validationMessage(result.errorText, result.errorObject, result.errorInstance, result.errorOption),
-            warning = validationMessage(result.warningText, result.warningObject, result.warningInstance, result.warningOption),
+            warnings = result.warningTexts.indices.mapNotNull { index ->
+                validationMessage(result.warningTexts[index], result.warningObjects[index], result.warningInstances[index], result.warningOptions[index])
+            },
             clearance = outlines(result.clearanceCounts, result.clearance),
             clearanceFill = List(result.clearanceFill.size / 2) { Point2(result.clearanceFill[it * 2], result.clearanceFill[it * 2 + 1]) },
             heightLimitFill = List(result.heightFill.size / 3) {
@@ -2688,7 +3253,38 @@ class NativeSlicerEngine(context: Context) :
             copyClearances = outlines(result.copyHullCounts, result.copyHulls).mapIndexed { index, outline ->
                 CopyClearance(outline, result.copyTops.getOrElse(index) { 0.0 })
             },
+            imexConflict = result.imexConflict,
+            exclusionHeights = result.exclusionHeights.toList(),
+            exclusionIntersections = List(result.exclusionIntersections.size / 3) {
+                Vector3(
+                    result.exclusionIntersections[it * 3].toDouble(),
+                    result.exclusionIntersections[it * 3 + 1].toDouble(),
+                    result.exclusionIntersections[it * 3 + 2].toDouble(),
+                )
+            },
+            exclusionColliding = result.exclusionCollidingObjects.indices.map { CopyIndex(result.exclusionCollidingObjects[it], result.exclusionCollidingInstances[it]) },
+            exclusionColors = colorsOf(result.exclusionExtruderColors),
         )
+    }
+
+    override suspend fun imexPreSliceWarnings(
+        plate: List<PlacedModel>,
+        profiles: SlicingProfileSelection,
+        plateSettings: List<ModelSettings>,
+        plates: List<Int>,
+    ): List<List<String>> = withContext(Dispatchers.IO) {
+        if (!status().ready) return@withContext plates.map { emptyList() }
+        NativeBindings.imexPreSliceWarnings(
+            plate = nativePlate(plate),
+            printerProfile = profiles.printer.value,
+            filamentProfile = profiles.filament.value,
+            filamentProfiles = profiles.allFilaments.map(ProfileId::value).toTypedArray(),
+            processProfile = profiles.process.value,
+            plateSettingKeys = plateSettings.flatMap { it.values.keys }.toTypedArray(),
+            plateSettingValues = plateSettings.flatMap { it.values.values }.toTypedArray(),
+            plateSettingCounts = plateSettings.map { it.values.size }.toIntArray(),
+            plates = plates.toIntArray(),
+        ).map { it.toList() }
     }
 
     private fun validationMessage(text: String, objectIndex: Int, instanceIndex: Int, option: String) =
@@ -2710,6 +3306,41 @@ class NativeSlicerEngine(context: Context) :
             filamentProfiles = profiles.allFilaments.map(ProfileId::value).toTypedArray(),
             processProfile = profiles.process.value,
         ).takeUnless(Double::isNaN)?.toFloat()
+    }
+
+    override suspend fun objectMasses(plate: List<PlacedModel>, profiles: SlicingProfileSelection): List<ObjectMass>? = withContext(Dispatchers.IO) {
+        if (!status().ready) return@withContext null
+        val result = NativeBindings.describeObjectMasses(
+            plate = nativePlate(plate),
+            printerProfile = profiles.printer.value,
+            filamentProfile = profiles.filament.value,
+            filamentProfiles = profiles.allFilaments.map(ProfileId::value).toTypedArray(),
+            processProfile = profiles.process.value,
+        )
+        if (!result.read) return@withContext null
+        var solid = 0
+        var hullPoint = 0
+        result.solidCounts.mapIndexed { index, count ->
+            ObjectMass(
+                assembly = result.assembly[index] != 0,
+                solids = List(count) {
+                    val at = solid * OBJECT_MASS_VALUES
+                    val hull = List(result.hullCounts[solid]) { point ->
+                        Point2(result.hulls[(hullPoint + point) * 2], result.hulls[(hullPoint + point) * 2 + 1])
+                    }
+                    hullPoint += hull.size
+                    SolidMass(
+                        mass = result.solids[at],
+                        volume = result.solids[at + 1],
+                        center = Vector3(result.solids[at + 2], result.solids[at + 3], result.solids[at + 4]),
+                        spread = List(9) { result.solids[at + 5 + it] },
+                        hull = hull,
+                        zMin = result.zRanges[solid * 2],
+                        zMax = result.zRanges[solid * 2 + 1],
+                    ).also { solid++ }
+                },
+            )
+        }
     }
 
     override suspend fun thumbnailSizes(profiles: SlicingProfileSelection): ThumbnailSizesOutcome =
@@ -2754,6 +3385,19 @@ class NativeSlicerEngine(context: Context) :
         answers: Map<String, Boolean>,
     ): PresetSettingsOutcome = whenReady(PresetSettingsOutcome::Failure) {
         NativeBindings.setRammingParameters(kind.native, page, parameters, answers.answerIds(), answers.answerFlags()).toOutcome()
+    }
+
+    override suspend fun setImexModes(
+        kind: PresetKind,
+        page: String,
+        names: List<String>,
+        tools: List<String>,
+        gcodes: List<String>,
+        answers: Map<String, Boolean>,
+    ): PresetSettingsOutcome = whenReady(PresetSettingsOutcome::Failure) {
+        NativeBindings.setImexModes(
+            kind.native, page, names.toTypedArray(), tools.toTypedArray(), gcodes.toTypedArray(), answers.answerIds(), answers.answerFlags(),
+        ).toOutcome()
     }
 
     override suspend fun bedShape(): BedShapeOutcome = whenReady(BedShapeOutcome::Failure) {
@@ -2827,6 +3471,27 @@ class NativeSlicerEngine(context: Context) :
             ).toOutcome()
         }
 
+    override suspend fun extruderSync(kind: PresetKind, page: String): ExtruderSyncOutcome = whenReady(ExtruderSyncOutcome::Failure) {
+        NativeBindings.extruderSync(kind.native, page).toOutcome()
+    }
+
+    override suspend fun syncExtruders(
+        kind: PresetKind,
+        page: String,
+        copies: List<ExtruderCopy>,
+        answers: Map<String, Boolean>,
+    ): PresetSettingsOutcome =
+        whenReady(PresetSettingsOutcome::Failure) {
+            NativeBindings.syncExtruders(
+                kind.native,
+                page,
+                copies.map(ExtruderCopy::key).toTypedArray(),
+                copies.map(ExtruderCopy::index).toIntArray(),
+                answers.answerIds(),
+                answers.answerFlags(),
+            ).toOutcome()
+        }
+
     override suspend fun settingTooltip(kind: PresetKind, id: String): List<OrcaText> = whenReady({ emptyList() }) {
         NativeBindings.settingTooltip(kind.native, id).map { it.toText() }
     }
@@ -2835,9 +3500,15 @@ class NativeSlicerEngine(context: Context) :
         NativeBindings.checkPresetName(kind.native, name).toOutcome()
     }
 
-    override suspend fun savePreset(kind: PresetKind, name: String, detach: Boolean, saveToProject: Boolean): PresetSettingsOutcome =
+    override suspend fun savePreset(
+        kind: PresetKind,
+        name: String,
+        detach: Boolean,
+        saveToProject: Boolean,
+        unticked: List<String>,
+    ): PresetSettingsOutcome =
         whenReady(PresetSettingsOutcome::Failure) {
-        NativeBindings.savePreset(kind.native, name, detach, saveToProject).toOutcome()
+        NativeBindings.savePreset(kind.native, name, detach, saveToProject, unticked.toTypedArray()).toOutcome()
     }
 
     override suspend fun filamentTemperatureWarning(): FilamentTemperatureWarning? = whenReady({ null }) {
@@ -2889,7 +3560,7 @@ class NativeSlicerEngine(context: Context) :
                 saveNameCopySuffix = saveNameCopySuffix,
                 saveCanOverwrite = saveCanOverwrite,
                 presetName = changedPreset,
-                transferDropsVariants = transferDropsVariants,
+                transferDropped = transferDropped.toList(),
                 cancelSelects = cancelSelects,
             )
         }
@@ -2910,6 +3581,8 @@ class NativeSlicerEngine(context: Context) :
         tabPrinters = tabPrinters.map { it.toItem() },
         tabFilaments = tabFilaments.map { it.toItem() },
         filamentColors = filamentColors.toList(),
+        filamentMultiColors = filamentMultiColors.toList(),
+        filamentColorTypes = filamentColorTypes.toList(),
         filamentTypes = filamentTypes.toList(),
         filamentDisplayTypes = filamentDisplayTypes.toList(),
         nozzleDiameters = nozzleDiameters.toList(),
@@ -2926,6 +3599,46 @@ class NativeSlicerEngine(context: Context) :
         nozzleType = nozzleType,
         extruderCount = extruderCount,
         pelletPrinter = pelletPrinter,
+        physicalFilaments = physicalFilaments,
+        mixedFilaments = mixedFilaments.map { slot ->
+            MixedFilamentSlot(slot = slot.slot, mix = slot.mix.toMix(), broken = slot.broken, ramp = slot.ramp.toList())
+        },
+        imexModes = imexModes.indices.map { index ->
+            ImexModeChoice(imexModes[index], ImexModeKind.entries.getOrElse(imexModeKinds.getOrElse(index) { 0 }) { ImexModeKind.PRIMARY })
+        },
+        imexProcessMode = imexProcessMode,
+        imexPhysicalExtruderMap = imexPhysicalExtruderMap.toList(),
+        extruderCards = extruderCards.map { card ->
+            ExtruderCard(
+                extruder = card.extruder,
+                title = card.title,
+                diameters = card.diameters.toList(),
+                diameter = card.diameter,
+                flowTypes = card.flowTypes.indices.map { NozzleFlowType(card.flowTypes[it], card.flowLabels.getOrElse(it) { "" }) },
+                flowType = card.flowType,
+                flowShown = card.flowShown,
+                ams4 = card.ams4,
+                ams1 = card.ams1,
+            )
+        },
+    )
+
+    private fun MixedFilament.toNative() = NativeMixedFilament(
+        components = components.toIntArray(),
+        ratios = ratios.toIntArray(),
+        gradient = gradient,
+        gradientDirection = gradientDirection,
+        perPartGradient = perPartGradient,
+        curve = gradientCurve.flatMap { listOf(it.x, it.y, it.tangentIn, it.tangentOut) }.toDoubleArray(),
+    )
+
+    private fun NativeMixedFilament.toMix() = MixedFilament(
+        components = components.toList(),
+        ratios = ratios.toList(),
+        gradient = gradient,
+        gradientDirection = gradientDirection,
+        perPartGradient = perPartGradient,
+        gradientCurve = curve.toList().chunked(4).filter { it.size == 4 }.map { GradientPoint(it[0], it[1], it[2], it[3]) },
     )
 
     private fun NativePresetItem.toItem() = PresetListItem(
@@ -2970,6 +3683,26 @@ class NativeSlicerEngine(context: Context) :
         localDimensions = ModelDimensions(localSize[0], localSize[1], localSize[2]),
     )
 
+    /** TextureImportQuestion in orca_engine_adapter.hpp. */
+    private fun NativeTextureImportQuestion.toQuestion() = TextureImportQuestion(
+        filaments = filaments.map { entry ->
+            TextureFilamentEntry(
+                kind = TextureFilamentKind.entries.getOrElse(entry.kind.toInt()) { TextureFilamentKind.EXISTING_PHYSICAL },
+                projectIndex = entry.projectIndex,
+                color = entry.color,
+                name = entry.name,
+                type = entry.type,
+                presetName = entry.presetName,
+                mixedComponents = entry.mixedComponents.toList(),
+                mixedRatios = entry.mixedRatios.toList(),
+            )
+        },
+        defaultPreset = defaultPreset,
+        originalMesh = originalMesh.takeIf(String::isNotEmpty)?.let(::ScenePath),
+        originalColors = originalColors.takeIf(String::isNotEmpty)?.let(::ScenePath),
+        originalTexture = originalTexture.takeIf(String::isNotEmpty)?.let(::ScenePath),
+    )
+
     /** ImportedModels in orca_engine_adapter.hpp. */
     private fun NativeImportedModels.toOutcome(): ModelLoadOutcome {
         val shown = notices.map { it.toDialog() }
@@ -2979,11 +3712,7 @@ class NativeSlicerEngine(context: Context) :
             cancelled -> ModelLoadOutcome.Cancelled(shown)
             hasQuestion -> ModelLoadOutcome.Question(question.toDialog(), shown)
             stepMesh -> ModelLoadOutcome.StepMesh(StepMeshOptions(stepLinearDeflection, stepAngleDeflection, stepSplitCompound), shown, stepFile)
-            objColors -> ModelLoadOutcome.ObjColors(
-                ObjColorQuestion(objColorLostMaterial, objColorNoColor, objColorClusters.toList(), objColorRecommended),
-                shown,
-                objColorFile,
-            )
+            texture -> ModelLoadOutcome.Texture(textureQuestion.toQuestion(), shown, textureFile)
             else -> ModelLoadOutcome.Success(
                 objects = objects.map { it.toLoadedObject() },
                 notices = shown,
@@ -3002,6 +3731,8 @@ class NativeSlicerEngine(context: Context) :
                 plateCount = plateCount,
                 splitToObjects = splitToObjects,
                 failed = failed.toList(),
+                layerGcodes = layerGcodes.toProjectPlate().layerGcodes,
+                mixedFilaments = mixedFilaments.map { it.toMix() },
             )
         }
     }
@@ -3021,6 +3752,8 @@ class NativeSlicerEngine(context: Context) :
         accelerations = accelerations.toList(),
         speeds = speeds.toList(),
         extruderId = extruderId,
+        vfaLayerHeight = vfaLayerHeight,
+        nozzleBasedResize = nozzleBasedResize,
     )
 
     /** ProjectPlate in orca_engine_adapter.hpp. */
@@ -3314,6 +4047,7 @@ private fun nativePlate(objects: List<PlacedModel>): NativePlate {
         cutIds = objects.flatMap { (it.cutId?.values() ?: LongArray(CutId.SIZE)).asList() }.toLongArray(),
         volumeCutInfo = objects.flatMap { it.volume.cutInfo.values().asList() }.toDoubleArray(),
         partCutInfo = parts.flatMap { it.cutInfo.values().asList() }.toDoubleArray(),
+        partShapeSizes = Array(parts.size) { parts[it].shapeSize.toDoubleArray() },
         layerHeightProfiles = Array(objects.size) { objects[it].layerHeightProfile.toDoubleArray() },
         brimPoints = Array(objects.size) { with(BrimPoint) { objects[it].brimPoints.values() } },
         assembleMatrices = instances.flatMap { it.assemble?.columns ?: List(16) { 0.0 } }.toDoubleArray(),
@@ -3406,8 +4140,140 @@ private fun ObjectCut.flags() = booleanArrayOf(keepUpper, keepLower, keepAsParts
 
 private fun DoubleArray.toVector() = Vector3(this[0], this[1], this[2])
 
+/** TextureLayerSettings as the bridge takes it: the enums by their order, which is the engine's. */
+private fun TextureLayerSettings.toNative() = NativeTextureLayerSettings(
+    slot = slot,
+    name = name,
+    depth = depth,
+    tileSize = tileSize,
+    rotation = rotation,
+    midlevel = midlevel,
+    smoothing = smoothing,
+    edgeFade = edgeFade,
+    edgeFadeAmount = edgeFadeAmount,
+    invert = invert,
+    tile = tile,
+    tileMethod = tileMethod.ordinal,
+    projection = projection.ordinal,
+    blend = blend.ordinal,
+    viewProjective = viewProjective,
+    color = color,
+    offsetU = offsetU,
+    offsetV = offsetV,
+)
+
+private fun NativeTextureLayerSettings.toSettings() = TextureLayerSettings(
+    slot = slot,
+    name = name,
+    depth = depth,
+    tileSize = tileSize,
+    rotation = rotation,
+    midlevel = midlevel,
+    smoothing = smoothing,
+    edgeFade = edgeFade,
+    edgeFadeAmount = edgeFadeAmount,
+    invert = invert,
+    tile = tile,
+    tileMethod = TextureTileMethod.entries.getOrElse(tileMethod) { TextureTileMethod.REPEAT },
+    projection = TextureProjection.entries.getOrElse(projection) { TextureProjection.TRIPLANAR },
+    blend = TextureBlend.entries.getOrElse(blend) { TextureBlend.ADD },
+    viewProjective = viewProjective,
+    color = color,
+    offsetU = offsetU,
+    offsetV = offsetV,
+)
+
+/** TextureLayerState's anchor: its plane point, u, v and normal, three values each; none when it is empty. */
+private fun DoubleArray.toTextureAnchor(): TextureAnchor? =
+    takeIf { it.size >= 12 }?.let { TextureAnchor(Vector3(it[0], it[1], it[2]), Vector3(it[3], it[4], it[5]), Vector3(it[6], it[7], it[8]), Vector3(it[9], it[10], it[11])) }
+
+private fun TextureStackOptions.toNative() = NativeTextureStackOptions(
+    displaceBorder = displaceBorder,
+    smoothEnabled = smoothEnabled,
+    smoothStrength = smoothStrength,
+    smoothIterations = smoothIterations,
+    smoothSkipBorder = smoothSkipBorder,
+    pipelineV2 = pipelineV2,
+    panelMode = panelMode,
+    activeSlot = activeSlot,
+    colorMix = colorMix,
+    colorMixCount = colorMixCount,
+    colorDespeckle = colorDespeckle,
+)
+
+private fun NativeTextureStackOptions.toOptions() = TextureStackOptions(
+    displaceBorder = displaceBorder,
+    smoothEnabled = smoothEnabled,
+    smoothStrength = smoothStrength,
+    smoothIterations = smoothIterations,
+    smoothSkipBorder = smoothSkipBorder,
+    pipelineV2 = pipelineV2,
+    panelMode = panelMode,
+    activeSlot = activeSlot,
+    colorMix = colorMix,
+    colorMixCount = colorMixCount,
+    colorDespeckle = colorDespeckle,
+)
+
+/** TextureImageAdjust as the bridge takes it: brightness, contrast, sharpness, blur, hue. */
+private fun TextureImageAdjust.toNative() = doubleArrayOf(brightness, contrast, sharpness, blur, hue)
+
+/** TextureJob as the bridge takes it (TextureJobKind). */
+private fun TextureJob.toNative(): NativeTextureJob = when (this) {
+    is TextureJob.Bake -> NativeTextureJob(
+        NativeTextureJob.BAKE,
+        adjustSlot = adjustSlot,
+        adjust = adjust.toNative(),
+        layer = layer?.toNative(),
+        options = options?.toNative(),
+        hasQuality = refineMm != null || budgetK != null,
+        refineMm = refineMm ?: 0.0,
+        budgetK = budgetK ?: -1,
+    )
+    is TextureJob.Remesh -> NativeTextureJob(NativeTextureJob.REMESH, remeshEdgeMm = edgeMm, remeshSharpDeg = sharpDeg)
+    is TextureJob.Subdivide -> NativeTextureJob(NativeTextureJob.SUBDIVIDE, subdivideCount = count)
+    is TextureJob.SubdivideAdaptive -> NativeTextureJob(
+        NativeTextureJob.SUBDIVIDE_ADAPTIVE,
+        subdivTargetMm = targetMm,
+        subdivDetailMm = detailMm,
+        subdivMinEdgeMm = minEdgeMm,
+        subdivBorderMm = borderMm,
+        subdivFeature = feature,
+        subdivBudgetK = budgetK,
+        subdivColorMm = colorMm,
+    )
+    TextureJob.Smooth -> NativeTextureJob(NativeTextureJob.SMOOTH)
+    is TextureJob.AdjustImage -> NativeTextureJob(NativeTextureJob.ADJUST_IMAGE, adjustSlot = slot, adjust = adjust.toNative())
+    is TextureJob.View -> NativeTextureJob(
+        when (kind) {
+            TextureViewKind.FAST -> NativeTextureJob.FAST
+            TextureViewKind.CHECKER -> NativeTextureJob.CHECKER
+            TextureViewKind.DISTORTION -> NativeTextureJob.DISTORTION
+        },
+        layer = layer?.toNative(),
+        slot = slot,
+    )
+    is TextureJob.UvEditor -> NativeTextureJob(
+        NativeTextureJob.UV_EDITOR,
+        slot = slot,
+        uvPane = pane,
+        uvGeneration = generation,
+        uvRay = pick?.toNative() ?: DoubleArray(0),
+        uvInstance = instance,
+        uvAnchor = anchor,
+    )
+}
+
+/** A ray as TextureUvEdit::ray and TextureJob::uv_ray take it: its origin, then its direction. */
+private fun PaintRay.toNative() = doubleArrayOf(origin.x, origin.y, origin.z, direction.x, direction.y, direction.z)
+
+private fun NativeTextureLibraryEntry.toEntry() = TextureLibraryEntry(name, path, user)
+
 /** OrcaSlicer's messages are written in English, which has no catalogue. */
 private const val ENGLISH_CATALOG = "en"
 
 /** The values NativeBindings.profileUpdates() gives each update. */
 private const val PROFILE_UPDATE_FIELDS = 4
+
+/** The values NativeBindings.describeObjectMasses() gives each solid: mass, volume, center and spread. */
+private const val OBJECT_MASS_VALUES = 14

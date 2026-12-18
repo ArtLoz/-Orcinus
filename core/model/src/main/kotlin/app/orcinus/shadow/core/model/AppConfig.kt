@@ -53,17 +53,65 @@ data class CanvasPreferences(
     val phong: Boolean = true,
     /** opengl_phong_ssao: the realistic view darkens the frame's hollows (screen-space ambient occlusion). */
     val ssao: Boolean = false,
-    /** opengl_phong_smooth_normals: the realistic view shades the meshes with smooth normals. */
+    /** opengl_phong_smooth_normals: the meshes are shaded with smooth normals (GLModel::init_from()). */
     val smoothNormals: Boolean = false,
-    /** opengl_phong_basic_plate_shadows: the realistic view casts the objects' shadows on the plate. */
-    val shadows: Boolean = false,
+    /** opengl_realistic_shadows: the shadows of the realistic view. */
+    val shadows: ShadowMode = ShadowMode.OFF,
+    /** opengl_realistic_preview: the Preview page shows the realistic view too, not just the Prepare page. */
+    val realisticPreview: Boolean = false,
+    /** opengl_realistic_gloss: the realistic view gives the toolpaths a glossy highlight. */
+    val realisticGloss: Boolean = true,
     /** show_axes: the coordinate axes at the origin of the plates (Bed3D::render_axes()). */
     val axes: Boolean = true,
     /** show_plate_gridlines: the plates' grids. */
     val gridlines: Boolean = true,
     /** show_gcode_window: the preview's G-code window, which the legend's button toggles. */
     val gcodeWindow: Boolean = true,
+    /** preview_default_view_type: the view type the preview opens with, "auto", "last" or a view type's name. */
+    val previewDefaultViewType: String = "auto",
+    /** preview_last_view_type: the view type picked last in the legend, which "last" opens with. */
+    val previewLastViewType: String = "",
+    /** preview_dim_previous_layers: the layers below the slider's top one are darkened. */
+    val dimPreviousLayers: Boolean = false,
+    /** preview_dim_previous_layers_brightness: how bright they stay, in percent (0..99). */
+    val dimPreviousLayersBrightness: Int = 40,
+    /** preview_translucent_filaments: the toolpaths of a partly transparent filament are see-through. */
+    val translucentFilaments: Boolean = true,
+    /**
+     * show_imex_toolhead_boxes: the preview shows the IDEX/IQEX toolhead boxes
+     * around each active nozzle (the View menu's "Show IDEX/IQEX Toolhead");
+     * on unless it is "false".
+     */
+    val imexToolheadBoxes: Boolean = true,
+    /**
+     * show_collision_volumes: the plates show every collision volume of the
+     * printer at its full height, on an empty bed too (the View menu's "Show
+     * all collision volumes"); off by default (AppConfig::set_defaults()).
+     */
+    val collisionVolumes: Boolean = false,
+    /**
+     * show_center_of_mass: the canvases mark the centers of mass of the
+     * plates, the objects and the parts of an assembly (the canvas menu's
+     * "Center of mass"); off by default (AppConfig::set_defaults()).
+     */
+    val centerOfMass: Boolean = false,
 )
+
+/**
+ * GLCanvas3D::EShadowMode: the values of opengl_realistic_shadows, no shadows,
+ * a light fixed in the world, or a light turning with the camera.
+ */
+enum class ShadowMode(val value: String) {
+    OFF("off"),
+    STATIC("static"),
+    ORBIT("orbit"),
+    ;
+
+    companion object {
+        /** GLCanvas3D::_shadow_mode(): Off for any other value. */
+        fun of(value: String?): ShadowMode = entries.firstOrNull { it.value == value } ?: OFF
+    }
+}
 
 /** GizmoObjectManipulation's conversions, with which the canvas shows imperial units. */
 object ImperialUnits {
@@ -96,6 +144,13 @@ object AppConfigKeys {
     const val REMEMBER_PRINTER_CONFIG = "remember_printer_config"
     const val AUTO_CALCULATE_FLUSH = "auto_calculate_flush"
     const val AUTO_ARRANGE = "auto_arrange"
+    /** "Show options when adding a primitive": PrimitiveSizeDialog asks for the size of a shape before it is added. */
+    const val ENABLE_PRIMITIVE_SIZE_DIALOG = "enable_primitive_size_dialog"
+    /**
+     * The printer tab's "Pre-slice warnings": the slice button warns first of a
+     * parallel IDEX/IQEX mode's concerns unless it is "false" (no AppConfig default).
+     */
+    const val IMEX_PRE_SLICE_WARNINGS = "imex_pre_slice_warnings"
     const val ENABLE_HIGH_LOW_TEMP_MIXED_PRINTING = "enable_high_low_temp_mixed_printing"
     const val AUTO_SLICE_AFTER_CHANGE = "auto_slice_after_change"
     const val AUTO_SLICE_CHANGE_DELAY_SECONDS = "auto_slice_change_delay_seconds"
@@ -110,7 +165,18 @@ object AppConfigKeys {
     const val SHOW_LABELS = "show_labels"
     const val SHOW_AXES = "show_axes"
     const val SHOW_PLATE_GRIDLINES = "show_plate_gridlines"
+    /** The View menu's "Show IDEX/IQEX Toolhead": the preview's toolhead boxes, on unless "false" (no AppConfig default). */
+    const val SHOW_IMEX_TOOLHEAD_BOXES = "show_imex_toolhead_boxes"
+    /** The View menu's "Show all collision volumes" (Plater::are_collision_volumes_shown()). */
+    const val SHOW_COLLISION_VOLUMES = "show_collision_volumes"
+    /** The canvas menu's "Center of mass" (GUI_App::show_center_of_mass()). */
+    const val SHOW_CENTER_OF_MASS = "show_center_of_mass"
     const val SHOW_GCODE_WINDOW = "show_gcode_window"
+    const val PREVIEW_DEFAULT_VIEW_TYPE = "preview_default_view_type"
+    const val PREVIEW_LAST_VIEW_TYPE = "preview_last_view_type"
+    const val PREVIEW_DIM_PREVIOUS_LAYERS = "preview_dim_previous_layers"
+    const val PREVIEW_DIM_PREVIOUS_LAYERS_BRIGHTNESS = "preview_dim_previous_layers_brightness"
+    const val PREVIEW_TRANSLUCENT_FILAMENTS = "preview_translucent_filaments"
 
     /** DailyTipsPanel's expanded state (AppConfig::set_defaults(): false). */
     const val SHOW_HINTS = "show_hints"
@@ -124,7 +190,14 @@ object AppConfigKeys {
     const val OPENGL_SHOW_FPS_OVERLAY = "opengl_show_fps_overlay"
     const val OPENGL_REALISTIC_MODE = "opengl_realistic_mode"
     const val OPENGL_REALISTIC_PHONG = "opengl_realistic_phong"
-    const val OPENGL_PHONG_BASIC_PLATE_SHADOWS = "opengl_phong_basic_plate_shadows"
+
+    /**
+     * ShadowMode's value; AppConfig::set_defaults() gives it "orbit" where
+     * opengl_phong_basic_plate_shadows, which it replaces, was on, "off" otherwise.
+     */
+    const val OPENGL_REALISTIC_SHADOWS = "opengl_realistic_shadows"
+    const val OPENGL_REALISTIC_PREVIEW = "opengl_realistic_preview"
+    const val OPENGL_REALISTIC_GLOSS = "opengl_realistic_gloss"
     const val OPENGL_PHONG_SSAO = "opengl_phong_ssao"
     const val OPENGL_PHONG_SMOOTH_NORMALS = "opengl_phong_smooth_normals"
     const val DEVELOPER_MODE = "developer_mode"
@@ -148,6 +221,9 @@ object AppConfigKeys {
     /** The "Edit Process Settings" tip of ObjectList::switch_to_object_process() turned off; empty while it shows. */
     const val DO_NOT_SHOW_OBJECT_PROCESS_TIPS = "do_not_show_object_process_tips"
 
+    /** confirm_create_decompose_missing_components()'s "Don't show again": "1" once the tip is turned off. */
+    const val NOT_SHOW_COLOR_DECOMPOSE_MISSING_COMPONENT_TIP = "not_show_color_decompose_missing_component_tip"
+
     /**
      * "Optimize filaments area height for...": the filament count up to which
      * the sidebar's filament list leaves out its counter (AppConfig's default "10").
@@ -165,6 +241,15 @@ object AppConfigKeys {
 
     /** "Update built-in presets automatically.": the system profiles' updates are checked (AppConfig's default "true"). */
     const val SYNC_SYSTEM_PRESET = "sync_system_preset"
+
+    /**
+     * "Open the Speed Dial from the keyboard": Space opens the Speed Dial;
+     * GUI_App::on_init_inner() writes "true" while it is empty.
+     */
+    const val ENABLE_SPEED_DIAL = "enable_speed_dial"
+
+    /** SETTING_SPEED_DIAL_RECENT_COUNT, "Recent actions": the recents the Speed Dial shows (SpeedDialModel.recentCount()). */
+    const val SPEED_DIAL_RECENT_COUNT = "speed_dial_recent_count"
 
     /** StepMeshDialog's values, which its OK writes (the desktop app's spelling). */
     const val IS_SPLIT_COMPOUND = "is_split_compound"
@@ -188,6 +273,11 @@ object AppConfigKeys {
         REMEMBER_PRINTER_CONFIG,
         AUTO_CALCULATE_FLUSH,
         AUTO_ARRANGE,
+        ENABLE_PRIMITIVE_SIZE_DIALOG,
+        IMEX_PRE_SLICE_WARNINGS,
+        SHOW_IMEX_TOOLHEAD_BOXES,
+        SHOW_COLLISION_VOLUMES,
+        SHOW_CENTER_OF_MASS,
         ENABLE_HIGH_LOW_TEMP_MIXED_PRINTING,
         AUTO_SLICE_AFTER_CHANGE,
         AUTO_SLICE_CHANGE_DELAY_SECONDS,
@@ -203,6 +293,11 @@ object AppConfigKeys {
         SHOW_AXES,
         SHOW_PLATE_GRIDLINES,
         SHOW_GCODE_WINDOW,
+        PREVIEW_DEFAULT_VIEW_TYPE,
+        PREVIEW_LAST_VIEW_TYPE,
+        PREVIEW_DIM_PREVIOUS_LAYERS,
+        PREVIEW_DIM_PREVIOUS_LAYERS_BRIGHTNESS,
+        PREVIEW_TRANSLUCENT_FILAMENTS,
         USE_FREE_CAMERA,
         OPENGL_ANTIALIASING_SAMPLES,
         OPENGL_FXAA_ENABLED,
@@ -210,7 +305,9 @@ object AppConfigKeys {
         OPENGL_SHOW_FPS_OVERLAY,
         OPENGL_REALISTIC_MODE,
         OPENGL_REALISTIC_PHONG,
-        OPENGL_PHONG_BASIC_PLATE_SHADOWS,
+        OPENGL_REALISTIC_SHADOWS,
+        OPENGL_REALISTIC_PREVIEW,
+        OPENGL_REALISTIC_GLOSS,
         OPENGL_PHONG_SSAO,
         OPENGL_PHONG_SMOOTH_NORMALS,
         DEVELOPER_MODE,
@@ -227,8 +324,11 @@ object AppConfigKeys {
         STEALTH_MODE,
         SHOW_SPLASH_SCREEN,
         SYNC_SYSTEM_PRESET,
+        ENABLE_SPEED_DIAL,
+        SPEED_DIAL_RECENT_COUNT,
         DO_NOT_SHOW_MODIFIER_TIPS,
         DO_NOT_SHOW_OBJECT_PROCESS_TIPS,
+        NOT_SHOW_COLOR_DECOMPOSE_MISSING_COMPONENT_TIP,
         FILAMENTS_AREA_PREFERRED_COUNT,
         DEFAULT_PAGE,
         MAX_RECENT_COUNT,

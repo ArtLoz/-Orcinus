@@ -87,7 +87,7 @@ fun ExportConfigsDialog(
             ) {
                 item(key = "type") {
                     Text(
-                        text = orcaString("Please select a type you want to export"),
+                        text = orcaString("Please select a preset type you want to export"),
                         color = colors.text,
                         style = OrcaTheme.typography.body13.copy(fontWeight = FontWeight.Bold),
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),

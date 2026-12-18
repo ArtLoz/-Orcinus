@@ -92,6 +92,12 @@ fun EditGcodeDialog(
     describePlaceholder: suspend (key: String, presets: Boolean) -> GcodePlaceholderInfo,
     onApply: (String) -> Unit,
     onDismiss: () -> Unit,
+    /**
+     * The G-code the dialog opens with when it is given one rather than read
+     * from the tab: IMEXModesCtrl's EditGCodeDialog(this, "imex_mode_gcode",
+     * <the row's G-code>); null for the setting's.
+     */
+    initial: String? = null,
 ) {
     val colors = OrcaTheme.colors
     var loaded by remember { mutableStateOf<GcodePlaceholders?>(null) }
@@ -102,7 +108,8 @@ fun EditGcodeDialog(
             is GcodePlaceholdersOutcome.Success -> {
                 loaded = outcome.placeholders
                 // m_gcode_editor->SetInsertionPointEnd()
-                gcode = TextFieldValue(outcome.placeholders.value, TextRange(outcome.placeholders.value.length))
+                val value = initial ?: outcome.placeholders.value
+                gcode = TextFieldValue(value, TextRange(value.length))
             }
             is GcodePlaceholdersOutcome.Failure -> problem = outcome.message
         }

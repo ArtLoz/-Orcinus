@@ -54,6 +54,13 @@ data class Presets(
     val tabFilaments: List<PresetListItem> = emptyList(),
     /** project_config's filament_colour: the colour of every filament of the plate, "#RRGGBB". */
     val filamentColors: List<String> = emptyList(),
+    /**
+     * project_config's filament_multi_colour as it is: the colours of every
+     * filament, space separated ("#RRGGBB" or "#RRGGBBAA").
+     */
+    val filamentMultiColors: List<String> = emptyList(),
+    /** project_config's filament_colour_type as it is: "0" where a filament's colours fade, "1" where they stand apart. */
+    val filamentColorTypes: List<String> = emptyList(),
     /** filament_type of every filament of the plate ("PLA", "PETG" ...), in the same order. */
     val filamentTypes: List<String> = emptyList(),
     /** DynamicPrintConfig::get_filament_type()'s displayed type of every filament ("Sup.PLA" for a support PLA). */
@@ -94,7 +101,125 @@ data class Presets(
     val extruderCount: Int = 1,
     /** pellet_modded_printer: the printer prints pellets, which the filament section is titled after. */
     val pelletPrinter: Boolean = false,
+    /**
+     * PresetBundle::num_physical_filaments(): the filaments of the plate that
+     * are real ones come first, as many as this; the mixed ones follow.
+     */
+    val physicalFilaments: Int = 0,
+    /** The mixed filaments of the plate, as the sidebar lists them. */
+    val mixedFilaments: List<MixedFilamentSlot> = emptyList(),
+    /**
+     * An IDEX/IQEX printer (is_imex): the modes a plate can be set to, in the
+     * order the plate's mode icon cycles them, Primary first; empty for
+     * another printer.
+     */
+    val imexModes: List<ImexModeChoice> = emptyList(),
+    /** imex_parallel_mode of the process preset, which a plate on Primary prints in. */
+    val imexProcessMode: String = "",
+    /**
+     * effective_physical_extruder_map() of an IDEX/IQEX printer: the physical
+     * head of every nozzle slot, which a head's filament is resolved with
+     * (resolve_filament_for_head()); empty for another printer.
+     */
+    val imexPhysicalExtruderMap: List<Int> = emptyList(),
+    /**
+     * Sidebar::priv::layout_printer(): the left and right cards of a Bambu Lab
+     * printer with two extruders, extruder 0 left; the one card of another
+     * printer whose nozzle has flow variants; none otherwise.
+     */
+    val extruderCards: List<ExtruderCard> = emptyList(),
 )
+
+/**
+ * An ExtruderGroup of the sidebar's printer section, as Sidebar::update_presets()
+ * fills it for the selected printer.
+ */
+data class ExtruderCard(
+    /** The extruder its combo boxes edit; -1 for the card of a printer that is not a dual one. */
+    val extruder: Int,
+    /** Its title, an OrcaSlicer msgid: "Left Nozzle", "Right Nozzle", "Main Nozzle", "Nozzle" ... */
+    val title: String,
+    /** combo_diameter of a dual card: the printer variants of the model with the extruder's own nozzle. */
+    val diameters: List<String> = emptyList(),
+    /** The one it selects, "" for none. */
+    val diameter: String = "",
+    /** combo_flow: the nozzle volume types the extruder offers. */
+    val flowTypes: List<NozzleFlowType> = emptyList(),
+    /** The NozzleVolumeType project_config's nozzle_volume_type selects, -1 for none. */
+    val flowType: Int = -1,
+    /** The card shows combo_flow: the printer has flow variants. */
+    val flowShown: Boolean = false,
+    /** The AMS of four slots and of one slot installed on a dual card's extruder (AMSCountPopupWindow). */
+    val ams4: Int = 0,
+    val ams1: Int = 0,
+)
+
+/** A nozzle volume type of combo_flow: its NozzleVolumeType value and label (an msgid). */
+data class NozzleFlowType(val value: Int, val label: String)
+
+/**
+ * A point of a mixed filament's gradient curve (GradientAnchor of
+ * FilamentMixer.hpp): [x] the height from 0 to 1, [y] the first component's
+ * share, between 0.1 and 0.9, and the tangents a user bent it to, NaN for the
+ * ones the curve derives.
+ */
+data class GradientPoint(val x: Double, val y: Double, val tangentIn: Double = Double.NaN, val tangentOut: Double = Double.NaN)
+
+/**
+ * MixedFilamentResult of OrcaSlicer's MixedFilamentDialog: two or three
+ * physical filaments printed in alternating sublayers.
+ */
+data class MixedFilament(
+    /** The physical filaments, numbered from 1; 0 for a component not chosen yet. */
+    val components: List<Int>,
+    /** The share of each, in percent, summing to 100. */
+    val ratios: List<Int>,
+    /** A blend that changes with the height (two components only). */
+    val gradient: Boolean = false,
+    /** 0: from the first component's 90 % at the bottom to 10 % at the top; 1: the other way. */
+    val gradientDirection: Int = 0,
+    /** The gradient runs over each part's own height rather than the plate's. */
+    val perPartGradient: Boolean = false,
+    /** A custom curve of the first component's share over the height; empty for the straight line. */
+    val gradientCurve: List<GradientPoint> = emptyList(),
+)
+
+/** A mixed filament of the plate, as Sidebar::update_mixed_filament_list() shows it. */
+data class MixedFilamentSlot(
+    /** Its slot among all filaments of the plate, from 0. */
+    val slot: Int,
+    val mix: MixedFilament,
+    /** A component was deleted or is of another type than the others. */
+    val broken: Boolean = false,
+    /** The colours of a gradient from the bottom up; empty for one blend. */
+    val ramp: List<String> = emptyList(),
+)
+
+/** A blend MixedFilamentDialog's "Mixing Recommendations" offer. */
+data class MixedFilamentRecommendation(
+    val components: List<Int>,
+    val ratios: List<Int>,
+    val color: String,
+    /** The components' names joined by " + ". */
+    val names: String,
+)
+
+/** What MixedFilamentDialog shows for a mix as it is edited. */
+data class MixedFilamentPreview(
+    /** The blended colour, "#RRGGBB". */
+    val color: String,
+    /** A two-colour gradient's colours from the bottom up. */
+    val ramp: List<String> = emptyList(),
+    /** A component is not chosen yet: OK waits for it. */
+    val hasUnselected: Boolean = false,
+    /** With components of several types, the components ([mismatchedSlots]) of each type. */
+    val mismatchedTypes: List<String> = emptyList(),
+    val mismatchedSlots: List<List<Int>> = emptyList(),
+    val recommendations: List<MixedFilamentRecommendation> = emptyList(),
+) {
+    /** update_ok_button_state() */
+    val canConfirm: Boolean get() = !hasUnselected && mismatchedTypes.size <= 1
+}
 
 /** A plate type: curr_bed_type's [value] and OrcaSlicer's [label] for it. */
 data class BedTypeChoice(val value: String, val label: String)
@@ -128,7 +253,7 @@ sealed interface PresetsOutcome {
      * Nothing was selected: the edited preset of [kind], [presetName], has
      * unsaved changes. The app asks what happens to them and selects again
      * with the answers to this question and the ones before it
-     * ([PresetChangeAction]).
+     * ([PresetChangeAnswer]).
      */
     data class UnsavedChanges(
         val presets: Presets,
@@ -143,10 +268,11 @@ sealed interface PresetsOutcome {
         val presetName: String = "",
         /**
          * The preset depends on the printer that is left for one of other
-         * extruder variants: Transfer warns "Use Modified Value" and leaves
-         * the values of the variants behind.
+         * extruder variants: the ids of the changes Transfer leaves behind,
+         * the values of the variants. It warns "Use Modified Value" when one
+         * of them is ticked.
          */
-        val transferDropsVariants: Boolean = false,
+        val transferDropped: List<String> = emptyList(),
         /** Cancel goes on with the selection: the preset depends on the selected one, which keeps it. */
         val cancelSelects: Boolean = false,
     ) : PresetsOutcome
@@ -164,6 +290,14 @@ sealed interface PresetChoice {
 
     /** Another nozzle diameter of the selected printer model. */
     data class NozzleDiameter(val diameter: String) : PresetChoice
+
+    /**
+     * The diameters the left and right cards of a Bambu Lab printer with two
+     * extruders show (Sidebar::priv::switch_diameter(false)): equal ones
+     * select the printer of that variant, different ones go into the edited
+     * printer's nozzle_diameter as an unsaved change.
+     */
+    data class ExtruderDiameters(val diameters: List<String>) : PresetChoice
 
     /** A filament preset as the filament tab selects it: the slot it edits takes it, or the only one. */
     data class Filament(val preset: ProfileId) : PresetChoice

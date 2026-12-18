@@ -27,6 +27,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -180,7 +183,8 @@ fun OrcaLegendItem(
             Modifier
                 .size(14.dp)
                 .clip(CircleShape)
-                .background(if (shown) color else color.copy(alpha = 0.3f)),
+                .then(if (color.alpha > 0f && color.alpha < 1f) Modifier.drawBehind { checkerboard() } else Modifier)
+                .background(if (shown) color else color.copy(alpha = color.alpha * 0.3f)),
         )
         Column(
             Modifier
@@ -229,6 +233,23 @@ fun OrcaLegendItem(
         }
     }
 }
+
+/**
+ * add_swatch() of GCodeViewer.cpp: a translucent filament's swatch goes over
+ * the checkerboard of the sidebar's clear swatch, four squares a side, white
+ * and light grey.
+ */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.checkerboard() {
+    val cell = Size(size.width / 4f, size.height / 4f)
+    for (i in 0 until 4) {
+        for (j in 0 until 4) {
+            drawRect(if ((i + j) % 2 == 0) Color.White else CheckerGrey, Offset(i * cell.width, j * cell.height), cell)
+        }
+    }
+}
+
+/** IM_COL32(217, 217, 217, 255) of add_swatch(). */
+private val CheckerGrey = Color(0xFFD9D9D9)
 
 /**
  * A colour range step by step, as the desktop legend lists it: each step's

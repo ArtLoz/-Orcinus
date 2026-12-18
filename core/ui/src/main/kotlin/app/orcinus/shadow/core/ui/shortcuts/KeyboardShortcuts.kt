@@ -16,6 +16,7 @@ import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.focus.onFocusChanged
 import app.orcinus.shadow.core.model.CanvasTool
 import app.orcinus.shadow.core.model.KeyPress
+import app.orcinus.shadow.core.model.OrcaText
 import app.orcinus.shadow.core.model.ShortcutAction
 import app.orcinus.shadow.core.model.ShortcutContext
 import app.orcinus.shadow.core.model.ShortcutKey
@@ -34,6 +35,12 @@ data class CanvasShortcutState(
 fun interface ShortcutTarget {
     fun handle(action: ShortcutAction): Boolean
 }
+
+/** AppActionRunResult's message of an action a page took: Info, or Error with [error]. */
+data class ShortcutReport(val text: OrcaText, val error: Boolean = false)
+
+/** An action a page took, with what it reported of it; null [report] when it had nothing to say. */
+data class ShortcutOutcome(val report: ShortcutReport?)
 
 /**
  * The app's keyboard, as OrcaSlicer's main window has it: the activity hands
@@ -89,6 +96,27 @@ class KeyboardShortcuts(private val resolve: (KeyPress, ShortcutContext) -> Shor
 
     /** Does [action] as the pages shown do it, as a menu item does: true when one did. */
     fun perform(action: ShortcutAction): Boolean = handlers.toList().asReversed().any { it.handle(action) }
+
+    /** What the page that took the action last had to say of it, until [performReporting] reads it. */
+    private var reported: ShortcutReport? = null
+
+    /**
+     * A page that took an action of the Speed Dial tells why it did nothing
+     * with it (AppActionRunResult's message: "Select an object first."), as
+     * the command's result, which the Speed Dial shows as a notification.
+     */
+    fun report(text: OrcaText, error: Boolean = false) {
+        reported = ShortcutReport(text, error)
+    }
+
+    /** [perform], and what the page that took it reported; null when no page took it. */
+    fun performReporting(action: ShortcutAction): ShortcutOutcome? {
+        reported = null
+        val done = perform(action)
+        val report = reported
+        reported = null
+        return if (done) ShortcutOutcome(report) else null
+    }
 
     fun add(handler: ShortcutTarget) {
         handlers += handler

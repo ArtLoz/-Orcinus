@@ -6,6 +6,10 @@ import app.orcinus.shadow.core.model.BedShapeKind
 import app.orcinus.shadow.core.model.BedShapeOutcome
 import app.orcinus.shadow.core.model.ConfigTransferOutcome
 import app.orcinus.shadow.core.model.DialogIcon
+import app.orcinus.shadow.core.model.ExtruderSync
+import app.orcinus.shadow.core.model.ExtruderSyncCell
+import app.orcinus.shadow.core.model.ExtruderSyncOutcome
+import app.orcinus.shadow.core.model.ExtruderSyncRow
 import app.orcinus.shadow.core.model.GcodePlaceholder
 import app.orcinus.shadow.core.model.GcodePlaceholderInfo
 import app.orcinus.shadow.core.model.GcodePlaceholderType
@@ -122,6 +126,7 @@ internal fun NativePresetSettings.toOutcome(): PresetSettingsOutcome {
             activePage = activePage,
             variants = variants.toList(),
             variant = variant.toInt(),
+            extruderSync = extruderSync,
             settings = settings.map { it.toState() },
             saveName = saveName,
             saveNameCopySuffix = saveNameCopySuffix,
@@ -183,6 +188,8 @@ private fun NativeSettingState.toState() = SettingState(
     mixed = mixed,
     overrideEnabled = overrideEnabled,
     listValues = listValues.toList(),
+    savedListValues = savedListValues.toList(),
+    disabledReason = disabledReason.firstOrNull()?.toText(),
 )
 
 /** PresetCreation in orca_engine_adapter.hpp. */
@@ -315,8 +322,34 @@ internal fun NativeSearchCatalog.toOutcome(): SearchCatalogOutcome {
                 group = option.group.map { it.toText() },
                 label = option.label.map { it.toText() },
                 mode = SettingsMode.entries.getOrElse(option.mode.toInt()) { SettingsMode.SIMPLE },
+                tooltip = option.tooltip.map { it.toText() },
+                labelPath = option.labelPath,
             )
         },
+    )
+}
+
+/** ExtruderSync in orca_engine_adapter.hpp. */
+internal fun NativeExtruderSync.toOutcome(): ExtruderSyncOutcome {
+    if (status != NativeSceneStatus.SUCCESS) {
+        return ExtruderSyncOutcome.Failure(message.ifBlank { "OrcaSlicer could not describe what to copy" })
+    }
+    return ExtruderSyncOutcome.Success(
+        ExtruderSync(
+            columns = columns.toList(),
+            source = source,
+            title = title.map { it.toText() },
+            header = header.map { it.toText() },
+            rows = rows.map { row ->
+                ExtruderSyncRow(
+                    key = row.key,
+                    category = row.category.map { it.toText() },
+                    group = row.group.map { it.toText() },
+                    label = row.label.map { it.toText() },
+                    cells = row.cells.map { cell -> ExtruderSyncCell(cell.index, cell.copies, cell.value.map { it.toText() }) },
+                )
+            },
+        ),
     )
 }
 

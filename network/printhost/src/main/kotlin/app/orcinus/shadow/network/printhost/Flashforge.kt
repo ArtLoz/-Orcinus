@@ -155,7 +155,7 @@ internal class Flashforge(
             "fileSize" to gcode.length().toString(),
             "printNow" to startPrint.toString(),
             "levelingBeforePrint" to options.levelingBeforePrint.toString(),
-            "flowCalibration" to "false",
+            "flowCalibration" to options.flowCalibration.toString(),
             "firstLayerInspection" to "false",
             "timeLapseVideo" to options.timeLapseVideo.toString(),
             "useMatlStation" to options.useMaterialStation.toString(),

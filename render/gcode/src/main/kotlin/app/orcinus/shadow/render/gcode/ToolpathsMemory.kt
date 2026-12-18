@@ -5,19 +5,29 @@ package app.orcinus.shadow.render.gcode
  * [ToolpathsLayer] of the page shares: the viewer's settings, which
  * libvgcode::Viewer::load() leaves as they were (ViewerImpl::reset() keeps
  * m_settings) — the view type, the feature types and options shown, the time
- * mode —, the extruder count GCodeViewer last applied a default view type for
- * (m_last_extruder_count_default_applied), and the layer slider's span, which
+ * mode —, what GCodeViewer last applied a default view type for
+ * (m_applied_default_view_type_key), and the layer slider's span, which
  * Preview::update_layers_slider() keeps at its heights.
  */
 class ToolpathsMemory {
     internal var viewType: ToolpathsViewType? = null
-    internal var lastExtruderCountDefaultApplied = 0
+    internal var appliedDefaultViewTypeKey: String? = null
     internal val roleVisibility = HashMap<ToolpathsRole, Boolean>()
     internal val optionVisibility = HashMap<ToolpathsOption, Boolean>()
     internal var timeMode = ToolpathsTimeMode.Normal
 
     /** The slider's span the last G-code showed; null before any. */
     internal var span: LayerSpan? = null
+
+    /**
+     * GCodeViewer::m_belt_view_enabled of the G-code loaded last: belt
+     * G-code (is_belt_view()), whose designed view the View menu and the B key toggle.
+     */
+    var beltView: Boolean = false
+        internal set
+
+    /** GCodeViewer::m_belt_show_designed: belt G-code shows its designed (upright) view, else its raw G-code. */
+    var beltShowDesigned: Boolean = true
 }
 
 /**

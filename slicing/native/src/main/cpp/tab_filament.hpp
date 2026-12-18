@@ -23,6 +23,8 @@ public:
     void set_custom_gcode(const std::string& opt_key, const std::string& value) override;
 
 private:
+    // TabFilament::selected_variant_index(): the extruder variant the switch shows.
+    unsigned int selected_variant_index() const { return unsigned(std::max(m_state.variant, 0)); }
     void add_filament_overrides_page();
     void update_filament_overrides_page(const Slic3r::DynamicPrintConfig* printers_config);
 };

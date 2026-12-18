@@ -95,6 +95,37 @@ class OpenFilesUseCase(
     fun importZip(reference: ExternalDocumentReference) = open(listOf(reference))
 
     /**
+     * Plater::add_model() of the documents the user picked. The desktop app's
+     * file dialog offers no ZIP archive there (FT_MODEL), but the phone's
+     * document picker cannot leave them out: an archive picked is previewed
+     * as "Import Zip Archive" previews it, and the other files load as
+     * add_model() loads them.
+     */
+    fun addModels(references: List<ExternalDocumentReference>) {
+        if (references.isEmpty()) return
+        applicationScope.launch {
+            val (zips, files) = references.map { it to name(it) }.partition { it.second.endsWith(ZIP, ignoreCase = true) }
+            if (zips.isEmpty()) {
+                addModelToPlate(references)
+                return@launch
+            }
+            // MainFrame::can_add_models(): no model joins a G-code file or an exported file the preview shows.
+            if (repository.state.value.previewOnly != null) {
+                notice(AddModelToPlateUseCase.CANNOT_ADD_MODELS)
+                return@launch
+            }
+            opening.withLock {
+                zips.forEach { (zip, zipName) -> previewArchive(zip, zipName) }
+                if (files.isNotEmpty()) {
+                    awaitIdle()
+                    addModelToPlate(files.map { it.first })
+                    awaitIdle()
+                }
+            }
+        }
+    }
+
+    /**
      * PlaterDropTarget::OnDropFiles(): files dropped on the 3D view are one
      * SVG alone, which emboss_svg() places where it was dropped rather than
      * load_files() loading it.
@@ -166,7 +197,7 @@ class OpenFilesUseCase(
 
     private companion object {
         /** pattern_drop and pattern_gcode_drop of Plater::load_files(). */
-        val MODEL_FILES = Regex(".*[.](stp|step|stl|oltp|obj|amf|3mf|svg|zip|drc)", RegexOption.IGNORE_CASE)
+        val MODEL_FILES = Regex(".*[.](stp|step|stl|oltp|obj|amf|3mf|svg|zip|drc|glb|gltf|fbx)", RegexOption.IGNORE_CASE)
         val GCODE_FILES = Regex(".*[.](gcode|g)", RegexOption.IGNORE_CASE)
 
         /** FileArchiveDialog's pattern_drop. */
@@ -178,7 +209,7 @@ class OpenFilesUseCase(
         const val GCODE_LOADING_ID = "gcode_loading"
         const val ARCHIVE_ERROR_ID = "archive_error"
         val GCODE_LOADING = OrcaText("G-code loading")
-        val ONLY_ONE_GCODE = OrcaText("Only one G-code file can be opened at the same time.")
-        val GCODE_WITH_MODELS = OrcaText("G-code files cannot be loaded with models together!")
+        val ONLY_ONE_GCODE = OrcaText("Only one G-code file can be opened at a time.")
+        val GCODE_WITH_MODELS = OrcaText("G-code files and models cannot be loaded together!")
     }
 }

@@ -2,8 +2,10 @@ package app.orcinus.shadow.slicing.service;
 
 import app.orcinus.shadow.slicing.service.CalibrationParcel;
 import app.orcinus.shadow.slicing.service.LoadedObjectParcel;
+import app.orcinus.shadow.slicing.service.MixedFilamentParcel;
 import app.orcinus.shadow.slicing.service.ProjectPlateParcel;
 import app.orcinus.shadow.slicing.service.SettingsDialogParcel;
+import app.orcinus.shadow.slicing.service.TextureImportQuestionParcel;
 
 /** ModelLoadOutcome flattened: an error, a question, a cancel, or the objects. */
 parcelable ModelLoadParcel {
@@ -32,14 +34,14 @@ parcelable ModelLoadParcel {
     boolean splitToObjects;
     /** ModelLoadOutcome.Success.failed */
     @nullable String[] failed;
-    /** An OBJ file with colours waits for ObjColorDialog, which opens on ObjColorQuestion. */
-    boolean objColors;
-    @nullable String objColorLostMaterial;
-    boolean objColorNoColor;
-    @nullable String[] objColorClusters;
-    int objColorRecommended;
-    /** The OBJ file that waits, by its place among the files of the load. */
-    int objColorFile;
+    /** A file with a texture or colours waits for TextureImportDialog, which opens on this. */
+    @nullable TextureImportQuestionParcel textureQuestion;
+    /** The file that waits, by its place among the files of the load. */
+    int textureFile;
     /** ModelLoadOutcome.Cancelled: the user cancelled the load in its progress dialog. */
     boolean cancelled;
+    /** ModelLoadOutcome.Success.layerGcodes, as a plate of them. */
+    @nullable ProjectPlateParcel calibrationPlate;
+    /** ModelLoadOutcome.Success.mixedFilaments */
+    @nullable MixedFilamentParcel[] mixedFilaments;
 }

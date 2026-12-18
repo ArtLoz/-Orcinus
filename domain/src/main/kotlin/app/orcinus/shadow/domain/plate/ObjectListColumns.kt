@@ -127,7 +127,7 @@ private val PAINT_KIND_NAMES = mapOf(
     "seam" to PaintKind.SEAM,
     "color" to PaintKind.COLOR,
     "fuzzy_skin" to PaintKind.FUZZY_SKIN,
-)
+) + (0 until 8).associate { slot -> "texture_$slot" to PaintKind.TEXTURE_DISPLACEMENT }
 
 private val LONGEST_NAME = PAINT_KIND_NAMES.keys.maxOf(String::length)
 

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -62,8 +63,14 @@ import app.orcinus.shadow.core.designsystem.icon.orcaIcon
 import app.orcinus.shadow.core.designsystem.component.orcaClickable
 import app.orcinus.shadow.core.designsystem.layout.OrcaPageList
 import app.orcinus.shadow.core.designsystem.theme.OrcaTheme
+import app.orcinus.shadow.core.model.ColorBytes
+import app.orcinus.shadow.core.model.ColorPickerModel
+import app.orcinus.shadow.core.model.ColorSelection
+import app.orcinus.shadow.core.model.GcodePlaceholderInfo
+import app.orcinus.shadow.core.model.GcodePlaceholdersOutcome
 import app.orcinus.shadow.core.model.SettingChoice
 import app.orcinus.shadow.core.model.SettingDefinition
+import app.orcinus.shadow.core.model.OrcaText
 import app.orcinus.shadow.core.model.SettingState
 import app.orcinus.shadow.core.model.SettingType
 import app.orcinus.shadow.core.model.SettingWidget
@@ -72,6 +79,7 @@ import app.orcinus.shadow.core.model.SettingsLineOption
 import app.orcinus.shadow.core.model.SettingsPage
 import app.orcinus.shadow.core.model.SettingsRequest
 import app.orcinus.shadow.core.ui.R
+import app.orcinus.shadow.core.ui.color.ColorPickerDialog
 import app.orcinus.shadow.core.ui.orca.orcaString
 import app.orcinus.shadow.core.ui.orca.orcaText
 
@@ -143,7 +151,9 @@ internal fun LazyListScope.settingsPageItems(ui: SettingsTabUi, view: SettingsVi
             Box(if (marked) Modifier.background(OrcaTheme.colors.accentSelected) else Modifier) {
                 SettingsLineRow(
                     view, line, ui.enabled, ui.state.changing, ui.request, ui.showTooltip, ui.chooseCompatible, ui.openBedShape, ui.editCustomGcode,
-                    ui.editRamming,
+                    ui.editRamming, ui.actions.imexPreSliceWarnings, ui.actions.setImexPreSliceWarnings,
+                    loadPlaceholders = { key -> ui.actions.gcodePlaceholders(ui.state.kind, key) },
+                    describePlaceholder = ui.actions.gcodePlaceholder,
                 )
             }
         }
@@ -157,11 +167,15 @@ private fun SettingsLineRow(
     enabled: Boolean,
     changing: Boolean,
     onRequest: (SettingsRequest) -> Unit,
-    onTooltip: (id: String, label: String, wikiUrl: String?) -> Unit,
+    onTooltip: (id: String, label: String, wikiUrl: String?, note: String?) -> Unit,
     onCompatible: (key: String, selected: List<String>) -> Unit,
     onBedShape: () -> Unit,
     onEditGcode: (key: String) -> Unit,
     onRamming: (parameters: String) -> Unit,
+    imexPreSliceWarnings: () -> Boolean = { true },
+    setImexPreSliceWarnings: (Boolean) -> Unit = {},
+    loadPlaceholders: suspend (String) -> GcodePlaceholdersOutcome = { GcodePlaceholdersOutcome.Failure("") },
+    describePlaceholder: suspend (String, Boolean) -> GcodePlaceholderInfo = { _, _ -> GcodePlaceholderInfo(emptyList(), "", emptyList(), undefined = true) },
 ) {
     val colors = OrcaTheme.colors
     if (line.separator) {
@@ -173,6 +187,34 @@ private fun SettingsLineRow(
         // and none of its options, so the printable area is the dialog's
         // button alone (TabPrinter::create_bed_shape_widget).
         WidgetLine(line.label.ifEmpty { line.options.firstOrNull()?.label.orEmpty() }, enabled, onBedShape)
+        return
+    }
+    if (line.widget == SettingWidget.IMEX_PRE_SLICE_WARNINGS) {
+        // TabPrinter's "Pre-slice warnings" check box, which reads the app configuration as
+        // the line is built and writes it when toggled; its tooltip shows under the label.
+        var checked by remember { mutableStateOf(imexPreSliceWarnings()) }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 44.dp)
+                .toggleable(value = checked, enabled = enabled, role = Role.Checkbox) {
+                    checked = it
+                    setImexPreSliceWarnings(it)
+                }
+                .padding(start = 24.dp, end = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(orcaString(line.label), color = colors.labelDefault, style = OrcaTheme.typography.body14)
+                Text(orcaString(line.tooltip), color = colors.textDimmed, style = OrcaTheme.typography.body12)
+            }
+            OrcaCheckBox(checked = checked, onCheckedChange = null, enabled = enabled)
+        }
+        return
+    }
+    if (line.widget == SettingWidget.IMEX_MODES) {
+        // TabPrinter's "Modes" (IMEXModesCtrl), which edits the three settings of the line together.
+        ImexModesLine(view, line, enabled && !changing, onRequest, loadPlaceholders, describePlaceholder)
         return
     }
     if (line.widget == SettingWidget.RAMMING) {
@@ -229,12 +271,16 @@ private fun SettingOptionRow(
     enabled: Boolean,
     changing: Boolean,
     onRequest: (SettingsRequest) -> Unit,
-    onTooltip: (id: String, label: String, wikiUrl: String?) -> Unit,
+    onTooltip: (id: String, label: String, wikiUrl: String?, note: String?) -> Unit,
     onCompatible: (key: String, selected: List<String>) -> Unit,
     onEditGcode: (key: String) -> Unit,
 ) {
     val colors = OrcaTheme.colors
     val text = orcaString(label)
+    // OptionStateRegistry::description(): the tooltip of a disabled field tells why.
+    val disabledNote = state.disabledReason?.takeIf { !state.enabled }?.let { reason ->
+        orcaText(OrcaText(msgid = "Disabled: %1%", args = listOf(orcaText(reason))))
+    }
     val labelColor = when (view.labelColor(state)) {
         SettingLabelColor.MODIFIED -> colors.labelModified
         SettingLabelColor.SYSTEM -> colors.labelSystem
@@ -273,7 +319,7 @@ private fun SettingOptionRow(
                 style = OrcaTheme.typography.body14,
                 modifier = Modifier
                     .weight(1f)
-                    .orcaClickable(role = Role.Button, onClickLabel = stringResource(R.string.setting_tooltip)) { onTooltip(state.id, text, line.wikiUrl) }
+                    .orcaClickable(role = Role.Button, onClickLabel = stringResource(R.string.setting_tooltip)) { onTooltip(state.id, text, line.wikiUrl, disabledNote) }
                     .padding(vertical = 6.dp),
             )
             if (!fullWidth) {
@@ -470,8 +516,15 @@ private fun CommitTextField(
     var text by remember { mutableStateOf(value) }
     var focused by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(false) }
+    // The setting's value the field last took.
+    var shown by remember { mutableStateOf(value) }
     LaunchedEffect(value, changing, focused) {
+        // Field::set_value(): a value the setting takes from elsewhere while the field has the focus
+        // (its undo button, the preset's reset) replaces the edit, so the focus leaving the field
+        // does not send the old text back.
+        if (focused && value != shown) text = value
         if (!focused && !changing) text = value
+        shown = value
     }
     Box(modifier) {
         OrcaTextField(
@@ -539,8 +592,13 @@ private fun MultilineTextField(
     val colors = OrcaTheme.colors
     var text by remember { mutableStateOf(value) }
     var focused by remember { mutableStateOf(false) }
+    // The setting's value the field last took.
+    var shown by remember { mutableStateOf(value) }
     LaunchedEffect(value, changing, focused) {
+        // Field::set_value() of a value from elsewhere while the field has the focus, as CommitTextField takes it.
+        if (focused && value != shown) text = value
         if (!focused && !changing) text = value
+        shown = value
     }
     BasicTextField(
         value = text,
@@ -609,11 +667,17 @@ private fun ColorField(value: String, enabled: Boolean, onCommit: (String) -> Un
             .orcaClickable(enabled = enabled, role = Role.Button, onClickLabel = stringResource(R.string.setting_color)) { picking = true },
     )
     if (picking) {
-        SettingColorDialog(
-            value = value,
-            onPick = {
+        // ColourPicker::on_button_click(): the picker opens at the colour, opaque, black for none,
+        // and with neither alpha nor a gradient; get_value() is encode_color()'s "#RRGGBB", empty
+        // for none, and a colour that changes it is committed (apply_user_color()).
+        val current = ColorPickerModel.parseHex(value)
+        val previous = current?.let { ColorPickerModel.toHex(it).take(7) }.orEmpty()
+        ColorPickerDialog(
+            initial = ColorSelection.solid(ColorPickerModel.toHex((current ?: ColorBytes(0, 0, 0)).copy(alpha = 255))),
+            onConfirm = { selection ->
                 picking = false
-                if (it != value) onCommit(it)
+                val picked = selection.colors[0].take(7)
+                if (picked != previous) onCommit(picked)
             },
             onDismiss = { picking = false },
         )

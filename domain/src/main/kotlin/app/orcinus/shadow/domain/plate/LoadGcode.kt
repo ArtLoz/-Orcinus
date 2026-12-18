@@ -166,8 +166,8 @@ class LoadGcodeUseCase(
         fun invalidGcode(name: String) = SettingsDialog(
             id = "gcode_invalid",
             icon = DialogIcon.WARNING,
-            title = listOf(OrcaText("%s", listOf("$GCODEVIEWER_APP_NAME - ")), OrcaText("Error occurs while loading G-code file")),
-            text = listOf(OrcaText("The selected file"), OrcaText("%s", listOf(":\n$name\n")), OrcaText("does not contain valid G-code.")),
+            title = listOf(OrcaText("%s", listOf("$GCODEVIEWER_APP_NAME - ")), OrcaText("An Error has occurred while loading the G-code file.")),
+            text = listOf(OrcaText("The selected file:\n%1%\ndoes not contain valid G-code.", listOf(name))),
             question = false,
             yes = null,
             no = null,

@@ -208,6 +208,13 @@ internal fun ToolpathsControls(
             is ShortcutAction.MovesTo -> layer.setLastVisibleMove(if (action.end) view.moves.size - 1 else 0)
             ShortcutAction.ToggleOneLayer -> switchOneLayer(!oneLayer)
             ShortcutAction.GoToLayer -> if (layerGcodes != null && view.layerZs.isNotEmpty()) jumping = true else return@ShortcutHandler false
+            // The Speed Dial's go_to_layer(): the upper thumb at the percentage of the range (the lower too in
+            // one-layer mode), the moves slider at its end; nothing without layers.
+            is ShortcutAction.GoToLayerPercent -> {
+                if (last <= 0) return@ShortcutHandler false
+                val target = Math.round(action.percent.coerceIn(0.0, 100.0) / 100.0 * last).toInt()
+                layer.setLayerRange(if (oneLayer) target else minOf(view.lowerLayer, target), target)
+            }
             else -> return@ShortcutHandler false
         }
         true

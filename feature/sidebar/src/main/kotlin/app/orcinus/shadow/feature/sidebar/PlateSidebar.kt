@@ -1,54 +1,14 @@
 package app.orcinus.shadow.feature.sidebar
 
 import android.content.res.Configuration
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.window.DialogProperties
-import app.orcinus.shadow.core.designsystem.component.OrcaSubmenu
-import app.orcinus.shadow.core.model.Axis
-import app.orcinus.shadow.core.model.BedFileOutcome
-import app.orcinus.shadow.core.model.BedTypeChoice
-import app.orcinus.shadow.core.model.CanvasPreferences
-import app.orcinus.shadow.core.model.EmbossKind
-import app.orcinus.shadow.core.model.LayerRangeEditor
-import app.orcinus.shadow.core.model.ListClipboard
-import app.orcinus.shadow.core.model.PresetBundlesOutcome
-import app.orcinus.shadow.core.model.PresetSave
-import app.orcinus.shadow.core.model.allSliceResultsReady
-import app.orcinus.shadow.core.model.selectedCopies
-import app.orcinus.shadow.core.ui.ExportResultDialog
-import app.orcinus.shadow.core.ui.LocalToolpathsExport
-import app.orcinus.shadow.core.ui.shortcuts.LocalKeyboardShortcuts
-import app.orcinus.shadow.core.ui.plate.DailyTipsWindow
-import app.orcinus.shadow.core.ui.plate.NameErrorDialog
-import app.orcinus.shadow.core.ui.plate.SelectionMenuActions
-import app.orcinus.shadow.core.ui.plate.VolumesMenuActions
-import app.orcinus.shadow.core.ui.plate.SelectionMenuState
-import app.orcinus.shadow.core.ui.plate.selectionMenuState
-import app.orcinus.shadow.core.ui.plate.selectsSeveralObjects
-import app.orcinus.shadow.core.ui.settings.BedShapeFileActions
-import app.orcinus.shadow.core.ui.settings.CreatePresetSuccessfulDialog
-import app.orcinus.shadow.core.ui.settings.PresetBundleDialog
-import app.orcinus.shadow.core.ui.shareDocument
-import app.orcinus.shadow.domain.plate.BedShapeFilesUseCase
-import app.orcinus.shadow.domain.plate.CopyLayerRangesUseCase
-import app.orcinus.shadow.domain.plate.CutConnectorsUseCase
-import app.orcinus.shadow.domain.plate.EditLayerHeightsUseCase
-import app.orcinus.shadow.domain.plate.ExportGcodeUseCase
-import app.orcinus.shadow.domain.plate.ExportPlateMeshesUseCase
-import app.orcinus.shadow.domain.plate.ExportToolpathsUseCase
-import app.orcinus.shadow.domain.plate.LoadObjectVolumesUseCase
-import app.orcinus.shadow.domain.plate.ObjectOrderUseCase
-import app.orcinus.shadow.domain.plate.ObservePrinterConnectionUseCase
-import app.orcinus.shadow.core.model.PrinterConnectionOutcome
-import app.orcinus.shadow.core.ui.settings.PrinterConnectionSheet
-import app.orcinus.shadow.domain.plate.InvalidateCutInfoUseCase
-import app.orcinus.shadow.domain.plate.ListHostPrintersUseCase
+import android.graphics.BitmapFactory
+import android.util.LruCache
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -74,23 +34,37 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -101,60 +75,80 @@ import app.orcinus.shadow.core.designsystem.component.OrcaButtonStyle
 import app.orcinus.shadow.core.designsystem.component.OrcaComboBox
 import app.orcinus.shadow.core.designsystem.component.OrcaComboField
 import app.orcinus.shadow.core.designsystem.component.OrcaContextMenu
+import app.orcinus.shadow.core.designsystem.component.OrcaDialogWidth
 import app.orcinus.shadow.core.designsystem.component.OrcaFilamentSlot
 import app.orcinus.shadow.core.designsystem.component.OrcaIconButton
 import app.orcinus.shadow.core.designsystem.component.OrcaMenuItem
 import app.orcinus.shadow.core.designsystem.component.OrcaMenuSeparator
+import app.orcinus.shadow.core.designsystem.component.OrcaPickerAnchor
 import app.orcinus.shadow.core.designsystem.component.OrcaSegmentedSwitch
+import app.orcinus.shadow.core.designsystem.component.OrcaSheet
 import app.orcinus.shadow.core.designsystem.component.OrcaSidebarSection
 import app.orcinus.shadow.core.designsystem.component.OrcaSidebarTitle
+import app.orcinus.shadow.core.designsystem.component.OrcaSubmenu
 import app.orcinus.shadow.core.designsystem.component.OrcaTextField
-import app.orcinus.shadow.core.designsystem.component.OrcaDialogWidth
-import app.orcinus.shadow.core.designsystem.component.OrcaPickerAnchor
-import app.orcinus.shadow.core.designsystem.component.OrcaSheet
 import app.orcinus.shadow.core.designsystem.component.orcaClickable
 import app.orcinus.shadow.core.designsystem.component.orcaPickerAnchor
-import app.orcinus.shadow.core.designsystem.component.rememberOrcaPickerAnchor
 import app.orcinus.shadow.core.designsystem.component.orcaSelectable
+import app.orcinus.shadow.core.designsystem.component.rememberOrcaPickerAnchor
 import app.orcinus.shadow.core.designsystem.theme.OrcaTheme
 import app.orcinus.shadow.core.designsystem.theme.OrcinusTheme
+import app.orcinus.shadow.core.model.AppConfigKeys
+import app.orcinus.shadow.core.model.Axis
+import app.orcinus.shadow.core.model.BedFileOutcome
 import app.orcinus.shadow.core.model.BedShape
 import app.orcinus.shadow.core.model.BedShapeOutcome
+import app.orcinus.shadow.core.model.BedTypeChoice
 import app.orcinus.shadow.core.model.BonjourReply
+import app.orcinus.shadow.core.model.CalibrationKind
 import app.orcinus.shadow.core.model.CalibrationParams
 import app.orcinus.shadow.core.model.CalibrationPrinterOutcome
+import app.orcinus.shadow.core.model.CanvasPreferences
+import app.orcinus.shadow.core.model.CloudLoginOutcome
+import app.orcinus.shadow.core.model.ColorDecomposeResult
+import app.orcinus.shadow.core.model.ColorDecomposition
 import app.orcinus.shadow.core.model.ColorRgba
 import app.orcinus.shadow.core.model.ComparedPresets
 import app.orcinus.shadow.core.model.ConfigExportKind
 import app.orcinus.shadow.core.model.ConfigExportOptionsOutcome
 import app.orcinus.shadow.core.model.ConfigOverwriteAnswer
 import app.orcinus.shadow.core.model.ConfigTransferOutcome
+import app.orcinus.shadow.core.model.CrealityHost
 import app.orcinus.shadow.core.model.CreatePrinterOptionsOutcome
 import app.orcinus.shadow.core.model.CreatePrinterRequest
-import app.orcinus.shadow.core.model.CloudLoginOutcome
-import app.orcinus.shadow.core.model.CrealityHost
 import app.orcinus.shadow.core.model.DialogIcon
-import app.orcinus.shadow.core.model.FlashforgeDiscoveryOutcome
-import app.orcinus.shadow.core.model.HostPrintersOutcome
+import app.orcinus.shadow.core.model.EmbossKind
 import app.orcinus.shadow.core.model.EngineAvailability
 import app.orcinus.shadow.core.model.EngineState
 import app.orcinus.shadow.core.model.EngineVersion
 import app.orcinus.shadow.core.model.ExternalDocumentReference
+import app.orcinus.shadow.core.model.ExtruderSyncOutcome
+import app.orcinus.shadow.core.model.FilamentColorCodes
+import app.orcinus.shadow.core.model.FilamentColorPicker
+import app.orcinus.shadow.core.model.FilamentColorPickerValue
+import app.orcinus.shadow.core.model.FilamentSwatch
+import app.orcinus.shadow.core.model.FlashforgeDiscoveryOutcome
 import app.orcinus.shadow.core.model.FlowRateCalibration
 import app.orcinus.shadow.core.model.FlushOption
 import app.orcinus.shadow.core.model.FlushVolumesOutcome
 import app.orcinus.shadow.core.model.GcodePlaceholderInfo
 import app.orcinus.shadow.core.model.GcodePlaceholdersOutcome
 import app.orcinus.shadow.core.model.HandyModel
+import app.orcinus.shadow.core.model.HostPrintersOutcome
 import app.orcinus.shadow.core.model.LayerRange
+import app.orcinus.shadow.core.model.LayerRangeEditor
 import app.orcinus.shadow.core.model.LayerRangeId
+import app.orcinus.shadow.core.model.ListClipboard
 import app.orcinus.shadow.core.model.Manipulation
 import app.orcinus.shadow.core.model.MeshFormat
+import app.orcinus.shadow.core.model.MixedFilament
+import app.orcinus.shadow.core.model.MixedFilamentPreview
 import app.orcinus.shadow.core.model.ModelPath
 import app.orcinus.shadow.core.model.ModelSettings
 import app.orcinus.shadow.core.model.ObjectEdit
 import app.orcinus.shadow.core.model.ObjectPartId
 import app.orcinus.shadow.core.model.OrcaText
+import app.orcinus.shadow.core.model.PaintKind
 import app.orcinus.shadow.core.model.PendingPresetChange
 import app.orcinus.shadow.core.model.PhysicalPrinter
 import app.orcinus.shadow.core.model.PlateClipboard
@@ -162,6 +156,7 @@ import app.orcinus.shadow.core.model.PlateDescription
 import app.orcinus.shadow.core.model.PlateInstanceId
 import app.orcinus.shadow.core.model.PlateObject
 import app.orcinus.shadow.core.model.PlateState
+import app.orcinus.shadow.core.model.PresetBundlesOutcome
 import app.orcinus.shadow.core.model.PresetChangeAction
 import app.orcinus.shadow.core.model.PresetChoice
 import app.orcinus.shadow.core.model.PresetComparisonOutcome
@@ -171,12 +166,13 @@ import app.orcinus.shadow.core.model.PresetKind
 import app.orcinus.shadow.core.model.PresetListItem
 import app.orcinus.shadow.core.model.PresetNameOutcome
 import app.orcinus.shadow.core.model.PresetNamesOutcome
+import app.orcinus.shadow.core.model.PresetSave
 import app.orcinus.shadow.core.model.PresetTransfer
 import app.orcinus.shadow.core.model.Presets
 import app.orcinus.shadow.core.model.PrintHostTestOutcome
+import app.orcinus.shadow.core.model.PrinterConnectionOutcome
 import app.orcinus.shadow.core.model.ProfileId
 import app.orcinus.shadow.core.model.ScenePath
-import app.orcinus.shadow.core.model.ShortcutAction
 import app.orcinus.shadow.core.model.SearchCatalogOutcome
 import app.orcinus.shadow.core.model.SearchOption
 import app.orcinus.shadow.core.model.SettingsClipboard
@@ -186,34 +182,53 @@ import app.orcinus.shadow.core.model.SettingsMode
 import app.orcinus.shadow.core.model.SettingsRequest
 import app.orcinus.shadow.core.model.SettingsScope
 import app.orcinus.shadow.core.model.SettingsTabState
+import app.orcinus.shadow.core.model.ShortcutAction
 import app.orcinus.shadow.core.model.SlicingProfileSelection
 import app.orcinus.shadow.core.model.VolumeType
 import app.orcinus.shadow.core.model.WipeTower
+import app.orcinus.shadow.core.model.allSliceResultsReady
 import app.orcinus.shadow.core.model.listPlateOf
 import app.orcinus.shadow.core.model.mesh
 import app.orcinus.shadow.core.model.partPlates
 import app.orcinus.shadow.core.model.placing
 import app.orcinus.shadow.core.model.plateOf
-import app.orcinus.shadow.core.ui.displayName
+import app.orcinus.shadow.core.model.selectedCopies
+import app.orcinus.shadow.core.ui.ExportResultDialog
+import app.orcinus.shadow.core.ui.LocalToolpathsExport
 import app.orcinus.shadow.core.ui.R as UiR
+import app.orcinus.shadow.core.ui.color.ColorPickerDialog
+import app.orcinus.shadow.core.ui.color.FilamentPickerDialog
+import app.orcinus.shadow.core.ui.displayName
 import app.orcinus.shadow.core.ui.network.rememberLocalNetworkAccess
 import app.orcinus.shadow.core.ui.orca.orcaString
 import app.orcinus.shadow.core.ui.orca.orcaText
 import app.orcinus.shadow.core.ui.plate.CloneDialog
+import app.orcinus.shadow.core.ui.plate.ColorDecomposeDialog
+import app.orcinus.shadow.core.ui.plate.DailyTipsWindow
 import app.orcinus.shadow.core.ui.plate.MenuFilament
+import app.orcinus.shadow.core.ui.plate.NameErrorDialog
 import app.orcinus.shadow.core.ui.plate.NumberOfInstancesDialog
 import app.orcinus.shadow.core.ui.plate.PartShapeSheet
+import app.orcinus.shadow.core.ui.plate.PlateNameDialog
 import app.orcinus.shadow.core.ui.plate.RenameDialog
+import app.orcinus.shadow.core.ui.plate.SelectionMenuActions
+import app.orcinus.shadow.core.ui.plate.SelectionMenuState
+import app.orcinus.shadow.core.ui.plate.VolumesMenuActions
 import app.orcinus.shadow.core.ui.plate.exportFileName
+import app.orcinus.shadow.core.ui.plate.selectionMenuState
+import app.orcinus.shadow.core.ui.plate.selectsSeveralObjects
 import app.orcinus.shadow.core.ui.preset.PresetListSheet
+import app.orcinus.shadow.core.ui.settings.BedShapeFileActions
+import app.orcinus.shadow.core.ui.settings.CreatePresetSuccessfulDialog
 import app.orcinus.shadow.core.ui.settings.CreatePrinterDialog
 import app.orcinus.shadow.core.ui.settings.CustomPrinterActions
 import app.orcinus.shadow.core.ui.settings.DiffPresetDialog
 import app.orcinus.shadow.core.ui.settings.ExportConfigsDialog
+import app.orcinus.shadow.core.ui.settings.PresetBundleDialog
 import app.orcinus.shadow.core.ui.settings.PresetChangeActions
 import app.orcinus.shadow.core.ui.settings.PresetChangeDialog
 import app.orcinus.shadow.core.ui.settings.PresetComparisonActions
-import app.orcinus.shadow.core.ui.settings.SettingColorDialog
+import app.orcinus.shadow.core.ui.settings.PrinterConnectionSheet
 import app.orcinus.shadow.core.ui.settings.SettingsActions
 import app.orcinus.shadow.core.ui.settings.SettingsModeSwitch
 import app.orcinus.shadow.core.ui.settings.SettingsNoticeDialog
@@ -223,40 +238,61 @@ import app.orcinus.shadow.core.ui.settings.SettingsSearchSheet
 import app.orcinus.shadow.core.ui.settings.SettingsTabDialogs
 import app.orcinus.shadow.core.ui.settings.rememberSettingsTab
 import app.orcinus.shadow.core.ui.settings.settingsTabItems
+import app.orcinus.shadow.core.ui.shareDocument
+import app.orcinus.shadow.core.ui.shortcuts.LocalKeyboardShortcuts
+import app.orcinus.shadow.core.ui.shortcuts.ShortcutHandler
 import app.orcinus.shadow.domain.plate.AddLayerRangeUseCase
 import app.orcinus.shadow.domain.plate.AddModelToPlateUseCase
 import app.orcinus.shadow.domain.plate.AddObjectPartUseCase
 import app.orcinus.shadow.domain.plate.AddPlateInstanceUseCase
 import app.orcinus.shadow.domain.plate.AddPrimitiveUseCase
+import app.orcinus.shadow.domain.plate.BedShapeFilesUseCase
 import app.orcinus.shadow.domain.plate.BrowsePrintHostsUseCase
 import app.orcinus.shadow.domain.plate.CalibrateUseCase
-import app.orcinus.shadow.domain.plate.CloudLoginUseCase
+import app.orcinus.shadow.domain.plate.CanvasRequestsUseCase
 import app.orcinus.shadow.domain.plate.ChangeVolumeTypeUseCase
 import app.orcinus.shadow.domain.plate.ClonePlateObjectsUseCase
+import app.orcinus.shadow.domain.plate.CloudLoginUseCase
+import app.orcinus.shadow.domain.plate.CopyLayerRangesUseCase
 import app.orcinus.shadow.domain.plate.CopyProcessSettingsUseCase
 import app.orcinus.shadow.domain.plate.CopyToClipboardUseCase
 import app.orcinus.shadow.domain.plate.CustomPrinterUseCase
+import app.orcinus.shadow.domain.plate.CutConnectorsUseCase
 import app.orcinus.shadow.domain.plate.DeletePlateObjectUseCase
 import app.orcinus.shadow.domain.plate.DeletePlateUseCase
 import app.orcinus.shadow.domain.plate.DescribeCalibrationPrinterUseCase
 import app.orcinus.shadow.domain.plate.DescribeFlushVolumesUseCase
+import app.orcinus.shadow.domain.plate.EditLayerHeightsUseCase
 import app.orcinus.shadow.domain.plate.EditLayerRangeUseCase
 import app.orcinus.shadow.domain.plate.EditPlateObjectUseCase
 import app.orcinus.shadow.domain.plate.ExportConfigUseCase
+import app.orcinus.shadow.domain.plate.ExportGcodeUseCase
 import app.orcinus.shadow.domain.plate.ExportObjectMeshUseCase
+import app.orcinus.shadow.domain.plate.ExportPlateMeshesUseCase
+import app.orcinus.shadow.domain.plate.ExportToolpathsUseCase
 import app.orcinus.shadow.domain.plate.FillBedWithInstancesUseCase
 import app.orcinus.shadow.domain.plate.ImportConfigUseCase
+import app.orcinus.shadow.domain.plate.InvalidateCutInfoUseCase
+import app.orcinus.shadow.domain.plate.ListHostPrintersUseCase
+import app.orcinus.shadow.domain.plate.LoadObjectVolumesUseCase
 import app.orcinus.shadow.domain.plate.LockPlateUseCase
+import app.orcinus.shadow.domain.plate.MixedFilamentEditing
+import app.orcinus.shadow.domain.plate.ObjectListColumnsUseCase
+import app.orcinus.shadow.domain.plate.ObjectOrderUseCase
 import app.orcinus.shadow.domain.plate.ObservePlateUseCase
+import app.orcinus.shadow.domain.plate.ObservePrinterConnectionUseCase
+import app.orcinus.shadow.domain.plate.OpenFilesUseCase
 import app.orcinus.shadow.domain.plate.OpenSimplifyUseCase
 import app.orcinus.shadow.domain.plate.PasteFromClipboardUseCase
 import app.orcinus.shadow.domain.plate.PasteProcessSettingsUseCase
+import app.orcinus.shadow.domain.plate.PickListItemUseCase
 import app.orcinus.shadow.domain.plate.PlacePlateObjectUseCase
 import app.orcinus.shadow.domain.plate.PlateFilamentsUseCase
 import app.orcinus.shadow.domain.plate.PlateJobsUseCase
 import app.orcinus.shadow.domain.plate.PlateObjectsUseCase
 import app.orcinus.shadow.domain.plate.PresetBundlesUseCase
 import app.orcinus.shadow.domain.plate.PresetSettingsTabs
+import app.orcinus.shadow.domain.plate.PrimitiveSizePrompt
 import app.orcinus.shadow.domain.plate.PrintHostCertificateUseCase
 import app.orcinus.shadow.domain.plate.ProjectLifecycleUseCase
 import app.orcinus.shadow.domain.plate.ReloadFromDiskUseCase
@@ -289,42 +325,23 @@ import app.orcinus.shadow.domain.plate.TestPhysicalPrinterUseCase
 import app.orcinus.shadow.domain.plate.VolumeMenuUseCase
 import app.orcinus.shadow.domain.plate.canDeletePlate
 import app.orcinus.shadow.domain.plate.canMoveObject
+import app.orcinus.shadow.domain.plate.paintingsOf
 import app.orcinus.shadow.domain.preferences.AppPreferences
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
-import android.graphics.BitmapFactory
-import android.util.LruCache
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.gestures.animateScrollBy
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.produceState
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
-import androidx.compose.runtime.withFrameNanos
-import app.orcinus.shadow.core.model.PaintKind
-import app.orcinus.shadow.core.ui.plate.PlateNameDialog
-import app.orcinus.shadow.domain.plate.PickListItemUseCase
-import app.orcinus.shadow.domain.plate.ObjectListColumnsUseCase
-import app.orcinus.shadow.domain.plate.CanvasRequestsUseCase
-import app.orcinus.shadow.domain.plate.paintingsOf
-import app.orcinus.shadow.core.model.AppConfigKeys
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class SidebarUiState(
     val engine: EngineState,
@@ -510,6 +527,10 @@ class SidebarViewModel(
     private val objectColumns: ObjectListColumnsUseCase,
     private val canvasRequests: CanvasRequestsUseCase,
     private val preferences: AppPreferences,
+    /** PrimitiveSizeDialog before a shape is added. */
+    private val primitiveSize: PrimitiveSizePrompt? = null,
+    /** A ZIP archive picked with the models, which "Import Zip Archive" previews. */
+    private val openFiles: OpenFilesUseCase? = null,
 ) : ViewModel() {
     /** What the Preferences change on the clone dialog. */
     val canvas: StateFlow<CanvasPreferences> = preferences.canvas
@@ -599,11 +620,17 @@ class SidebarViewModel(
     fun setPlateName(index: Int, name: String) = renamePlate(index, name)
 
     /** The menu's Add Primitive, Add Handy models and Add Models. */
-    fun addShape(shape: String, name: String) = addPrimitive(shape, name)
+    /** ObjectList::load_shape_object(): the shape at the size asked for, none when the dialog is cancelled. */
+    fun addShape(shape: String, name: String) {
+        viewModelScope.launch {
+            val size = primitiveSize?.let { it.size(shape) ?: return@launch }.orEmpty()
+            addPrimitive(shape, name, size = size)
+        }
+    }
 
     fun addHandyModel(model: HandyModel) = addModelToPlate.handy(model)
 
-    fun addModels(documents: List<ExternalDocumentReference>) = addModelToPlate(documents)
+    fun addModels(documents: List<ExternalDocumentReference>) = openFiles?.addModels(documents) ?: addModelToPlate(documents)
 
     /** Plater::new_project() */
     fun newProject() = projectLifecycle.newProject()
@@ -715,6 +742,7 @@ class SidebarViewModel(
         },
         pasteProcessSettings = { pasteSettings.selected() },
         changeType = { changeVolumeType.all(plateState.value.selectedParts(), it) },
+        setPreciseSeamType = { changeVolumeType.all(plateState.value.selectedParts(), it, preserveSubtype = false) },
         setFilament = { setExtruder.selected(it) },
     )
 
@@ -750,6 +778,13 @@ class SidebarViewModel(
 
     fun chooseBedType(value: String) = selectPreset.selectBedType(value)
 
+    /** The sidebar's extruder cards: a dual card's diameter, a card's flow, a dual card's AMS. */
+    fun chooseExtruderDiameter(extruder: Int, diameter: String) = selectPreset.selectExtruderDiameter(extruder, diameter)
+
+    fun chooseNozzleVolumeType(extruder: Int, volumeType: Int) = selectPreset.selectNozzleVolumeType(extruder, volumeType)
+
+    fun setAmsCount(extruder: Int, ams4: Int, ams1: Int) = selectPreset.setAmsCount(extruder, ams4, ams1)
+
     fun chooseSettingsScope(scope: SettingsScope) = setSettingsScope(scope)
 
     /** The filaments of the plate, as OrcaSlicer's sidebar keeps them. */
@@ -765,7 +800,32 @@ class SidebarViewModel(
 
     fun selectFilament(index: Int, name: ProfileId) = plateFilaments.select(index, name)
 
-    fun setFilamentColor(index: Int, color: String) = plateFilaments.setColor(index, color)
+    fun setFilamentColor(index: Int, colors: List<String>, gradient: Boolean) = plateFilaments.setColor(index, colors, gradient)
+
+    /** The mixed filaments of the plate (Sidebar::add_mixed_filament() and the rest). */
+    fun addMixedFilament(mix: MixedFilament) = plateFilaments.addMixed(mix)
+
+    fun editMixedFilament(slot: Int, mix: MixedFilament) = plateFilaments.editMixed(slot, mix)
+
+    fun removeAllMixedFilaments() = plateFilaments.removeAllMixed()
+
+    suspend fun previewMixedFilament(mix: MixedFilament): MixedFilamentPreview? = plateFilaments.preview(mix)
+
+    /** ColorDecomposeDialog of the filament at [slot], for [preferredType]. */
+    suspend fun colorDecomposition(slot: Int, preferredType: String): ColorDecomposition? = plateFilaments.decomposition(slot, preferredType)
+
+    /** FilamentPickerDialog's official colours of the filament at [index]. */
+    suspend fun filamentColorCodes(index: Int): FilamentColorCodes? = plateFilaments.colorCodes(index)
+
+    /** Sidebar::decompose_filament_color() after the dialog's OK. */
+    fun decomposeColor(result: ColorDecomposeResult) = plateFilaments.decompose(result)
+
+    /** confirm_create_decompose_missing_components()'s "Don't show again", once ticked. */
+    fun decomposeTipOff(): Boolean = preferences[AppConfigKeys.NOT_SHOW_COLOR_DECOMPOSE_MISSING_COMPONENT_TIP] == "1"
+
+    fun turnDecomposeTipOff() {
+        viewModelScope.launch { preferences.set(AppConfigKeys.NOT_SHOW_COLOR_DECOMPOSE_MISSING_COMPONENT_TIP, "1") }
+    }
 
     /** WipingDialog: the flushing volumes of the plate and what the sheet writes back. */
     suspend fun describeFlushVolumes(): FlushVolumesOutcome = describeFlush()
@@ -956,6 +1016,9 @@ class SidebarViewModel(
     /** "Change type" of a volume. */
     fun setVolumeType(id: ObjectPartId, type: VolumeType) = changeVolumeType(id, type)
 
+    /** "Precise Seam Type" of a Precise Seam modifier: the subtype as picked. */
+    fun setPreciseSeamType(id: ObjectPartId, type: VolumeType) = changeVolumeType(id, type, preserveSubtype = false)
+
     /** "Replace all with 3D files" from the folder the user picked. */
     fun replaceAllVolumes(copy: PlateInstanceId, folder: ExternalDocumentReference) = replaceAllVolumesUseCase(copy, folder)
 
@@ -1023,7 +1086,13 @@ class SidebarViewModel(
     /** The object menu's commands that change meshes. */
     fun editObject(mesh: ScenePath, edit: ObjectEdit, volume: Int?) = editPlateObject(mesh, edit, volume)
 
-    fun addPart(mesh: ScenePath, shape: String, type: VolumeType, name: String) = addObjectPart(mesh, shape, type, name)
+    /** ObjectList::load_generic_subobject(): the shape at the size asked for, none when the dialog is cancelled. */
+    fun addPart(mesh: ScenePath, shape: String, type: VolumeType, name: String) {
+        viewModelScope.launch {
+            val size = primitiveSize?.let { it.size(shape) ?: return@launch }.orEmpty()
+            addObjectPart(mesh, shape, type, name, size = size)
+        }
+    }
 
     /** ObjectList::load_subobject() of the documents the file picker gave. */
     fun loadPart(mesh: ScenePath, type: VolumeType, documents: List<ExternalDocumentReference>) = loadObjectVolumes(mesh, type, documents)
@@ -1043,9 +1112,9 @@ class SidebarViewModel(
 
     fun deleteObject(mesh: ScenePath) = deletePlateObject(mesh)
 
-    fun resolvePresetChange(action: PresetChangeAction) = selectPreset.resolve(action)
+    fun resolvePresetChange(action: PresetChangeAction, unticked: List<String>) = selectPreset.resolve(action, unticked)
 
-    fun savePresetChange(save: PresetSave) = selectPreset.save(save)
+    fun savePresetChange(save: PresetSave, unticked: List<String>) = selectPreset.save(save, unticked)
 
     fun cancelPresetChange() = selectPreset.cancelPresetChange()
 
@@ -1224,6 +1293,9 @@ class SidebarViewModel(
 
     /** BedShapeDialog: the printable area of the edited printer, and the shape it is set to. */
     suspend fun bedShape(): BedShapeOutcome = settingsTabs.bedShape()
+
+    /** Tab::m_extruder_sync's button: what its dialog offers. */
+    suspend fun extruderSync(kind: PresetKind): ExtruderSyncOutcome = settingsTabs.extruderSync(kind)
 
     suspend fun setBedShape(shape: BedShape) = setBedShape.invoke(shape)
 
@@ -1415,7 +1487,7 @@ private fun ConfigsOverwriteConfirmDialog(preset: String, onAnswer: (ConfigOverw
         title = { Text(orcaString("Overwrite config"), style = OrcaTheme.typography.head16) },
         text = {
             Text(
-                text = orcaText(OrcaText("A config exists with the same name: %s, do you want to overwrite it?", listOf(preset))),
+                text = orcaText(OrcaText("A config exists with the same name: %s. Do you want to overwrite it?", listOf(preset))),
                 color = colors.text,
                 style = OrcaTheme.typography.body14,
             )
@@ -1565,17 +1637,13 @@ private fun ProjectTitle(
     prepareShown: Boolean = true,
     /** Plater::is_view3D_shown(), which every item of the Calibration menu wants. */
     view3DShown: Boolean = true,
+    /** The dialogs the Calibration menu opens, which stand outside the sidebar's list. */
+    calibration: CalibrationSheetState = CalibrationSheetState(),
+    /** GUI_App::open_speed_dial(): the File menu's "Open Speed Dial" (MainFrame's File menu on a Mac); null for none. */
+    onOpenSpeedDial: (() -> Unit)? = null,
 ) {
     var fileMenu by remember { mutableStateOf(false) }
     var calibrationMenu by remember { mutableStateOf(false) }
-    var temperature by remember { mutableStateOf(false) }
-    var rangeTest by remember { mutableStateOf<RangeTest?>(null) }
-    var pressureAdvance by remember { mutableStateOf(false) }
-    var pressureAdvanceChoice by CalibrationDialogs::pressureAdvance
-    var flowRate by remember { mutableStateOf(false) }
-    var flowRateChoice by CalibrationDialogs::flowRate
-    var printerTest by remember { mutableStateOf<PrinterTest?>(null) }
-    var calibrationPrinter by remember { mutableStateOf<CalibrationPrinterOutcome?>(null) }
     // Plater::priv::update_title_dirty_status()
     val title = (if (dirty) "*" else "") + (name ?: orcaString("Untitled"))
     OrcaSidebarTitle(title, DesignR.drawable.orca_open_project) {
@@ -1598,11 +1666,11 @@ private fun ProjectTitle(
                     enabled = canStartProject,
                     view3D = view3DShown,
                     dismiss = { calibrationMenu = false },
-                    onTemperature = { temperature = true },
-                    onRange = { rangeTest = it },
-                    onPressureAdvance = { pressureAdvance = true },
-                    onFlowRate = { flowRate = true },
-                    onPrinterTest = { printerTest = it },
+                    onTemperature = { calibration.temperature = true },
+                    onRange = { calibration.rangeTest = it },
+                    onPressureAdvance = { calibration.pressureAdvance = true },
+                    onFlowRate = { calibration.flowRate = true },
+                    onPrinterTest = { calibration.printerTest = it },
                 )
             }
         }
@@ -1704,45 +1772,101 @@ private fun ProjectTitle(
                     },
                     enabled = actions.exportToolpaths != null,
                 )
+                // MainFrame's File menu on a Mac: a separator, then "Open Speed Dial".
+                onOpenSpeedDial?.let { open ->
+                    OrcaMenuSeparator()
+                    OrcaMenuItem(
+                        text = orcaString("Open Speed Dial"),
+                        onClick = {
+                            fileMenu = false
+                            open()
+                        },
+                    )
+                }
             }
         }
     }
-    if (temperature) {
+}
+
+/**
+ * The Calibration menu's dialogs (MainFrame::run_calibration()), which the
+ * menu and the Speed Dial's calibration commands open ([CalibrationSheetState.open]).
+ */
+@Stable
+internal class CalibrationSheetState {
+    var temperature by mutableStateOf(false)
+    var rangeTest by mutableStateOf<RangeTest?>(null)
+    var pressureAdvance by mutableStateOf(false)
+    var flowRate by mutableStateOf(false)
+    var printerTest by mutableStateOf<PrinterTest?>(null)
+
+    /** CalibKind's dialog, as the menu's item of it opens it. */
+    fun open(kind: CalibrationKind) {
+        when (kind) {
+            CalibrationKind.TEMPERATURE -> temperature = true
+            CalibrationKind.MAX_VOLUMETRIC -> rangeTest = RangeTest.MAX_FLOWRATE
+            CalibrationKind.PRESSURE_ADVANCE -> pressureAdvance = true
+            CalibrationKind.FLOW_RATIO -> flowRate = true
+            CalibrationKind.RETRACTION -> rangeTest = RangeTest.RETRACTION
+            CalibrationKind.CORNERING -> printerTest = PrinterTest.CORNERING
+            CalibrationKind.INPUT_SHAPING_FREQUENCY -> printerTest = PrinterTest.INPUT_SHAPING_FREQUENCY
+            CalibrationKind.INPUT_SHAPING_DAMPING -> printerTest = PrinterTest.INPUT_SHAPING_DAMPING
+            CalibrationKind.VFA -> rangeTest = RangeTest.VFA
+        }
+    }
+}
+
+/** The dialogs [calibration] has open, each starting its test's project through [actions]. */
+@Composable
+private fun CalibrationSheets(calibration: CalibrationSheetState, actions: ProjectActions) {
+    var pressureAdvanceChoice by CalibrationDialogs::pressureAdvance
+    var flowRateChoice by CalibrationDialogs::flowRate
+    var calibrationPrinter by remember { mutableStateOf<CalibrationPrinterOutcome?>(null) }
+    // is_belt_printer_selected() as the temperature and PA dialogs show (on_show()).
+    var beltPrinter by remember { mutableStateOf(false) }
+    if (calibration.temperature || calibration.pressureAdvance) {
+        LaunchedEffect(Unit) {
+            beltPrinter = (actions.describeCalibrationPrinter() as? CalibrationPrinterOutcome.Success)?.printer?.beltPrinter == true
+        }
+    }
+    if (calibration.temperature) {
         TemperatureCalibrationSheet(
-            onDismiss = { temperature = false },
+            onDismiss = { calibration.temperature = false },
             onStart = { params ->
-                temperature = false
+                calibration.temperature = false
                 actions.calibrate(params)
             },
+            belt = beltPrinter,
         )
     }
-    if (pressureAdvance) {
+    if (calibration.pressureAdvance) {
         PressureAdvanceSheet(
             choice = pressureAdvanceChoice,
             onChoice = { pressureAdvanceChoice = it },
-            onDismiss = { pressureAdvance = false },
+            onDismiss = { calibration.pressureAdvance = false },
             onStart = { params ->
-                pressureAdvance = false
+                calibration.pressureAdvance = false
                 actions.calibrate(params)
             },
+            belt = beltPrinter,
         )
     }
-    if (flowRate) {
+    if (calibration.flowRate) {
         FlowRateSheet(
             choice = flowRateChoice,
             onChoice = { flowRateChoice = it },
-            onDismiss = { flowRate = false },
+            onDismiss = { calibration.flowRate = false },
             onStart = { test ->
-                flowRate = false
+                calibration.flowRate = false
                 actions.calibrateFlowRate(test)
             },
         )
     }
     // The dialogs of Input Shaping and Cornering, once they read the printer.
-    printerTest?.let { test ->
+    calibration.printerTest?.let { test ->
         LaunchedEffect(test) { calibrationPrinter = actions.describeCalibrationPrinter() }
         val close = {
-            printerTest = null
+            calibration.printerTest = null
             calibrationPrinter = null
         }
         val start = { params: CalibrationParams ->
@@ -1766,12 +1890,12 @@ private fun ProjectTitle(
             }
         }
     }
-    rangeTest?.let { test ->
+    calibration.rangeTest?.let { test ->
         RangeCalibrationSheet(
             test = test,
-            onDismiss = { rangeTest = null },
+            onDismiss = { calibration.rangeTest = null },
             onStart = { params ->
-                rangeTest = null
+                calibration.rangeTest = null
                 actions.calibrate(params)
             },
         )
@@ -1783,7 +1907,8 @@ internal class FilamentActions(
     val add: () -> Unit,
     val remove: (Int) -> Unit,
     val select: (Int, ProfileId) -> Unit,
-    val setColor: (Int, String) -> Unit,
+    /** PlaterPresetComboBox::sync_colour_config(): the slot's colours, fading when the flag is set. */
+    val setColor: (index: Int, colors: List<String>, gradient: Boolean) -> Unit,
     /** "Merge with": the slot leaves, and the other one takes its objects. */
     val merge: (index: Int, into: Int) -> Unit = { _, _ -> },
     /** "Edit": the filament tab edits the slot. */
@@ -1791,16 +1916,32 @@ internal class FilamentActions(
     /** WipingDialog: the flushing volumes of the plate, read when its sheet opens. */
     val describeFlushVolumes: suspend () -> FlushVolumesOutcome = { FlushVolumesOutcome.Failure("") },
     val setFlushVolumes: (matrix: List<Double>, multipliers: List<Double>) -> Unit = { _, _ -> },
+    /** MixedFilamentDialog's OK: a new mix, or the mix of a mixed slot. */
+    val addMixed: (MixedFilament) -> Unit = {},
+    val editMixed: (slot: Int, MixedFilament) -> Unit = { _, _ -> },
+    /** Sidebar::remove_all_mixed_filaments() after its question. */
+    val removeAllMixed: () -> Unit = {},
+    /** The dialog's preview, OK state and recommendations. */
+    val previewMixed: suspend (MixedFilament) -> MixedFilamentPreview? = { null },
+    /** "Decompose Color": ColorDecomposeDialog's results for a slot and a type, and its OK. */
+    val decomposition: suspend (slot: Int, preferredType: String) -> ColorDecomposition? = { _, _ -> null },
+    val decompose: (ColorDecomposeResult) -> Unit = {},
+    /** The swatch's FilamentPickerDialog: the official colours of a slot's filament; null leaves ColorPickerDialog. */
+    val colorCodes: suspend (index: Int) -> FilamentColorCodes? = { null },
+    /** confirm_create_decompose_missing_components()'s "Don't show again": whether it is ticked, and ticking it. */
+    val decomposeTipOff: () -> Boolean = { false },
+    val turnDecomposeTipOff: () -> Unit = {},
 ) {
     companion object {
-        val NONE = FilamentActions(add = {}, remove = {}, select = { _, _ -> }, setColor = { _, _ -> })
+        val NONE = FilamentActions(add = {}, remove = {}, select = { _, _ -> }, setColor = { _, _, _ -> })
     }
 }
 
 /**
  * The edit button of a slot with several materials and its menu
  * (MenuFactory::create_filament_action_menu()): "Edit", "Merge with" the other
- * slots, each by its preset's name and colour, and "Delete" last, apart.
+ * slots, each by its preset's name and colour, "Decompose Color" with two
+ * physical filaments or more, and "Delete" last, apart.
  */
 @Composable
 private fun FilamentSlotMenu(
@@ -1810,6 +1951,7 @@ private fun FilamentSlotMenu(
     enabled: Boolean,
     onEdit: () -> Unit,
     onMerge: (Int) -> Unit,
+    onDecompose: () -> Unit,
     onDelete: () -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
@@ -1839,6 +1981,10 @@ private fun FilamentSlotMenu(
                         )
                     }
                 }
+                OrcaMenuItem(orcaString("Decompose Color"), enabled = labels.size >= 2, onClick = {
+                    open = false
+                    onDecompose()
+                })
                 OrcaMenuItem(orcaString("Delete"), onClick = {
                     open = false
                     onDelete()
@@ -1924,6 +2070,8 @@ fun PlateSidebar(
      */
     createPrinterPending: Boolean = false,
     onCreatePrinterTaken: () -> Unit = {},
+    /** GUI_App::open_speed_dial(), which the top menu's and the File menu's "Open Speed Dial" run; null for none. */
+    onOpenSpeedDial: (() -> Unit)? = null,
 ) {
     val viewModel = viewModel { createViewModel() }
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -2122,6 +2270,11 @@ fun PlateSidebar(
         state,
         onChoose = viewModel::choose,
         onChooseBedType = viewModel::chooseBedType,
+        extruderCards = ExtruderCardActions(
+            onDiameter = viewModel::chooseExtruderDiameter,
+            onFlow = viewModel::chooseNozzleVolumeType,
+            onAmsCount = viewModel::setAmsCount,
+        ),
         onChooseScope = viewModel::chooseSettingsScope,
         objectList = ObjectListActions(
             selection = viewModel.selectionActions(
@@ -2257,6 +2410,7 @@ fun PlateSidebar(
                 onShowCanvas()
             },
             changeVolumeType = viewModel::setVolumeType,
+            setPreciseSeamType = viewModel::setPreciseSeamType,
             selectPlate = viewModel::choosePlate,
             selectPlateSettings = viewModel::openPlateSettings,
             replaceAllOnPlate = { index ->
@@ -2302,6 +2456,7 @@ fun PlateSidebar(
         autoArrange = canvas.autoArrange,
         onImportConfig = { configPicker.launch(arrayOf("*/*")) },
         onExportConfig = { exporting = true },
+        onOpenSpeedDial = onOpenSpeedDial,
         project = ProjectActions(
             save = { if (viewModel.projectNeedsDocument) saveProjectAs() else viewModel.saveProject() },
             saveAs = saveProjectAs,
@@ -2332,6 +2487,15 @@ fun PlateSidebar(
             edit = viewModel::editFilament,
             describeFlushVolumes = viewModel::describeFlushVolumes,
             setFlushVolumes = viewModel::setFlushVolumes,
+            addMixed = viewModel::addMixedFilament,
+            editMixed = viewModel::editMixedFilament,
+            removeAllMixed = viewModel::removeAllMixedFilaments,
+            previewMixed = viewModel::previewMixedFilament,
+            decomposition = viewModel::colorDecomposition,
+            decompose = viewModel::decomposeColor,
+            colorCodes = viewModel::filamentColorCodes,
+            decomposeTipOff = viewModel::decomposeTipOff,
+            turnDecomposeTipOff = viewModel::turnDecomposeTipOff,
         ),
         settings = SettingsActions(
             request = viewModel::requestSettings,
@@ -2345,6 +2509,7 @@ fun PlateSidebar(
             bedShapeFiles = viewModel.bedFiles,
             gcodePlaceholders = viewModel::gcodePlaceholders,
             gcodePlaceholder = viewModel::gcodePlaceholder,
+            extruderSync = viewModel::extruderSync,
         ),
         presetChange = PresetChangeActions(
             resolve = viewModel::resolvePresetChange,
@@ -2427,6 +2592,13 @@ internal class NetworkPrinterActions(
 
 private enum class PresetList { PRINTERS, FILAMENTS, PROCESSES }
 
+/** What the sidebar's extruder cards change (ExtruderGroup's combo boxes and AMSCountPopupWindow). */
+internal class ExtruderCardActions(
+    val onDiameter: (extruder: Int, diameter: String) -> Unit = { _, _ -> },
+    val onFlow: (extruder: Int, volumeType: Int) -> Unit = { _, _ -> },
+    val onAmsCount: (extruder: Int, ams4: Int, ams1: Int) -> Unit = { _, _, _ -> },
+)
+
 @Composable
 internal fun PlateSidebarContent(
     state: SidebarUiState,
@@ -2434,6 +2606,8 @@ internal fun PlateSidebarContent(
     onChooseScope: (SettingsScope) -> Unit,
     /** The sidebar's plate type (Plater::priv::on_select_bed_type). */
     onChooseBedType: (String) -> Unit = {},
+    /** The combo boxes and the AMS of the printer's extruder cards. */
+    extruderCards: ExtruderCardActions = ExtruderCardActions(),
     objectList: ObjectListActions,
     onOpenWizard: (PresetWizardPage) -> Unit,
     onOpenSettings: (PresetKind) -> Unit,
@@ -2464,12 +2638,37 @@ internal fun PlateSidebarContent(
     onOpenNetworkTest: () -> Unit = {},
     /** filaments_area_preferred_count, up to which the filament title leaves out the count. */
     filamentsPreferredCount: Int = AppConfigKeys.filamentsAreaPreferredCount(null),
+    /** GUI_App::open_speed_dial() of the top menu and the File menu; null for none. */
+    onOpenSpeedDial: (() -> Unit)? = null,
 ) {
     // DiffPresetDialog, which the compare button of the process panel opens.
     var comparing by rememberSaveable { mutableStateOf(false) }
     // Plater::PopupObjectTable()'s "Not available" of a printer with several extruders.
     var tableUnavailable by rememberSaveable { mutableStateOf(false) }
     var showingTips by rememberSaveable { mutableStateOf(false) }
+    // The Calibration menu's dialogs, outside the list, which the Speed Dial opens too.
+    val calibration = remember { CalibrationSheetState() }
+    // The Speed Dial's commands of the File menu, the top menu and Help that the sidebar holds,
+    // each when its item is enabled; a calibration on the Prepare tab's 3D view alone.
+    ShortcutHandler { action ->
+        when (action) {
+            is ShortcutAction.Calibrate -> {
+                if (!prepareShown || !view3DShown) return@ShortcutHandler false
+                if (state.canStartProject) calibration.open(action.kind)
+            }
+            ShortcutAction.ShowTipOfTheDay -> showingTips = true
+            ShortcutAction.OpenPresetBundles -> onOpenPresetBundles()
+            ShortcutAction.ImportConfigs -> onImportConfig()
+            ShortcutAction.ExportPresetBundle -> onExportConfig()
+            ShortcutAction.ExportGcode -> if (state.canExportSliced) project.exportGcode()
+            ShortcutAction.ExportAllSlicedFiles -> if (state.canExportAllSliced) project.exportSliced(true)
+            is ShortcutAction.ExportMeshes -> if (state.canExportModel) project.exportMeshes(action.format, action.multi)
+            ShortcutAction.ExportGeneric3mf -> if (state.canExportModel) project.exportGeneric()
+            ShortcutAction.ExportToolpaths -> project.exportToolpaths?.invoke()
+            else -> return@ShortcutHandler false
+        }
+        true
+    }
     // Search::SearchDialog, which the search button of the panel opens.
     var searching by rememberSaveable { mutableStateOf(false) }
     // PhysicalPrinterDialog, which the Connection button of the printer opens
@@ -2489,6 +2688,18 @@ internal fun PlateSidebarContent(
     var editingSlot by rememberSaveable { mutableStateOf(0) }
     // The filament whose colour is being picked (the combo box's clr_picker).
     var pickingColor by rememberSaveable { mutableStateOf<Int?>(null) }
+    // FilamentPickerDialog of a Bambu Lab filament: the slot and its official colours.
+    var pickingFilament by remember { mutableStateOf<Pair<Int, FilamentColorCodes>?>(null) }
+    val colorScope = rememberCoroutineScope()
+    // clr_picker's click: an official filament whose colours the catalogue
+    // holds opens FilamentPickerDialog; any other, or when FilamentPicker
+    // fails, the default colour picker.
+    val pickColor = { index: Int ->
+        colorScope.launch {
+            val codes = filaments.colorCodes(index)
+            if (codes != null && codes.official && codes.dataLoaded) pickingFilament = index to codes else pickingColor = index
+        }
+    }
     // The height range whose heights are being edited.
     var editingRange by remember { mutableStateOf<LayerRangeId?>(null) }
     // The drag of a row of the object list onto another, which its rows share.
@@ -2539,6 +2750,14 @@ internal fun PlateSidebarContent(
     // Sidebar::show_object_list(false) hides the search bar with the list, which ends a search.
     LaunchedEffect(global) { if (global && objectSearch.active) objectSearch.close() }
     val slotCount = presets?.selection?.allFilaments?.size ?: 0
+    // Sidebar::combos_filament: the physical filaments; mixed ones follow them in a section of their own.
+    val physicalCount = presets?.let { if (it.mixedFilaments.isEmpty()) slotCount else it.physicalFilaments } ?: 0
+    // MixedFilamentDialog: a new mix (slot null) or the mix of a mixed slot.
+    var mixedDialog by remember { mutableStateOf<Pair<Int?, MixedFilament>?>(null) }
+    var removingAllMixed by remember { mutableStateOf(false) }
+    // ColorDecomposeDialog of a physical slot, then its question about the base colours the project lacks.
+    var decomposingSlot by remember { mutableStateOf<Int?>(null) }
+    var decomposeQuestion by remember { mutableStateOf<ColorDecomposeResult?>(null) }
     // The combo boxes the preset lists drop down from on a large window.
     val printerAnchor = rememberOrcaPickerAnchor()
     val processAnchor = rememberOrcaPickerAnchor()
@@ -2580,8 +2799,10 @@ internal fun PlateSidebarContent(
     val modelTab = rememberSettingsTab(state.modelSettings, settings, enabled)
     val tab = if (global) processTab else modelTab
     // The settings of the plate and of an object are described for what the
-    // plate has selected, and again when the user picks other objects.
-    LaunchedEffect(global, state.modelKind, state.selectedInstances, state.selectedParts, state.selectedRanges, enabled) {
+    // plate has selected, and again when the user picks other objects, or
+    // another plate (ObjectList::on_plate_selected() refreshes the panel with
+    // part_selection_changed(), so Plate Settings show the plate picked in the 3D view).
+    LaunchedEffect(global, state.modelKind, state.selectedInstances, state.selectedParts, state.selectedRanges, state.currentPlate, enabled) {
         if (!global && enabled) settings.request(state.modelKind, SettingsRequest.Describe)
     }
     // The filament column of the object list is painted with the colours of the
@@ -2610,6 +2831,8 @@ internal fun PlateSidebarContent(
                 canStartProject = state.canStartProject,
                 prepareShown = prepareShown,
                 view3DShown = view3DShown,
+                calibration = calibration,
+                onOpenSpeedDial = onOpenSpeedDial,
             )
         }
 
@@ -2687,6 +2910,22 @@ internal fun PlateSidebarContent(
                     }
                 }
             }
+            // Sidebar::priv::layout_printer(): the card of a printer that is
+            // not a dual one, shown for its flow variants, under its nozzle;
+            // the left and right cards of a Bambu Lab printer with two extruders.
+            val extruderCardList = presets?.extruderCards.orEmpty()
+            extruderCardList.singleOrNull()?.takeIf { it.flowShown }?.let { card ->
+                NozzleFlowRow(card, enabled, extruderCards.onFlow)
+            }
+            if (extruderCardList.size == 2) {
+                DualExtruderCards(
+                    cards = extruderCardList,
+                    enabled = enabled,
+                    onDiameter = extruderCards.onDiameter,
+                    onFlow = extruderCards.onFlow,
+                    onAmsCount = extruderCards.onAmsCount,
+                )
+            }
             // Sidebar's plate type (combo_printer_bed), which a Bambu Lab printer and
             // one that supports several plate types show (panel_printer_bed).
             if (presets != null && presets.bedTypeSelectable && presets.bedTypes.isNotEmpty()) {
@@ -2727,7 +2966,7 @@ internal fun PlateSidebarContent(
         // last one, edits the flushing volumes and has a menu on each slot;
         // another printer's slots each open their own preset.
         val semm = presets?.multiMaterialButtons == true
-        val multiMaterial = semm && slotCount > 1
+        val multiMaterial = semm && physicalCount > 1
         // Sidebar::update_presets(): a pellet printer's section is "Pellets";
         // update_filaments_counter(): the count follows the title while the
         // list is folded or longer than filaments_area_preferred_count.
@@ -2735,7 +2974,7 @@ internal fun PlateSidebarContent(
         val filamentTitle = if (pellets) orcaString("Pellets") else stringResource(R.string.section_filament)
         // A tap on the title folds the filaments.
         OrcaSidebarTitle(
-            filamentTitle + if (filamentsFolded || slotCount > filamentsPreferredCount) " ($slotCount)" else "",
+            filamentTitle + if (filamentsFolded || physicalCount > filamentsPreferredCount) " ($physicalCount)" else "",
             if (pellets) DesignR.drawable.orca_pellets else DesignR.drawable.orca_filament,
             modifier = Modifier.clickable(role = Role.Button) { filamentsFolded = !filamentsFolded },
         ) {
@@ -2754,7 +2993,7 @@ internal fun PlateSidebarContent(
                     onClick = {
                         filamentsFolded = false
                         revealFilaments = true
-                        filaments.remove(slotCount - 1)
+                        filaments.remove(physicalCount - 1)
                     },
                     enabled = enabled,
                 )
@@ -2773,7 +3012,7 @@ internal fun PlateSidebarContent(
             }
         }
         if (!filamentsFolded) OrcaSidebarSection {
-            val slots = presets?.selection?.allFilaments.orEmpty()
+            val slots = presets?.selection?.allFilaments.orEmpty().take(physicalCount)
             slots.forEachIndexed { index, slot ->
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -2789,15 +3028,18 @@ internal fun PlateSidebarContent(
                             .weight(1f)
                             .then(filamentAnchors.getOrNull(index)?.let { Modifier.orcaPickerAnchor(it) } ?: Modifier),
                     ) {
-                        // PresetComboBox's clr_picker: the swatch picks the filament's colour.
+                        // PresetComboBox's clr_picker: the swatch picks the filament's colour,
+                        // and shows its colours as get_extruder_color_icons() draws them.
+                        val swatch = presets?.let { FilamentSwatch.of(it, index) }
                         OrcaFilamentSlot(
                             number = index + 1,
-                            color = slotColor(presets, state, index),
+                            colors = swatch?.colors?.map { Color(it.red, it.green, it.blue, it.alpha) } ?: listOf(slotColor(presets, state, index)),
+                            gradient = swatch?.gradient == true,
                             modifier = Modifier.orcaClickable(
                                 enabled = enabled,
                                 role = Role.Button,
                                 onClickLabel = orcaString("Click to select filament color"),
-                            ) { pickingColor = index },
+                            ) { pickColor(index) },
                         )
                         Spacer(Modifier.width(8.dp))
                     }
@@ -2816,6 +3058,7 @@ internal fun PlateSidebarContent(
                             enabled = enabled,
                             onEdit = edit,
                             onMerge = { into -> filaments.merge(index, into) },
+                            onDecompose = { decomposingSlot = index },
                             onDelete = {
                                 revealFilaments = true
                                 filaments.remove(index)
@@ -2830,6 +3073,20 @@ internal fun PlateSidebarContent(
                         )
                     }
                 }
+            }
+            // Sidebar::update_mixed_filament_list(): two physical filaments can be mixed.
+            if (presets != null) {
+                val mixColors = (0 until slotCount).map { slotColor(presets, state, it) }
+                val fallback = OrcaTheme.colors.accent
+                MixedFilamentSection(
+                    presets = presets,
+                    colorOf = { mixColors.getOrElse(it) { fallback } },
+                    enabled = enabled,
+                    onAdd = { mixedDialog = null to MixedFilamentEditing.initial(physicalCount) },
+                    onEdit = { slot -> mixedDialog = slot.slot to slot.mix },
+                    onRemove = { slot -> filaments.remove(slot) },
+                    onRemoveAll = { removingAllMixed = true },
+                )
             }
         }
         }
@@ -2975,6 +3232,8 @@ internal fun PlateSidebarContent(
         SidebarAction(DesignR.drawable.orca_save, orcaString("Export Preset Bundle"), onExportConfig)
         // The top menu's Preferences (MainFrame's ConfigMenuPreferences).
         SidebarAction(DesignR.drawable.orca_cog, orcaString("Preferences"), onOpenPreferences)
+        // Its "Open Speed Dial", between Preferences and Preset Bundle (MainFrame's top menu).
+        onOpenSpeedDial?.let { SidebarAction(DesignR.drawable.orca_search, orcaString("Open Speed Dial"), it) }
         // Its Preset Bundle, after Preferences (MainFrame's top menu).
         SidebarAction(DesignR.drawable.orca_menu_edit_preset, orcaString("Preset Bundle"), onOpenPresetBundles)
         // Help's "Keyboard Shortcuts" (GUI_App::keyboard_shortcuts()), first of generate_help_menu()'s items.
@@ -2992,6 +3251,7 @@ internal fun PlateSidebarContent(
     })
 
     SettingsTabDialogs(tab)
+    CalibrationSheets(calibration, project)
 
     if (showingTips) {
         DailyTipsWindow(onDismiss = { showingTips = false })
@@ -3074,16 +3334,105 @@ internal fun PlateSidebarContent(
         )
     }
 
+    mixedDialog?.let { (slot, mix) ->
+        presets?.let { current ->
+            val mixColors = current.selection.allFilaments.indices.map { slotColor(current, state, it) }
+            val fallback = OrcaTheme.colors.accent
+            MixedFilamentDialog(
+                initial = mix,
+                editing = slot != null,
+                presets = current,
+                colorOf = { mixColors.getOrElse(it) { fallback } },
+                preview = filaments.previewMixed,
+                onConfirm = { result ->
+                    mixedDialog = null
+                    if (slot == null) filaments.addMixed(result) else filaments.editMixed(slot, result)
+                },
+                onDismiss = { mixedDialog = null },
+            )
+        }
+    }
+    decomposingSlot?.let { slot ->
+        ColorDecomposeDialog(
+            load = { type -> filaments.decomposition(slot, type) },
+            maxFilaments = MAX_FILAMENTS,
+            onConfirm = { _, result ->
+                decomposingSlot = null
+                // prepare_decompose_mixed_result(), then confirm_create_decompose_missing_components().
+                if (result.mix != null) {
+                    if (result.missing.isEmpty() || filaments.decomposeTipOff()) filaments.decompose(result) else decomposeQuestion = result
+                }
+            },
+            onDismiss = { decomposingSlot = null },
+        )
+    }
+    decomposeQuestion?.let { result ->
+        DecomposeMissingQuestion(
+            result = result,
+            onAnswer = { ok, dontShowAgain ->
+                decomposeQuestion = null
+                if (ok && dontShowAgain) filaments.turnDecomposeTipOff()
+                if (ok) filaments.decompose(result)
+            },
+        )
+    }
+    if (removingAllMixed) {
+        // Sidebar::remove_all_mixed_filaments(): painting of a mixed filament falls back to a plain one.
+        val count = presets?.mixedFilaments?.size ?: 0
+        AlertDialog(
+            onDismissRequest = { removingAllMixed = false },
+            title = { Text(orcaString("Mixed Filament"), style = OrcaTheme.typography.head16) },
+            text = {
+                Text(
+                    orcaText(OrcaText("Remove %1% mixed filament?", listOf(count.toString()), msgidPlural = "Remove all %1% mixed filaments?", count = count.toLong())),
+                    color = OrcaTheme.colors.text,
+                    style = OrcaTheme.typography.body14,
+                )
+            },
+            confirmButton = {
+                OrcaButton(orcaString("Yes"), onClick = {
+                    removingAllMixed = false
+                    filaments.removeAllMixed()
+                })
+            },
+            dismissButton = { OrcaButton(orcaString("No"), onClick = { removingAllMixed = false }, style = OrcaButtonStyle.Regular) },
+            containerColor = OrcaTheme.colors.window,
+        )
+    }
+
     // The colour of a filament, which the plate then paints its objects with
     // and works the flushing volumes out again for (on_filament_color_changed).
+    // PlaterPresetComboBox::show_default_color_picker(): the slot's colours, a gradient and
+    // transparency allowed; colours the picker cannot hold stay until another is chosen.
     pickingColor?.let { index ->
-        SettingColorDialog(
-            value = presets?.filamentColors?.getOrNull(index).orEmpty(),
-            onPick = { color ->
+        val value = presets?.let { FilamentColorPicker.value(it, index) } ?: FilamentColorPickerValue(emptyList())
+        val initial = FilamentColorPicker.initial(value)
+        ColorPickerDialog(
+            initial = initial,
+            options = FilamentColorPicker.OPTIONS,
+            preserveMultiColor = FilamentColorPicker.selection(value) == null,
+            onConfirm = { selection ->
                 pickingColor = null
-                if (!color.equals(presets?.filamentColors?.getOrNull(index), ignoreCase = true)) filaments.setColor(index, color)
+                if (FilamentColorPicker.changed(initial, selection)) {
+                    val selected = FilamentColorPicker.result(selection)
+                    filaments.setColor(index, selected.colors, selected.gradient)
+                }
             },
             onDismiss = { pickingColor = null },
+        )
+    }
+
+    // PlaterPresetComboBox's clr_picker for an official filament: FilamentPickerDialog,
+    // whose OK with a colour chosen writes it as sync_colour_config() does.
+    pickingFilament?.let { (index, codes) ->
+        FilamentPickerDialog(
+            codes = codes,
+            ordered = presets?.let { FilamentColorPicker.value(it, index) } ?: FilamentColorPickerValue(emptyList()),
+            onConfirm = { colors, gradient ->
+                pickingFilament = null
+                filaments.setColor(index, colors, gradient)
+            },
+            onDismiss = { pickingFilament = null },
         )
     }
 
@@ -3312,7 +3661,7 @@ private fun bedTypeThumbnail(value: String): Int = when (value) {
     else -> DesignR.drawable.orca_printer_placeholder
 }
 
-private fun List<PresetListItem>.labelOf(name: String): String = firstOrNull { it.name == name }?.label ?: name
+internal fun List<PresetListItem>.labelOf(name: String): String = firstOrNull { it.name == name }?.label ?: name
 
 @Preview(name = "Light", widthDp = 320, heightDp = 480)
 @Preview(name = "Dark", widthDp = 320, heightDp = 480, uiMode = Configuration.UI_MODE_NIGHT_YES)
@@ -3390,6 +3739,6 @@ private fun PlateSidebarPreview() = OrcinusTheme {
             gcodePlaceholders = { _, _ -> GcodePlaceholdersOutcome.Failure("preview") },
             gcodePlaceholder = { _, _ -> GcodePlaceholderInfo(emptyList(), "", emptyList(), undefined = true) },
         ),
-        presetChange = PresetChangeActions(resolve = {}, save = {}, cancel = {}),
+        presetChange = PresetChangeActions(resolve = { _, _ -> }, save = { _, _ -> }, cancel = {}),
     )
 }

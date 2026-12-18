@@ -22,6 +22,7 @@ import app.orcinus.shadow.core.model.PlateProject
 import app.orcinus.shadow.core.model.PreviewOnly
 import app.orcinus.shadow.core.model.PlateState
 import app.orcinus.shadow.core.model.PresetChangesAnswer
+import app.orcinus.shadow.core.model.PresetKind
 import app.orcinus.shadow.core.model.PresetsOutcome
 import app.orcinus.shadow.core.model.ProjectContent
 import app.orcinus.shadow.core.model.ProjectPrompt
@@ -261,12 +262,25 @@ class SaveProjectUseCase(
             icon = DialogIcon.WARNING,
             title = listOf(OrcaText("Save project")),
             text = listOf(
-                OrcaText("Failed to save the project.\nPlease check whether the folder exists online or if other programs open the project file."),
+                OrcaText("Failed to save the project.\nPlease check whether the folder exists online or if other programs have the project file open."),
             ),
             question = false,
             yes = null,
             no = null,
         )
+    }
+}
+
+/**
+ * What GUI_App::check_and_keep_current_preset_changes() leaves for the presets
+ * selected next: whether they take the unsaved changes ([keep], the Transfer,
+ * whose apply is postponed to them), but for the ones left unticked,
+ * [unticked] by preset kind.
+ */
+data class KeptPresetChanges(val keep: Boolean, val unticked: Map<PresetKind, List<String>> = emptyMap()) {
+    companion object {
+        /** Nothing kept: the changes were saved, discarded, or there were none. */
+        val NONE = KeptPresetChanges(keep = false)
     }
 }
 
@@ -341,9 +355,10 @@ class ProjectLifecycleUseCase(
     suspend fun startNewProject(name: String? = null, previewOnly: PreviewOnly? = null): Boolean {
         val state = repository.state.value
         if (state.busy || state.projectPrompt != null || state.profiles == null) return false
-        if (!confirm(newProject = true)) return false
+        val kept = closeWithConfirm(newProject = true) ?: return false
         val before = repository.state.value.profiles
-        val presets = presetManager.resetProjectPresets()
+        // Plater::priv::reset(transfer_preset_changes)
+        val presets = presetManager.resetProjectPresets(kept.unticked.takeIf { kept.keep })
         presetManager.updateSavedPresets()
         repository.update { current ->
             val kept = current.projectConfigSettings()
@@ -381,24 +396,30 @@ class ProjectLifecycleUseCase(
         return true
     }
 
-    override suspend fun confirm(newProject: Boolean): Boolean {
+    override suspend fun confirm(newProject: Boolean): Boolean = closeWithConfirm(newProject) != null
+
+    /**
+     * Plater::close_with_confirm() with its second check, the presets: null
+     * when the user stayed, otherwise what a new project's presets keep of
+     * their unsaved changes.
+     */
+    private suspend fun closeWithConfirm(newProject: Boolean): KeptPresetChanges? {
         val state = repository.state.value
-        // Plater::close_with_confirm()
         var saved = false
         if (!state.projectUpToDate) {
             // The choice "Remember my choice." kept answers without asking.
             val remembered = preferences[AppConfigKeys.SAVE_PROJECT_CHOISE]
-            val reply = if (remembered.isEmpty()) ask<Reply<Boolean>>(ProjectPrompt.SaveChanges) { saveChanges = it } ?: return false else Reply(remembered == "yes", false)
+            val reply = if (remembered.isEmpty()) ask<Reply<Boolean>>(ProjectPrompt.SaveChanges) { saveChanges = it } ?: return null else Reply(remembered == "yes", false)
             if (reply.remember) preferences.set(AppConfigKeys.SAVE_PROJECT_CHOISE, if (reply.answer) "yes" else "no")
             if (reply.answer) {
                 val document = state.project.document ?: ask(ProjectPrompt.SaveAs) { saveAs = it }
                 saved = document != null && saveProject.save(document)
                 // A save that did not happen stays here; with a remembered Yes the project goes on unsaved, as with No.
-                if (!saved && remembered.isEmpty()) return false
+                if (!saved && remembered.isEmpty()) return null
             }
         }
         // Its second check: the presets.
-        return if (newProject) keepPresetChanges(saved) else saved || savePresetChanges()
+        return if (newProject) keepPresetChanges(saved) else KeptPresetChanges.NONE.takeIf { saved || savePresetChanges() }
     }
 
     /**
@@ -419,104 +440,84 @@ class ProjectLifecycleUseCase(
     }
 
     /**
-     * GUI_App::check_and_keep_current_preset_changes() for a new project: the
-     * changes move to it (Transfer), are discarded, or are saved as presets
-     * when the project was not just saved.
+     * GUI_App::check_and_keep_current_preset_changes() of Plater::new_project()
+     * (KEEP, SAVE when the project was not just saved, REMEMBER_CHOISE): the
+     * ticked changes move to the new project (Transfer), or the changes are
+     * discarded, or saved as presets but for the unticked ones, after which
+     * whatever is left is discarded. Null for Cancel.
      */
-    private suspend fun keepPresetChanges(saved: Boolean): Boolean {
-        val dirty = dirtyPresets() ?: return true
-        val header = listOf(
-            OrcaText("Some presets are modified."),
-            OrcaText("\n"),
-            OrcaText(
-                if (saved) {
-                    "You can keep the modified presets to the new project or discard them"
-                } else {
-                    "You can keep the modified presets to the new project, discard or save changes as new presets."
-                },
-            ),
-        )
-        val prompt = ProjectPrompt.PresetChanges(OrcaText("Creating a new project"), header, dirty, transfer = true, save = !saved)
-        // A remembered action answers alone. The desktop app collects the names
-        // of the presets to save only when Save is clicked, so a remembered Save
-        // saves nothing and, as Discard, loses the changes.
+    private suspend fun keepPresetChanges(saved: Boolean): KeptPresetChanges? {
+        val dirty = dirtyPresets() ?: return KeptPresetChanges.NONE
+        // no_need_change: a dialog that lists nothing is not shown, and the changes go.
+        if (dirty.all { it.changes.isEmpty() }) {
+            resetModifications()
+            return KeptPresetChanges.NONE
+        }
+        val prompt = ProjectPrompt.PresetChanges(OrcaText("Creating a new project"), dirty, transfer = true, save = !saved)
+        // A remembered action answers alone. The desktop app collects the
+        // presets (get_names_and_types()) only when a button is clicked, so a
+        // remembered Transfer moves nothing of its own: the presets keep their
+        // changes as they are. A remembered Save saves nothing and, as
+        // Discard, loses the changes.
         when (rememberedPresetAction(KEEP or if (saved) 0 else SAVE)) {
-            ACTION_TRANSFER -> return true
+            ACTION_TRANSFER -> return KeptPresetChanges.NONE
             ACTION_DISCARD, ACTION_SAVE -> {
                 resetModifications()
-                return true
+                return KeptPresetChanges.NONE
             }
         }
-        return when (val answer = askPresetChanges(prompt)) {
-            null -> false
-            PresetChangesAnswer.Transfer -> true
-            PresetChangesAnswer.Discard -> {
-                resetModifications()
-                true
-            }
-            is PresetChangesAnswer.Save -> {
-                savePresets(dirty, answer)
-                // The presets saved, whatever is left is discarded.
-                resetModifications()
-                true
-            }
-        }
+        return keptBy(askPresetChanges(prompt) ?: return null, dirty)
     }
 
     /**
-     * GUI_App::check_and_keep_current_preset_changes() of GuideFrame::apply_config():
-     * the Setup Wizard that changes the installed printers or filaments asks
-     * what happens to the presets' unsaved changes. True keeps them for the
-     * presets the wizard leaves selected; false when they were saved,
-     * discarded or there were none; null for Cancel, which applies nothing.
+     * GUI_App::check_and_keep_current_preset_changes() of GuideFrame::apply_config()
+     * (KEEP and SAVE, without REMEMBER_CHOISE): the Setup Wizard that changes
+     * the installed printers or filaments asks what happens to the presets'
+     * unsaved changes, which the presets it leaves selected keep when told
+     * to. Null for Cancel, which applies nothing.
      */
-    suspend fun keepPresetChangesForSetup(): Boolean? {
-        val dirty = dirtyPresets() ?: return false
-        val prompt = ProjectPrompt.PresetChanges(
-            OrcaText("Configuration package changed"),
-            listOf(OrcaText("The configuration package is changed in previous Config Guide")),
-            dirty,
-            transfer = true,
-            save = true,
-        )
-        when (rememberedPresetAction(KEEP or SAVE)) {
-            ACTION_TRANSFER -> return true
-            ACTION_DISCARD, ACTION_SAVE -> {
-                resetModifications()
-                return false
-            }
+    suspend fun keepPresetChangesForSetup(): KeptPresetChanges? {
+        val dirty = dirtyPresets() ?: return KeptPresetChanges.NONE
+        if (dirty.all { it.changes.isEmpty() }) {
+            resetModifications()
+            return KeptPresetChanges.NONE
         }
-        return when (val answer = askPresetChanges(prompt)) {
-            null -> null
-            PresetChangesAnswer.Transfer -> true
-            PresetChangesAnswer.Discard -> {
-                resetModifications()
-                false
-            }
-            is PresetChangesAnswer.Save -> {
-                savePresets(dirty, answer)
-                resetModifications()
-                false
-            }
+        val prompt = ProjectPrompt.PresetChanges(OrcaText("Configuration package changed"), dirty, transfer = true, save = true, remember = false)
+        return keptBy(askPresetChanges(prompt) ?: return null, dirty)
+    }
+
+    /**
+     * What check_and_keep_current_preset_changes() does with the dialog's
+     * answer: Transfer keeps the ticked changes for the presets selected next
+     * (cache_config_diff() of get_selected_options(type), applied with them);
+     * Discard drops them (reset_modifications()); Save saves them but for the
+     * unticked ones, which are then dropped with the rest.
+     */
+    private suspend fun keptBy(answer: PresetChangesAnswer, dirty: List<DirtyPreset>): KeptPresetChanges = when (answer) {
+        is PresetChangesAnswer.Transfer -> KeptPresetChanges(keep = true, unticked = answer.unticked)
+        PresetChangesAnswer.Discard -> {
+            resetModifications()
+            KeptPresetChanges.NONE
+        }
+        is PresetChangesAnswer.Save -> {
+            savePresets(dirty, answer)
+            resetModifications()
+            KeptPresetChanges.NONE
         }
     }
 
     /**
      * GUI_App::check_and_save_current_preset_changes() of
      * reload_configs_update_gui(): before the configuration updates load, the
-     * changes are saved as presets or discarded, which the presets loaded anew
-     * do; it offers no "Remember my choice.". False for Cancel.
+     * changes are saved as presets but for the unticked ones, or discarded,
+     * which the presets loaded anew do; it offers no "Remember my choice.".
+     * False for Cancel.
      */
     suspend fun savePresetChangesForUpdate(): Boolean {
         val dirty = dirtyPresets() ?: return true
-        val prompt = ProjectPrompt.PresetChanges(
-            OrcaText("Configuration updates"),
-            listOf(OrcaText("Need to check the unsaved changes before configuration updates.")),
-            dirty,
-            transfer = false,
-            save = true,
-            remember = false,
-        )
+        // no_need_change: a dialog that lists nothing is not shown.
+        if (dirty.all { it.changes.isEmpty() }) return true
+        val prompt = ProjectPrompt.PresetChanges(OrcaText("Configuration updates"), dirty, transfer = false, save = true, remember = false)
         val reply = ask<Reply<PresetChangesAnswer>>(prompt) { presetChanges = it } ?: return false
         (reply.answer as? PresetChangesAnswer.Save)?.let { savePresets(dirty, it) }
         return true
@@ -524,17 +525,19 @@ class ProjectLifecycleUseCase(
 
     /**
      * GUI_App::check_and_save_current_preset_changes() before a project
-     * loads: the changes are saved as presets, or left to the project's own.
+     * loads (SAVE, REMEMBER_CHOISE): the changes are saved as presets but for
+     * the unticked ones, or left to the project's own.
      */
     private suspend fun savePresetChanges(): Boolean {
         val dirty = dirtyPresets() ?: return true
-        val prompt = ProjectPrompt.PresetChanges(OrcaText("Load project"), listOf(OrcaText("Some presets are modified.")), dirty, transfer = false, save = true)
+        if (dirty.all { it.changes.isEmpty() }) return true
+        val prompt = ProjectPrompt.PresetChanges(OrcaText("Load project"), dirty, transfer = false, save = true)
         // A remembered action answers alone and, as a remembered Save names no
         // preset, saves nothing: the project brings its own.
         if (rememberedPresetAction(SAVE) != null) return true
         return when (val answer = askPresetChanges(prompt)) {
             null -> false
-            PresetChangesAnswer.Transfer, PresetChangesAnswer.Discard -> true
+            is PresetChangesAnswer.Transfer, PresetChangesAnswer.Discard -> true
             is PresetChangesAnswer.Save -> {
                 savePresets(dirty, answer)
                 true
@@ -544,13 +547,17 @@ class ProjectLifecycleUseCase(
 
     private suspend fun dirtyPresets() = (presetManager.dirtyPresets() as? DirtyPresetsOutcome.Success)?.presets?.takeIf { it.isNotEmpty() }
 
-    /** UnsavedChangesDialog::save() and PresetBundle::save_changes_for_preset() for every modified preset. */
+    /**
+     * UnsavedChangesDialog::save() and PresetBundle::save_changes_for_preset()
+     * for every modified preset, whose unticked changes go back to the saved
+     * values first (get_unselected_options(type)).
+     */
     private suspend fun savePresets(dirty: List<DirtyPreset>, answer: PresetChangesAnswer.Save) {
         val before = repository.state.value.profiles
         for (preset in dirty) {
             // A preset of its own name stays where it is; SavePresetDialog says where a new one goes.
             val save = if (preset.canOverwrite) PresetSave(preset.name) else answer.names[preset.kind] ?: continue
-            settingsEditor.savePreset(preset.kind, save.name, saveToProject = save.toProject)
+            settingsEditor.savePreset(preset.kind, save.name, saveToProject = save.toProject, unticked = answer.unticked[preset.kind].orEmpty())
         }
         platePresets.apply(before, presetManager.presets())
     }
@@ -584,7 +591,7 @@ class ProjectLifecycleUseCase(
         const val ACTION_SAVE = 3
 
         fun actionOf(answer: PresetChangesAnswer): Int = when (answer) {
-            PresetChangesAnswer.Transfer -> ACTION_TRANSFER
+            is PresetChangesAnswer.Transfer -> ACTION_TRANSFER
             PresetChangesAnswer.Discard -> ACTION_DISCARD
             is PresetChangesAnswer.Save -> ACTION_SAVE
         }

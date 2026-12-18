@@ -7,12 +7,19 @@ import androidx.compose.runtime.rememberCoroutineScope
 import app.orcinus.shadow.core.model.AppConfigKeys
 import app.orcinus.shadow.core.model.CanvasPreferences
 import app.orcinus.shadow.core.model.CanvasTool
+import app.orcinus.shadow.core.model.Manipulation
 import app.orcinus.shadow.core.model.MeasureReset
+import app.orcinus.shadow.core.model.ObjectEdit
+import app.orcinus.shadow.core.model.OrcaText
 import app.orcinus.shadow.core.model.PaintKind
 import app.orcinus.shadow.core.model.PaintTool
 import app.orcinus.shadow.core.model.ShortcutAction
+import app.orcinus.shadow.core.model.VolumeType
+import app.orcinus.shadow.core.ui.orca.LocalOrcaCatalog
 import app.orcinus.shadow.core.ui.orca.orcaString
+import app.orcinus.shadow.core.ui.plate.SectionViewActions
 import app.orcinus.shadow.core.ui.shortcuts.CanvasShortcutState
+import app.orcinus.shadow.core.ui.shortcuts.LocalKeyboardShortcuts
 import app.orcinus.shadow.core.ui.shortcuts.ReportCanvasShortcutState
 import app.orcinus.shadow.core.ui.shortcuts.ShortcutHandler
 import app.orcinus.shadow.domain.shortcuts.FilamentDigits
@@ -58,6 +65,10 @@ internal class PrepareShortcutActions(
     val setCanvas: (key: String, value: String) -> Unit,
     /** Plater::clone_selection(): the Clone dialog over the copy at an index. */
     val askClone: (index: Int) -> Unit,
+    /** The canvas section view, which Alt and the wheel move. */
+    val section: SectionViewActions = SectionViewActions.NONE,
+    /** PlateNameEditDialog over the plate at an index (the Speed Dial's plate_rename). */
+    val askPlateName: (index: Int) -> Unit = {},
 )
 
 /**
@@ -78,7 +89,14 @@ internal fun PrepareShortcuts(state: PrepareUiState, canvas: CanvasPreferences, 
     val digits = remember { FilamentDigits() }
     val scope = rememberCoroutineScope()
     val defaultText = orcaString("Embossed text")
-    ShortcutHandler { action -> perform(action, state, canvas, camera, actions, defaultText) { digit -> filamentDigit(digit, digits, state, actions, scope) } }
+    // The Speed Dial's commands say why they did nothing, and add their primitives with translated names.
+    val shortcuts = LocalKeyboardShortcuts.current
+    val catalog = LocalOrcaCatalog.current
+    val report: (OrcaText) -> Unit = { shortcuts?.report(it) }
+    ShortcutHandler { action ->
+        perform(action, state, canvas, camera, actions, defaultText, report) { digit -> filamentDigit(digit, digits, state, actions, scope) } ||
+            speedDialCommand(action, state, canvas, camera, actions, defaultText, catalog::translate, report)
+    }
 }
 
 /** GLGizmosManager::get_current_type() of the page's open tool. */
@@ -89,7 +107,9 @@ private fun PrepareUiState.openTool(): CanvasTool? = when {
         PaintKind.SUPPORTS -> CanvasTool.SUPPORTS
         PaintKind.SEAM -> CanvasTool.SEAM
         PaintKind.FUZZY_SKIN -> CanvasTool.FUZZY_SKIN
-        else -> CanvasTool.COLOR
+        // GLGizmoTextureDisplacement has no shortcut of its own.
+        PaintKind.TEXTURE_DISPLACEMENT -> null
+        PaintKind.COLOR -> CanvasTool.COLOR
     }
     text != null -> CanvasTool.TEXT
     svg != null -> CanvasTool.SVG
@@ -112,6 +132,8 @@ private fun perform(
     camera: PlateViewCamera,
     actions: PrepareShortcutActions,
     defaultText: String,
+    /** The Speed Dial's object_op(): why a command of the selection did nothing. */
+    report: (OrcaText) -> Unit,
     filamentDigit: (Int) -> Unit,
 ): Boolean {
     val selected = state.selectedObject ?: state.selectedObjects.minOrNull()
@@ -141,9 +163,9 @@ private fun perform(
         ShortcutAction.ToggleLabels -> actions.setCanvas(AppConfigKeys.SHOW_LABELS, (!canvas.labels).toString())
         ShortcutAction.ToggleGcodeWindow -> actions.setCanvas(AppConfigKeys.SHOW_GCODE_WINDOW, (!canvas.gcodeWindow).toString())
         // Plater::remove_selected()
-        ShortcutAction.DeleteSelected -> if (editable && selected != null) deleteSelected(state, selected, actions)
+        ShortcutAction.DeleteSelected -> if (editable && selected != null) deleteSelected(state, selected, actions) else report(SELECT_AN_OBJECT)
         // MainFrame::can_delete_all()
-        ShortcutAction.DeleteAll -> if (editable && state.sceneCopies.isNotEmpty()) actions.plateMenu.deleteAll()
+        ShortcutAction.DeleteAll -> if (editable && state.sceneCopies.isNotEmpty()) actions.plateMenu.deleteAll() else report(SELECT_AN_OBJECT)
         ShortcutAction.SelectPlateObjects -> actions.plateMenu.selectPlateObjects()
         ShortcutAction.SelectAll -> actions.plateMenu.selectAllPlates()
         ShortcutAction.Copy -> if (selected != null) copy(state, selected, actions, cut = false)
@@ -154,17 +176,108 @@ private fun perform(
             state.canPasteOnPlate -> actions.paste()
         }
         ShortcutAction.Clone -> if (editable && selected != null && state.canCopy) actions.askClone(selected)
-        ShortcutAction.Arrange -> if (state.canArrange) actions.arrange.arrange()
+        ShortcutAction.Arrange -> if (state.canArrange) actions.arrange.arrange() else report(SELECT_AN_OBJECT)
         ShortcutAction.ArrangePlate -> if (state.canArrange) actions.plate.arrange(state.currentPlate)
-        ShortcutAction.Orient -> if (state.canArrange) actions.autoOrient()
+        ShortcutAction.Orient -> if (state.canArrange) actions.autoOrient() else report(SELECT_AN_OBJECT)
         ShortcutAction.OrientPlate -> if (state.canArrange) actions.plate.orient(state.currentPlate)
-        ShortcutAction.IncreaseInstances -> if (state.canCopy) actions.addInstance()
-        ShortcutAction.DecreaseInstances -> if (state.canRemoveCopy) actions.removeInstance()
+        ShortcutAction.IncreaseInstances -> if (state.canCopy) actions.addInstance() else report(SELECT_AN_OBJECT)
+        ShortcutAction.DecreaseInstances -> if (state.canRemoveCopy) actions.removeInstance() else report(SELECT_AN_OBJECT)
         ShortcutAction.TogglePrintable -> if (editable && selected != null) togglePrintable(state, selected, actions)
         else -> return false
     }
     return true
 }
+
+/**
+ * The Speed Dial's commands of the 3D view (NativeCommands.cpp), each through
+ * what the object menu, the plate menu, the toolbar or the plate's icons run,
+ * under their conditions; object_op()'s "Select an object first." and the
+ * plate commands' messages when they cannot run.
+ */
+private fun speedDialCommand(
+    action: ShortcutAction,
+    state: PrepareUiState,
+    canvas: CanvasPreferences,
+    camera: PlateViewCamera,
+    actions: PrepareShortcutActions,
+    defaultText: String,
+    translate: (String) -> String,
+    report: (OrcaText) -> Unit,
+): Boolean {
+    val selected = state.selectedObject ?: state.selectedObjects.minOrNull()
+    val editable = state.canEditPlate
+    val volume = state.selectedVolume?.id
+    val several = state.selectedObjects.size > 1
+    fun objectOp(ok: Boolean, op: () -> Unit) = if (ok) op() else report(SELECT_AN_OBJECT)
+    when (action) {
+        // Plater::mirror(): the volume selected alone, or each selected object, as the object menu mirrors it.
+        is ShortcutAction.MirrorSelection -> objectOp(editable && selected != null) {
+            val part = actions.objectMenu.part
+            when {
+                volume != null && part != null -> part.mirror(selected!!, volume.index, action.axis)
+                several -> state.selectedObjects.forEach { actions.objectMenu.manipulate(it, Manipulation.Mirror(action.axis)) }
+                else -> actions.objectMenu.manipulate(selected!!, Manipulation.Mirror(action.axis))
+            }
+        }
+        // The toolbar's split buttons (can_split_to_objects(), can_split_to_volumes()).
+        is ShortcutAction.SplitSelection -> objectOp(if (action.toObjects) state.canSplitToObjects else state.canSplitToParts) {
+            state.selectedObject?.let { actions.objectMenu.edit(it, if (action.toObjects) ObjectEdit.SPLIT_TO_OBJECTS else ObjectEdit.SPLIT_TO_PARTS) }
+        }
+        // Plater::center_selection() and drop_selection(), as the menus of a volume, a selection or an object run them.
+        ShortcutAction.CenterSelection, ShortcutAction.DropSelection -> objectOp(editable && selected != null) {
+            val center = action == ShortcutAction.CenterSelection
+            val part = actions.objectMenu.part
+            when {
+                volume != null && part != null -> if (center) part.center(selected!!, volume.index) else part.drop(selected!!, volume.index)
+                several -> actions.objectMenu.selection?.let { if (center) it.center() else it.drop() }
+                else -> actions.objectMenu.manipulate(selected!!, if (center) Manipulation.Center else Manipulation.Drop)
+            }
+        }
+        // ObjectList::load_shape_object() with the shape's translated name, as Add Primitive adds it.
+        is ShortcutAction.AddPrimitive -> if (editable) actions.plateMenu.addPrimitive(action.shape, translate(action.shape))
+        // add_text_volume() and add_svg_volume() without a menu's position: under the view's centre.
+        ShortcutAction.AddText -> if (editable) actions.text.add(null, VolumeType.PART, null, camera.bedPoint(), defaultText)
+        ShortcutAction.AddSvg -> if (editable) {
+            actions.svg.choose(null, VolumeType.PART, null, camera.bedPoint())
+            actions.svg.pickFile()
+        }
+        is ShortcutAction.AddHandyModel -> if (editable) actions.plateMenu.addHandyModel(action.model)
+        ShortcutAction.ImportZipArchive -> if (editable) actions.plateMenu.importZip()
+        // The plate commands of the current plate.
+        ShortcutAction.AddPlate -> when {
+            !editable -> Unit
+            !state.canAddPlate -> report(OrcaText("Cannot add another plate (maximum reached)."))
+            else -> actions.plate.add()
+        }
+        ShortcutAction.DuplicatePlate -> when {
+            !editable -> Unit
+            !state.canAddPlate -> report(OrcaText("Cannot duplicate a plate (maximum reached)."))
+            else -> actions.plateMenu.duplicatePlate()
+        }
+        ShortcutAction.DeletePlate -> when {
+            !editable -> Unit
+            !state.canDeletePlate -> report(OrcaText("Cannot delete the only plate."))
+            else -> actions.plate.delete(state.currentPlate)
+        }
+        ShortcutAction.RenamePlate -> if (editable) actions.askPlateName(state.currentPlate)
+        ShortcutAction.TogglePlateLock -> if (editable) actions.plate.lock(state.currentPlate)
+        is ShortcutAction.SelectPlate -> {
+            val count = state.plateNames.size
+            if (count <= 0) report(OrcaText("No plates available.")) else actions.plate.select(action.index.coerceIn(0, count - 1))
+        }
+        // GLCanvas3D::zoom_to_bed() and Camera::select_next_type(), as the View menu's camera items run it.
+        ShortcutAction.FitBedToView -> camera.zoomToBed()
+        ShortcutAction.TogglePerspective -> {
+            actions.setCanvas(AppConfigKeys.USE_PERSPECTIVE_CAMERA, (!canvas.perspective).toString())
+            camera.applyFreeCameraCorrection()
+        }
+        else -> return false
+    }
+    return true
+}
+
+/** object_op()'s result when the command has nothing to work on. */
+private val SELECT_AN_OBJECT = OrcaText("Select an object first.")
 
 /** Esc with a gizmo open: GLGizmoMeasure's and GLGizmoAssembly's own Escape, GLGizmoSimplify::on_esc_key_down(), else reset_all_states(). */
 private fun escapeTool(state: PrepareUiState, actions: PrepareShortcutActions) {
@@ -265,11 +378,11 @@ private fun filamentDigit(digit: Int, digits: FilamentDigits, state: PrepareUiSt
 }
 
 /**
- * GLGizmosManager::on_mouse_wheel() of the painting and brim ears tools, and
- * the assembly view's: Ctrl turns the painting tool's brush, its height range,
- * its fill's angle or its gap area by a step; Alt moves the section by a
- * hundredth, and in the assembly view Ctrl spreads it by a hundredth. True
- * when the tool took the turn, which then does not zoom.
+ * GLGizmosManager::on_mouse_wheel() of the painting tools, and
+ * GLCanvas3D::on_mouse_wheel(): Ctrl turns the painting tool's brush, its
+ * height range, its fill's angle or its gap area by a step, and in the
+ * assembly view spreads it by a hundredth; Alt moves the canvas section view
+ * by a hundredth. True when the wheel was taken, which then does not zoom.
  */
 internal fun toolWheel(wheel: ToolWheel, state: PrepareUiState, actions: PrepareShortcutActions): Boolean {
     val sign = if (wheel.up) 1.0 else -1.0
@@ -284,24 +397,17 @@ internal fun toolWheel(wheel: ToolWheel, state: PrepareUiState, actions: Prepare
             }
             return true
         }
-        if (wheel.alt) {
-            actions.painting.setSection((mode.sectionPosition + sign * SECTION_STEP).coerceIn(0.0, 1.0))
+    }
+    // GLCanvas3D::on_mouse_wheel() of the assembly view: Ctrl the explosion ratio.
+    state.assemblyView?.let { mode ->
+        if (wheel.ctrl) {
+            actions.assemblyView.setExplosionRatio(mode.explosionRatio + sign * SECTION_STEP)
             return true
         }
-        return false
     }
-    state.brimEars?.let { mode ->
-        if (!wheel.alt) return false
-        actions.brimEars.setSection((mode.sectionPosition + sign * SECTION_STEP).coerceIn(0.0, 1.0))
-        return true
-    }
-    state.assemblyView?.let { mode ->
-        // GLCanvas3D::on_mouse_wheel() of the assembly view: Alt the clipping plane, Ctrl the explosion ratio.
-        when {
-            wheel.alt -> actions.assemblyView.setSectionPosition((mode.sectionPosition + sign * SECTION_STEP).coerceIn(0.0, 1.0))
-            wheel.ctrl -> actions.assemblyView.setExplosionRatio(mode.explosionRatio + sign * SECTION_STEP)
-            else -> return false
-        }
+    // Alt the section view of the canvas that shows.
+    if (wheel.alt) {
+        actions.section.setRatio(state.section.ratio + sign * SECTION_STEP)
         return true
     }
     return false

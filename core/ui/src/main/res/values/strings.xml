@@ -106,4 +106,10 @@
     <string name="post_process_skipped">The post-processing scripts of the process were not run: Android cannot run them.</string>
     <!-- The minimize button of a notification shown whole (PopNotification::render_minimize_button()), as accessibility services read it. -->
     <string name="notification_minimize">Minimize</string>
+    <!-- An OBJ file whose MTL files or textures the app could not read: Android's document picker gives the app the picked file alone. -->
+    <string name="obj_folder_title">Material and texture files</string>
+    <!-- %1$s is the OBJ file's name, %2$s the names of the files it names that are missing. -->
+    <string name="obj_folder_message">%1$s names files kept next to it: %2$s. Android let the app read only the file you picked. Choose the folder it is in to load them too.</string>
+    <!-- Opens the system's folder picker. -->
+    <string name="obj_folder_choose">Choose folder</string>
 </resources>

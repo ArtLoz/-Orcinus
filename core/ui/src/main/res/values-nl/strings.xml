@@ -81,4 +81,7 @@
     <string name="plate_locked">Printbed vergrendeld</string>
     <string name="post_process_skipped">De post-processing scripts van het proces zijn niet uitgevoerd: Android kan ze niet uitvoeren.</string>
     <string name="notification_minimize">Minimaliseren</string>
+    <string name="obj_folder_title">Materiaal- en textuurbestanden</string>
+    <string name="obj_folder_message">%1$s gebruikt bestanden die ernaast staan: %2$s. Android heeft de app alleen het gekozen bestand gegeven. Kies de map waarin het staat om ze ook te laden.</string>
+    <string name="obj_folder_choose">Map kiezen</string>
 </resources>

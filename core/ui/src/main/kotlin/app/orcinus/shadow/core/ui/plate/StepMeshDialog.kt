@@ -111,7 +111,7 @@ fun StepMeshDialog(
     AlertDialog(
         onDismissRequest = { onAnswer(null) },
         properties = DialogProperties(dismissOnClickOutside = false),
-        title = { Text(orcaString("Step file import parameters"), style = OrcaTheme.typography.head16) },
+        title = { Text(orcaString("STEP file import parameters"), style = OrcaTheme.typography.head16) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Column(

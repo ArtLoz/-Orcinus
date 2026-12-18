@@ -6,11 +6,21 @@ internal object NativeToolpaths {
         System.loadLibrary("orcinus_toolpaths")
     }
 
-    /** Reads a toolpaths file; [bounds] receives min x, y, z then max x, y, z. Returns 0 when it cannot be read. */
-    external fun read(path: String, bounds: FloatArray): Long
+    /**
+     * Reads a toolpaths file; [bounds] receives min x, y, z then max x, y, z. A belt G-code
+     * shows its designed (upright) view when [designed], else its raw machine-frame G-code.
+     * Returns 0 when it cannot be read.
+     */
+    external fun read(path: String, bounds: FloatArray, designed: Boolean): Long
 
     /** The legend's figures of data that was read and not yet loaded. */
     external fun statistics(data: Long): NativeToolpathsStatistics
+
+    /** The belt view of data that was read and not yet loaded; null unless it is belt G-code (GCodeViewer::is_belt_view()). */
+    external fun belt(data: Long): NativeToolpathsBelt?
+
+    /** The masses of the center of mass markers of data that was read and not yet loaded; null for a file of none. */
+    external fun masses(data: Long): NativeToolpathsMasses?
 
     external fun destroyData(data: Long)
 
@@ -22,6 +32,15 @@ internal object NativeToolpaths {
 
     /** On the GL thread: draws with column-major [view] and [projection] matrices. */
     external fun render(viewer: Long, view: FloatArray, projection: FloatArray)
+
+    /** On the GL thread, after the opaque scene: the toolpaths of the translucent filaments [render] left out. */
+    external fun renderTranslucent(viewer: Long, view: FloatArray, projection: FloatArray)
+
+    /** Whether the last [render] left out toolpaths for [renderTranslucent]. */
+    external fun hasTranslucent(viewer: Long): Boolean
+
+    /** The preview's preferences: translucent filaments, and the lower layers dimmed to [brightness] (0..1). */
+    external fun setDisplay(viewer: Long, translucent: Boolean, dim: Boolean, brightness: Float)
 
     /** On the GL thread of the viewer's context, or after that context is gone. */
     external fun destroyViewer(viewer: Long)
@@ -41,6 +60,34 @@ internal object NativeToolpaths {
 
     /** At most [budget] of the segments shown are drawn, every n-th of them; 0 draws every one. */
     external fun setSegmentBudget(viewer: Long, budget: Int)
+
+    /** Viewer::set_clipping_plane(): cuts away where a·x + b·y + c·z + d < 0; (0, 0, 0, 1) keeps all. */
+    external fun setClippingPlane(viewer: Long, a: Float, b: Float, c: Float, d: Float)
+
+    /** GCodeViewer's m_paths_bounding_box: [bounds] receives min x, y, z then max x, y, z, the minimum above the maximum for none. */
+    external fun pathsBoundingBox(viewer: Long, bounds: FloatArray)
+
+    /**
+     * GCodeViewer::shadow_casters_signature() with the [pathsBounds] of
+     * [pathsBoundingBox], the plane of [setClippingPlane] (a, b, c, d) and
+     * the budget of [setSegmentBudget].
+     */
+    external fun shadowCastersSignature(viewer: Long, pathsBounds: FloatArray, clippingPlane: FloatArray, budget: Int): Long
+
+    /** On the GL thread: the depth of the toolpaths seen from the light, column-major matrices, into the bound shadow map. */
+    external fun renderShadowCasters(viewer: Long, view: FloatArray, projection: FloatArray, lightPosition: FloatArray)
+
+    /** Viewer::set_shadow_map(): the map the toolpaths sample in [textureUnit]; an [intensity] of 0 samples none. */
+    external fun setShadowMap(viewer: Long, textureUnit: Int, lightViewProjection: FloatArray, intensity: Float, texelSize: Float)
+
+    /** Viewer::set_tone(): 1 and 1 change nothing. */
+    external fun setTone(viewer: Long, exposure: Float, saturation: Float)
+
+    /** Viewer::set_light_top_dir(): the direction to the top light in eye space, x, y, z. */
+    external fun setLightTopDir(viewer: Long, direction: FloatArray)
+
+    /** Viewer::set_gloss(): the untinted highlight of the filaments. */
+    external fun setGloss(viewer: Long, gloss: Boolean)
 
     /** libvgcode::EGCodeExtrusionRole. */
     external fun toggleExtrusionRoleVisibility(viewer: Long, role: Int)
@@ -89,10 +136,35 @@ internal class NativeToolpathsStatistics(
     @JvmField val extruderFilament: DoubleArray,
 )
 
+/** Constructed by the native bridge; see Belt in toolpaths_file.hpp. */
+internal class NativeToolpathsBelt(
+    @JvmField val angle: Float,
+    /** The designed view maps the toolpaths (apply_belt). */
+    @JvmField val designed: Boolean,
+    /** The tool marker's axis in the designed view, x, y, z. */
+    @JvmField val nozzleAxis: FloatArray,
+    /** m_belt_layer_zs: the print Z of every layer. */
+    @JvmField val layerZs: FloatArray,
+)
+
+/** Constructed by the native bridge; see Mass in toolpaths_file.hpp. */
+internal class NativeToolpathsMasses(
+    /** CenterOfMass::MarkerKind of every mass: the plate, an object, its supports or a body. */
+    @JvmField val kinds: IntArray,
+    @JvmField val assembly: BooleanArray,
+    /** Whether it has a box, and the box's min x, y, z then max x, y, z. */
+    @JvmField val boxDefined: BooleanArray,
+    @JvmField val boxes: DoubleArray,
+    /** The layers of every mass, then of every layer the mass, volume, moment, second and cross sums. */
+    @JvmField val layerCounts: IntArray,
+    @JvmField val sums: DoubleArray,
+)
+
 /** Constructed by the native bridge: what the viewer shows after the commands so far. */
 internal class NativeToolpathsSnapshot(
     @JvmField val viewType: Int,
-    @JvmField val layersZs: FloatArray,
+    /** The belt view's print Z of every layer replaces the toolpaths' heights (ToolpathsLayer.snapshot()). */
+    @JvmField var layersZs: FloatArray,
     /** Lower and upper visible layer. */
     @JvmField val layersRange: IntArray,
     @JvmField val roles: IntArray,

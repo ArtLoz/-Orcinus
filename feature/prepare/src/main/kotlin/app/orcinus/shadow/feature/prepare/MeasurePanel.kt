@@ -95,16 +95,16 @@ internal fun MeasurePanel(mode: MeasureMode, actions: MeasureActions, imperial: 
     val scale = if (imperial) ImperialUnits.MM_TO_IN else 1.0
     PaintingPanelFrame(orcaString("Measure"), orcaString("Done"), actions.close) {
         // show_selection_ui()
-        val captionWidth = selectionCapLength(orcaString("Selection") + " 1")
+        val captionWidth = selectionCapLength(orcaString("Selection 1"))
         SelectionRow(
-            title = orcaString("Selection") + " 1",
+            title = orcaString("Selection 1"),
             text = selectionText(measurement.first, units, scale),
             color = SELECTED_1ST_COLOR,
             onReset = { actions.reset(MeasureReset.FIRST) }.takeIf { measurement.first != null },
             titleWidth = captionWidth,
         )
         SelectionRow(
-            title = orcaString("Selection") + " 2",
+            title = orcaString("Selection 2"),
             text = selectionText(measurement.second, units, scale),
             color = SELECTED_2ND_COLOR,
             onReset = { actions.reset(MeasureReset.SECOND) }.takeIf { measurement.first != null && measurement.second != null },
@@ -396,23 +396,25 @@ internal fun AssemblyPanel(mode: MeasureMode, actions: MeasureActions, assembly:
         // show_selection_ui() of the assembly
         Text(
             text = orcaString(
-                if (faceToFace) "Select 2 faces on objects and \n make objects assemble together." else "Select 2 points or circles on objects and \n specify distance between them.",
+                if (faceToFace) "Select 2 faces on objects and\nmake objects assemble together." else "Select 2 points or circles on objects and\nspecify distance between them.",
             ),
             color = OrcaTheme.colors.onCanvasPanel,
             style = OrcaTheme.typography.body12,
             modifier = Modifier.padding(top = 6.dp),
         )
-        val kind = orcaString(if (faceToFace) "Face" else "Point")
-        val captionWidth = selectionCapLength(orcaString("Selection") + " 1" + orcaString(" (Moving)"))
+        val firstCaption = orcaString(if (faceToFace) "Face 1 (Fixed)" else "Point 1 (Fixed)")
+        val secondCaption = orcaString(if (faceToFace) "Face 2 (Moving)" else "Point 2 (Moving)")
+        // selection_cap_length of the assembly: the wider of the two captions.
+        val captionWidth = maxOf(selectionCapLength(firstCaption), selectionCapLength(secondCaption))
         SelectionRow(
-            title = kind + " 1" + orcaString(" (Fixed)"),
+            title = firstCaption,
             text = selectionText(measurement.first, units, scale),
             color = SELECTED_1ST_COLOR,
             onReset = { actions.reset(MeasureReset.FIRST) }.takeIf { measurement.first != null },
             titleWidth = captionWidth,
         )
         SelectionRow(
-            title = kind + " 2" + orcaString(" (Moving)"),
+            title = secondCaption,
             text = selectionText(measurement.second, units, scale),
             color = SELECTED_2ND_COLOR,
             onReset = { actions.reset(MeasureReset.SECOND) }.takeIf { measurement.first != null && measurement.second != null },
@@ -518,7 +520,7 @@ internal fun AssemblyPanel(mode: MeasureMode, actions: MeasureActions, assembly:
             if (measurement.hitVolumes == 2 && !measurement.sameObject && !inAssemblyView) {
                 add(
                     orcaString("Warning") + ": " +
-                        orcaString("It is recommended to assemble objects first,\nbecause they are restricted to the bed \nand only parts can be lifted."),
+                        orcaString("It is recommended to assemble objects first,\nbecause they are restricted to the bed\nand only parts can be lifted."),
                 )
             }
         }

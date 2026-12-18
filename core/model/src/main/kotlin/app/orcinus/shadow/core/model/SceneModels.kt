@@ -270,15 +270,20 @@ data class ColorRgba(
     val alpha: Float = 1f,
 )
 
-/** A filament colour as OrcaSlicer's presets hold it ("#RRGGBB"); null when the text is none. */
+/**
+ * A filament colour as OrcaSlicer's presets hold it, "#RRGGBB" or with its
+ * opacity "#RRGGBBAA" (decode_color()); null when the text is none.
+ */
 fun parseFilamentColor(value: String): ColorRgba? {
     val hex = value.removePrefix("#")
     if (hex.length < 6) return null
     val rgb = hex.take(6).toLongOrNull(radix = 16) ?: return null
+    val alpha = if (hex.length >= 8) hex.substring(6, 8).toIntOrNull(radix = 16) ?: 0xFF else 0xFF
     return ColorRgba(
         red = ((rgb shr 16) and 0xFF) / 255f,
         green = ((rgb shr 8) and 0xFF) / 255f,
         blue = (rgb and 0xFF) / 255f,
+        alpha = alpha / 255f,
     )
 }
 
@@ -327,6 +332,43 @@ data class PlateGeometry(
      */
     val bedTypeLogo: Boolean = false,
     val bedLogos: List<BedLogo> = emptyList(),
+    /**
+     * PartPlate::calc_imex_zones() of an IDEX/IQEX printer: the zones of every
+     * mode a plate can print in but Primary, from the plate's origin; a plate
+     * draws the ones of its effective mode, in [imexTheme]'s colours.
+     */
+    val imexZones: List<ImexZone> = emptyList(),
+    val imexTheme: ImexVizTheme = ImexVizTheme.STANDARD,
+    /**
+     * GCodeViewer::resolve_imex_marker_plan() of every mode a plate can print
+     * in whose plan has carriages: the preview's secondary carriage markers.
+     */
+    val imexMarkerPlans: List<ImexMarkerPlan> = emptyList(),
+    /** PartPlate::calc_imex_ghosts()' secondary heads of every mode, which the copies of a plate in it are ghosted for. */
+    val imexGhostHeads: List<ImexGhostHead> = emptyList(),
+    /**
+     * PartPlate::update_exclusion_volume_preview_models() of the printer's
+     * toolhead collision volumes on a plate: every extruder's, but the first's
+     * alone in the Shared mode; none for a printer without them.
+     */
+    val exclusionVolumes: List<ExclusionVolume> = emptyList(),
+    /**
+     * The colour of every extruder's [ExclusionVolume.ownerBorder]
+     * (preview_colors) with the project's filament map; empty while the
+     * nozzles do not own their volumes.
+     */
+    val exclusionColors: List<ColorRgba> = emptyList(),
+    /**
+     * PartPlate::belt_open_y(): a belt printer with an infinite Y axis
+     * (belt_printer_infinite_y), whose plates are open along Y for the
+     * containment tests; the drawn plate keeps its shape.
+     */
+    val beltOpenY: Boolean = false,
+    /**
+     * Bed3D::render_gravity_arrow(): the way the layers lean on a plate the
+     * printer tilts (build_plate_tilt_up_direction()); null for a level plate.
+     */
+    val gravityUp: Vector3? = null,
 )
 
 /**
@@ -503,6 +545,9 @@ enum class PaintKind {
 
     /** GLGizmoFuzzySkin: where the walls get fuzzy skin. */
     FUZZY_SKIN,
+
+    /** GLGizmoTextureDisplacement: where a texture layer displaces the surface ([PaintPlacement.textureSlot]'s mask). */
+    TEXTURE_DISPLACEMENT,
 }
 
 /** The tools the painting gizmos paint with (GLGizmoPainterBase's ToolType and CursorType). */
@@ -607,7 +652,13 @@ fun clippingPlaneOf(values: DoubleArray): ClippingPlane? =
  * trafo matrices): the selected [instance] in the 3D view, or in the assembly
  * view at its assemble transformation, spread by the [explosionRatio].
  */
-data class PaintPlacement(val instance: Int = 0, val assemblyView: Boolean = false, val explosionRatio: Double = 1.0)
+data class PaintPlacement(
+    val instance: Int = 0,
+    val assemblyView: Boolean = false,
+    val explosionRatio: Double = 1.0,
+    /** The texture layer whose mask PaintKind.TEXTURE_DISPLACEMENT paints (TextureLayerSettings.slot). */
+    val textureSlot: Int = 0,
+)
 
 /** What the painting tool shows after a stroke. */
 data class PaintedSurface(
@@ -639,6 +690,29 @@ sealed interface WipeTowerOutcome {
     data class Failure(val message: String) : WipeTowerOutcome
 }
 
+/**
+ * GUI::ensure_belt_purge_tower(): what keeping the auto-generated belt purge
+ * prisms in sync changed. The prisms at [removed] (indices of the plate's
+ * objects, highest first) leave the plate and the [added] ones join the end of
+ * its list after them; [signatures] are the inputs each plate's prism was made
+ * from (BeltPurgeSignature), which the next call takes.
+ */
+sealed interface BeltPurgeTowerOutcome {
+    data class Success(
+        val removed: List<Int>,
+        val added: List<LoadedObject>,
+        val signatures: List<Long>,
+    ) : BeltPurgeTowerOutcome {
+        /** The model was mutated (ensure_belt_purge_tower()'s true). */
+        val changed: Boolean get() = removed.isNotEmpty() || added.isNotEmpty()
+    }
+
+    data class Failure(val message: String) : BeltPurgeTowerOutcome
+}
+
+/** belt_purge_tower_object: the object is the auto-generated belt purge prism. */
+val ModelSettings.beltPurgeTowerObject: Boolean get() = values["belt_purge_tower_object"] == "1"
+
 sealed interface PlateDescriptionOutcome {
     data class Success(val description: PlateDescription) : PlateDescriptionOutcome
 
@@ -669,7 +743,8 @@ data class PlateValidationMessage(
 
 /**
  * Plater::priv::update_background_process(): the current plate applied to its
- * print and validated. The [error] blocks slicing; while there is one the
+ * print and validated. The [error] blocks slicing, and [warnings] do not
+ * (process_validation_warnings()); while there is an error the
  * plate shows the sequential printing's clearances
  * (GLCanvas3D::SequentialPrintClearance): the copies' [clearance] outlines,
  * their union as triangles ([clearanceFill], on the plate), and the outlines
@@ -681,7 +756,7 @@ data class PlateValidationMessage(
  */
 data class PlateValidation(
     val error: PlateValidationMessage? = null,
-    val warning: PlateValidationMessage? = null,
+    val warnings: List<PlateValidationMessage> = emptyList(),
     /** GLCanvas3D::reload_scene()'s warnings of the plate's filaments, which the 3D editor shows. */
     val notices: List<PlateNotice> = emptyList(),
     val clearance: List<List<Point2>> = emptyList(),
@@ -695,6 +770,33 @@ data class PlateValidation(
      * while it prints by layer.
      */
     val copyClearances: List<CopyClearance> = emptyList(),
+    /**
+     * PartPlate::has_imex_multimaterial_conflict(): the plate prints in a
+     * parallel IDEX/IQEX mode with filaments the slicer refuses there, which
+     * the warning badge on its mode icon shows.
+     */
+    val imexConflict: Boolean = false,
+    /**
+     * PartPlate::max_broad_phase_intersecting_object_height() of every plate,
+     * by its index: the top of the tallest printable copy whose outline meets
+     * a footprint of the bed's excluded regions, up to which the prisms of its
+     * collision volumes rise (0 for none).
+     */
+    val exclusionHeights: List<Double> = emptyList(),
+    /**
+     * The parts of the copies inside an excluded region that applies to them
+     * (PartPlate::m_exclusion_volume_intersection_triangles of every plate),
+     * as triangles in the scene's coordinates, which the 3D view draws red.
+     */
+    val exclusionIntersections: List<Vector3> = emptyList(),
+    /**
+     * GLVolumeCollection::check_outside_state() on a printer with one
+     * extruder: the copies of the current plate a collision volume turns
+     * Colliding, as a copy across the plate's boundary is.
+     */
+    val exclusionColliding: List<CopyIndex> = emptyList(),
+    /** [PlateGeometry.exclusionColors] with the current plate's own filament map. */
+    val exclusionColors: List<ColorRgba> = emptyList(),
 )
 
 /**

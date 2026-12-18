@@ -33,8 +33,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -70,9 +72,13 @@ import app.orcinus.shadow.core.model.AppConfigKeys
 import app.orcinus.shadow.core.model.BoundingSphere
 import app.orcinus.shadow.core.model.BuildVolumeFit
 import app.orcinus.shadow.core.model.CanvasPreferences
+import app.orcinus.shadow.core.model.ClippingPlane
 import app.orcinus.shadow.core.model.DialogIcon
 import app.orcinus.shadow.core.model.ExternalDocumentReference
+import app.orcinus.shadow.core.model.GcodeCenterOfMass
 import app.orcinus.shadow.core.model.HostStorageOutcome
+import app.orcinus.shadow.core.model.ImexMarkers
+import app.orcinus.shadow.core.model.imexMarkerColors
 import app.orcinus.shadow.core.model.ModelDimensions
 import app.orcinus.shadow.core.model.ModelInspection
 import app.orcinus.shadow.core.model.OrcaText
@@ -83,6 +89,7 @@ import app.orcinus.shadow.core.model.PreviewOnlyKind
 import app.orcinus.shadow.core.model.Printer3dOsListsOutcome
 import app.orcinus.shadow.core.model.ProfileUpdate
 import app.orcinus.shadow.core.model.SearchOption
+import app.orcinus.shadow.core.model.SectionView
 import app.orcinus.shadow.core.model.SentFilament
 import app.orcinus.shadow.core.model.PlateInstance
 import app.orcinus.shadow.core.model.PlateObject
@@ -110,6 +117,7 @@ import app.orcinus.shadow.core.ui.network.rememberLocalNetworkAccess
 import app.orcinus.shadow.core.ui.orca.orcaString
 import app.orcinus.shadow.core.ui.orca.orcaText
 import app.orcinus.shadow.core.ui.plate.CanvasViewButtons
+import app.orcinus.shadow.core.ui.plate.CenterOfMassDetailsPanel
 import app.orcinus.shadow.core.ui.plate.DailyTipsPanel
 import app.orcinus.shadow.core.ui.plate.ExportFinishedNotification
 import app.orcinus.shadow.core.ui.plate.NameErrorDialog
@@ -120,6 +128,7 @@ import app.orcinus.shadow.core.ui.plate.PlateStrip
 import app.orcinus.shadow.core.ui.plate.PostProcessSkippedNotification
 import app.orcinus.shadow.core.ui.plate.ProfileUpdateAvailableNotification
 import app.orcinus.shadow.core.ui.plate.ProfileUpdateFinishedNotification
+import app.orcinus.shadow.core.ui.plate.SectionViewActions
 import app.orcinus.shadow.core.ui.plate.SimplifySuggestionNotification
 import app.orcinus.shadow.core.ui.plate.SliceButton
 import app.orcinus.shadow.core.ui.plate.SliceCancelledNotification
@@ -140,10 +149,15 @@ import app.orcinus.shadow.core.ui.shortcuts.rememberShortcutCanvas
 import app.orcinus.shadow.core.ui.shortcuts.shortcutCanvas
 import app.orcinus.shadow.domain.plate.PlateSliceState
 import app.orcinus.shadow.render.gcode.GcodeLines
+import app.orcinus.shadow.render.gcode.ToolpathsDisplay
 import app.orcinus.shadow.render.gcode.ToolpathsLayer
 import app.orcinus.shadow.render.gcode.ToolpathsMemory
 import app.orcinus.shadow.render.gcode.ToolpathsMoveType
 import app.orcinus.shadow.render.gcode.ToolpathsTimeMode
+import app.orcinus.shadow.render.gcode.ToolpathsViewType
+import app.orcinus.shadow.render.gcode.configName
+import app.orcinus.shadow.render.scene.LayerBounds
+import app.orcinus.shadow.render.scene.PlateExclusion
 import app.orcinus.shadow.render.scene.PlateGraphics
 import app.orcinus.shadow.render.scene.PlateNavigator
 import app.orcinus.shadow.render.scene.PlateShells
@@ -151,9 +165,12 @@ import app.orcinus.shadow.render.scene.PlateView
 import app.orcinus.shadow.render.scene.PlateViewOptions
 import app.orcinus.shadow.render.scene.rememberPlateViewCamera
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -168,12 +185,14 @@ internal fun PreviewRoute(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val canvas by viewModel.canvas.collectAsStateWithLifecycle()
+    val xray by viewModel.xray.collectAsStateWithLifecycle()
     LaunchedEffect(viewModel) { viewModel.settingToOpen.collect(onOpenSetting) }
     PreviewScreen(
         state = state,
         layout = currentOrcaWindowLayout(),
         tall = currentOrcaWindowTall(),
         canvas = canvas,
+        xray = xray,
         onSetCanvas = viewModel::setCanvasOption,
         onSelectPlate = viewModel::selectPlate,
         onJumpTo = { mesh, instance ->
@@ -234,6 +253,12 @@ internal fun PreviewRoute(
             setCustom = viewModel::setCustomGcode,
             delete = viewModel::deleteLayerGcode,
         ),
+        sectionActions = SectionViewActions(
+            setRatio = viewModel::setSectionRatio,
+            toggle = viewModel::toggleSection,
+            alignToCamera = viewModel::alignSectionToCamera,
+        ),
+        onSectionAimed = viewModel::sectionAimed,
     )
 }
 
@@ -306,6 +331,15 @@ internal class SlicedExport(
  */
 private val PreviewToolpathsMemory = ToolpathsMemory()
 
+/** _get_section_view_plane() of the toolpaths' box, about its centre with the radius of its sphere. */
+private fun SectionView.plane(box: LayerBounds): ClippingPlane? {
+    val center = Vector3((box.min.x + box.max.x) / 2, (box.min.y + box.max.y) / 2, (box.min.z + box.max.z) / 2)
+    val dx = box.max.x - box.min.x
+    val dy = box.max.y - box.min.y
+    val dz = box.max.z - box.min.z
+    return plane(center, 0.5 * sqrt(dx * dx + dy * dy + dz * dz))
+}
+
 /** GCodeViewer::load_shells()' alpha, and GLCanvas3D::set_shell_transparence()'s once the G-code is loaded. */
 private const val SHELL_ALPHA = 0.5f
 private const val SHELL_ALPHA_GCODE = 0.2f
@@ -349,12 +383,17 @@ internal fun PreviewScreen(
     onSliceModeChange: (SliceMode) -> Unit = {},
     onShowAllPlates: () -> Unit = {},
     canvas: CanvasPreferences = CanvasPreferences(),
+    /** Plater::is_show_xray(): the canvas menu's "X-Ray", which the preview's menu shows but does not draw with. */
+    xray: Boolean = false,
     /** An item of the canvas's View menu, which OrcaSlicer.conf keeps. */
     onSetCanvas: (key: String, value: String) -> Unit = { _, _ -> },
     notifications: PreviewNotificationActions = PreviewNotificationActions.NONE,
     slicedExport: SlicedExport = SlicedExport.NONE,
     /** The window has the height for the legend beside the canvas; a phone in landscape keeps the sheet. */
     tall: Boolean = true,
+    /** The canvas section view's button and window, and the direction the view aimed its plane along. */
+    sectionActions: SectionViewActions = SectionViewActions.NONE,
+    onSectionAimed: (Vector3) -> Unit = {},
 ) {
     val result = state.result
     val viewCamera = rememberPlateViewCamera()
@@ -391,6 +430,16 @@ internal fun PreviewScreen(
     // not name the file shows its error, and nothing is saved or sent.
     var nameError by remember { mutableStateOf<String?>(null) }
     val send = { gcodeNameError()?.let { nameError = it } ?: openSending() }
+    // GCodeViewer::m_belt_show_designed, which the one viewer keeps while the app runs.
+    var beltShowDesigned by remember { mutableStateOf(PreviewToolpathsMemory.beltShowDesigned) }
+    // GCodeViewer::toggle_belt_show_designed() of belt G-code (is_belt_view()), and
+    // Preview::refresh_belt_view(): the toolpaths load again in the other view.
+    val toggleBeltRawGcode = {
+        if (PreviewToolpathsMemory.beltView) {
+            beltShowDesigned = !beltShowDesigned
+            PreviewToolpathsMemory.beltShowDesigned = beltShowDesigned
+        }
+    }
     PreviewShortcuts(
         camera = viewCamera,
         canvas = canvas,
@@ -399,6 +448,9 @@ internal fun PreviewScreen(
             sendingAll = false
             send()
         }.takeIf { printPlateEnabled },
+        toggleBeltRawGcode = toggleBeltRawGcode,
+        plateCount = state.plateOrigins.size,
+        onSelectPlate = onSelectPlate,
     )
     // PrintHostQueueDialog: the uploads, which go on behind the screen, and the sheet that lists them.
     val uploadJobs by printers.jobs.collectAsStateWithLifecycle()
@@ -430,13 +482,29 @@ internal fun PreviewScreen(
     val gcodeLines by produceState<GcodeLines?>(null, gcodePath) {
         value = if (inspection) null else gcodePath?.let { GcodeLines.open(it) }
     }
+    // The G-code Preview preferences: the view type the next G-code opens with,
+    // and what the loaded one shows at once (translucent filaments, dimmed layers).
+    val display = ToolpathsDisplay(
+        defaultViewType = canvas.previewDefaultViewType,
+        lastViewType = canvas.previewLastViewType,
+        translucentFilaments = canvas.translucentFilaments,
+        dimPreviousLayers = canvas.dimPreviousLayers,
+        dimBrightness = canvas.dimPreviousLayersBrightness,
+    )
+    val loadDisplay by rememberUpdatedState(display)
     // The plate view owns the layer once it has it; it starts from what the G-code before left.
-    val layer by produceState<ToolpathsLayer?>(null, toolpaths) {
-        value = if (inspection) null else toolpaths?.let { ToolpathsLayer.load(it, PreviewToolpathsMemory) }?.also {
+    val layer by produceState<ToolpathsLayer?>(null, toolpaths, beltShowDesigned) {
+        value = if (inspection) null else toolpaths?.let { ToolpathsLayer.load(it, PreviewToolpathsMemory, loadDisplay, beltShowDesigned) }?.also {
             it.keepTimeMode(it.statistics.keepsTimeMode())
         }
     }
     val shown = layer
+    LaunchedEffect(shown, display) { shown?.setDisplay(display) }
+    // The legend's view type combo: GCodeViewer remembers the pick for the "Last used" default (preview_last_view_type).
+    val onViewTypeChange: (ToolpathsViewType) -> Unit = { type ->
+        shown?.setViewType(type)
+        type.configName?.let { onSetCanvas(AppConfigKeys.PREVIEW_LAST_VIEW_TYPE, it) }
+    }
     val view = shown?.view?.collectAsStateWithLifecycle()?.value
     // The File menu's "Export toolpaths as OBJ" writes what the preview shows, while it shows
     // an extrusion (MainFrame::can_export_toolpaths()).
@@ -445,6 +513,22 @@ internal fun PreviewScreen(
     DisposableEffect(exportable) {
         toolpathsExport.value = exportable?.let { layer -> { path: String -> withContext(Dispatchers.IO) { layer.exportToObj(path) } } }
         onDispose { toolpathsExport.value = null }
+    }
+    // GLCanvas3D::_render() of the preview: m_gcode_viewer.set_clipping_plane(_get_section_view_plane()),
+    // the plane of the Prepare page's objects, or of the toolpaths' box for a G-code without objects.
+    val section = state.section
+    val sectionPlane = state.sectionPlane ?: section?.let { cut -> shown?.bounds?.let { cut.plane(it) } }
+    LaunchedEffect(shown, sectionPlane) { shown?.setClippingPlane(sectionPlane) }
+    // set_section_view_ratio() and align_section_view_to_camera(): the plane faces this view's
+    // camera (-get_dir_forward()) on the first cut, and again on "Set viewing angle".
+    var aimsSeen by remember { mutableIntStateOf(section?.aims ?: 0) }
+    val aimDue = section != null && (section.aims != aimsSeen || section.active && section.normal == null)
+    LaunchedEffect(aimDue, section?.aims) {
+        val aims = section?.aims?.takeIf { aimDue } ?: return@LaunchedEffect
+        // The camera is the plate view's, once it shows.
+        val forward = snapshotFlow { viewCamera.eye() }.filterNotNull().first().forward
+        aimsSeen = aims
+        onSectionAimed(Vector3(-forward.x, -forward.y, -forward.z))
     }
     val navigationBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     // GLCanvas3D::_render_imgui_select_plate_toolbar(): the statistics of all
@@ -587,6 +671,29 @@ internal fun PreviewScreen(
                     // Preview::load_print_as_fff(): the shells, more see-through once the G-code shows.
                     shells = PlateShells(state.shells, if (view != null) SHELL_ALPHA_GCODE else SHELL_ALPHA),
                     toolMarker = view?.marker,
+                    // GLCanvas3D::CenterOfMass::render() of the preview while "Center of mass" is on: the G-code's
+                    // masses, of the finished print and of what is printed up to the slider's top layer.
+                    gcodeCenterOfMass = view?.takeIf { canvas.centerOfMass }?.let { toolpaths ->
+                        shown?.masses?.takeIf { it.isNotEmpty() }?.let { GcodeCenterOfMass(it, toolpaths.upperLayer, toolpaths.layerZs.size) }
+                    },
+                    centerOfMassDetails = { details, close -> CenterOfMassDetailsPanel(details, close) },
+                    // ORCA Tilt the marker to the layer normal of the designed belt view.
+                    toolMarkerAxis = shown?.belt?.takeIf { it.designedShown }?.nozzleAxis,
+                    // GCodeViewer::render_markers(): the secondary carriages of the plate's parallel mode, coloured by
+                    // filament in the Filament view (EViewType::ColorPrint) and by carriage elsewhere.
+                    imexMarkers = state.imexMarkerPlan?.let { plan ->
+                        ImexMarkers(
+                            plan = plan,
+                            colors = imexMarkerColors(
+                                plan,
+                                state.imexPhysicalExtruderMap,
+                                state.imexHeadFilamentMap,
+                                state.filamentColors,
+                                byFilament = view?.viewType == ToolpathsViewType.ColorPrint,
+                            ),
+                            toolheadBoxes = canvas.imexToolheadBoxes,
+                        )
+                    },
                     filamentColors = state.filamentColors.mapNotNull(::parseFilamentColor),
                     // The toolpaths stand where the current plate does (GCodeProcessor::set_xy_offset).
                     plateOrigins = state.plateOrigins,
@@ -595,6 +702,10 @@ internal fun PreviewScreen(
                     bedType = state.bedType,
                     followCurrentPlate = true,
                     plateNames = state.plateNames.map { it.ifEmpty { untitled } },
+                    plateImexModes = state.plateImexModes,
+                    // PartPlate::render_exclusion_volume_previews() of every plate, whole with
+                    // Plater::are_collision_volumes_shown(); the intersections are the 3D view's.
+                    exclusion = PlateExclusion(state.exclusionHeights, canvas.collisionVolumes, state.exclusionColors),
                     orbitSpeed = canvas.orbitSpeed,
                     freeCamera = canvas.freeCamera,
                     zoomToFingers = canvas.zoomToMouse,
@@ -606,12 +717,16 @@ internal fun PreviewScreen(
                         autoPerspective = canvas.autoPerspective,
                         axes = canvas.axes,
                         gridlines = canvas.gridlines,
-                        phong = canvas.realistic && canvas.phong,
-                        ssao = canvas.realistic && canvas.ssao,
+                        // GLCanvas3D::_is_realistic_view_enabled(): Preview needs its own opt-in.
+                        realistic = canvas.realistic && canvas.realisticPreview,
+                        phong = canvas.phong,
+                        shadows = canvas.shadows,
+                        ssao = canvas.ssao,
+                        gloss = canvas.realisticGloss,
                     ),
                     onPerspectiveChange = { onSetCanvas(AppConfigKeys.USE_PERSPECTIVE_CAMERA, it.toString()) },
                     camera = viewCamera,
-                    smoothNormals = canvas.realistic && canvas.smoothNormals,
+                    smoothNormals = canvas.smoothNormals,
                     onPress = shortcutCanvas::requestFocus,
                 )
                 // The 3D navigator and the canvas toolbar (View menu and zoom button) under it; the layer
@@ -632,6 +747,13 @@ internal fun PreviewScreen(
                         },
                         onZoom = viewCamera::zoomToFit,
                         preview = true,
+                        section = section,
+                        sectionActions = sectionActions,
+                        imex = state.imexPrinter,
+                        // Belt printers: the raw machine-frame G-code instead of the designed view.
+                        beltRawGcode = shown?.belt?.let { !beltShowDesigned },
+                        onToggleBeltRawGcode = toggleBeltRawGcode,
+                        xray = xray,
                     )
                 }
                 if (legendBeside) {
@@ -827,7 +949,7 @@ internal fun PreviewScreen(
                                 view = view,
                                 statistics = shown.statistics,
                                 imperial = canvas.imperialUnits,
-                                onViewTypeChange = shown::setViewType,
+                                onViewTypeChange = onViewTypeChange,
                                 onRoleVisibleChange = shown::setRoleVisible,
                                 onOptionVisibleChange = shown::setOptionVisible,
                                 expanded = legendExpanded,
@@ -917,7 +1039,7 @@ internal fun PreviewScreen(
                         view = view,
                         statistics = shown.statistics,
                         imperial = canvas.imperialUnits,
-                        onViewTypeChange = shown::setViewType,
+                        onViewTypeChange = onViewTypeChange,
                         onRoleVisibleChange = shown::setRoleVisible,
                         onOptionVisibleChange = shown::setOptionVisible,
                         gcodeWindow = canvas.gcodeWindow,

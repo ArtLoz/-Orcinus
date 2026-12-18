@@ -6,7 +6,7 @@ package app.orcinus.shadow.core.model
  * (get_brim_default_radius(), a diameter), and whether the object's brim type
  * is "painted", without which the ears take no effect.
  */
-data class BrimEarsSetup(val detectionRadiusMax: Double, val defaultHeadDiameter: Double, val painted: Boolean)
+data class BrimEarsSetup(val detectionRadiusMax: Double, val defaultHeadRadius: Double, val painted: Boolean)
 
 sealed interface BrimEarsOutcome {
     data class Success(val setup: BrimEarsSetup) : BrimEarsOutcome

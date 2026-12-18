@@ -123,14 +123,14 @@ fun SelectionMenuItems(
         action()
     }
     ClipboardItems(enabled = state.enabled, canPaste = state.canPaste, cut = run(actions.cut), copy = run(actions.copy), paste = run(actions.paste))
-    onClone?.let { OrcaMenuItem(text = orcaString("Clone selected"), enabled = state.enabled, onClick = run(it)) }
+    onClone?.let { OrcaMenuItem(text = orcaString("Clone Selected"), enabled = state.enabled, onClick = run(it)) }
     OrcaMenuSeparator()
     // append_menu_item_merge_to_multipart_object() only while it can merge.
     if (state.canAssemble) OrcaMenuItem(text = orcaString("Assemble"), enabled = state.enabled, onClick = run { actions.edit(ObjectEdit.ASSEMBLE) })
     OrcaMenuItem(text = orcaString("Center"), enabled = state.canCenter, onClick = run(actions.center))
     OrcaMenuItem(text = orcaString("Drop"), enabled = state.canDrop, onClick = run(actions.drop))
     // append_menu_item_fix_through_cgal(): FIX_THROUGH_CGAL_ALWAYS.
-    OrcaMenuItem(text = orcaString("Fix model"), enabled = state.enabled, onClick = run { actions.edit(ObjectEdit.FIX) })
+    OrcaMenuItem(text = orcaString("Fix Model"), enabled = state.enabled, onClick = run { actions.edit(ObjectEdit.FIX) })
     OrcaMenuItem(text = stringResource(R.string.object_menu_delete), enabled = state.enabled, onClick = run(actions.delete))
     OrcaMenuSeparator()
     OrcaMenuCheckItem(

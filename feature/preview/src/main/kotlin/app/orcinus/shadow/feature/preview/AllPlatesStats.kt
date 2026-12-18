@@ -221,7 +221,7 @@ internal fun AllPlatesStatsPanel(
                 }
             }
             Text(
-                orcaString("Total Estimation"),
+                orcaString("Total estimation"),
                 color = colors.onCanvasPanel,
                 style = OrcaTheme.typography.body14,
                 fontWeight = FontWeight.Bold,

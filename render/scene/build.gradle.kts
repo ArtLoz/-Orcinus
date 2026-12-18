@@ -9,7 +9,10 @@ plugins {
  * Packages OrcaSlicer's GLSL 1.40 shaders from the pinned submodule as OpenGL
  * ES 3.0 shaders. The two dialects differ only in the version line and in the
  * default precisions, which ES requires in fragment shaders, so the
- * shaders stay OrcaSlicer's own and follow upstream updates.
+ * shaders stay OrcaSlicer's own and follow upstream updates. The precisions
+ * are code, which an #extension directive must precede: those a shader opens
+ * with stay right after the version line. An extension ES lacks is enabled
+ * with a warning only, and the shader's #ifdef takes the path without it.
  */
 abstract class ConvertOrcaShaders : DefaultTask() {
     @get:InputFiles
@@ -27,21 +30,33 @@ abstract class ConvertOrcaShaders : DefaultTask() {
         shaders.files.sortedBy { it.name }.forEach { shader ->
             val source = shader.readText().replace("\r\n", "\n")
             check(source.startsWith(DESKTOP_VERSION)) { "${shader.name} does not start with $DESKTOP_VERSION" }
-            target.resolve(shader.name).writeText(ES_HEADER + source.removePrefix(DESKTOP_VERSION))
+            val lines = source.removePrefix(DESKTOP_VERSION).split("\n")
+            // The opening lines: blank ones, comments and preprocessor directives.
+            val opening = lines.takeWhile { line ->
+                val text = line.trim()
+                text.isEmpty() || text.startsWith("//") || text.startsWith("#")
+            }
+            val extensions = opening.filter { it.trim().startsWith("#extension") }
+            val body = lines.filterIndexed { index, line -> index >= opening.size || line !in extensions }
+            target.resolve(shader.name).writeText(
+                (listOf(ES_VERSION) + extensions + ES_PRECISIONS).joinToString("\n") + body.joinToString("\n"),
+            )
         }
     }
 
     private companion object {
         const val DESKTOP_VERSION = "#version 140"
+        const val ES_VERSION = "#version 300 es"
         // ES samples with lowp by default in fragment shaders; the outline of gouraud reads depths.
-        const val ES_HEADER = "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;"
+        val ES_PRECISIONS = listOf("precision highp float;", "precision highp int;", "precision highp sampler2D;")
     }
 }
 
 val orcaShaders = rootProject.layout.projectDirectory.dir("upstream/OrcaSlicer/resources/shaders/140")
 // Shaders the plate view and the G-code thumbnails use, named as in OrcaSlicer.
 val orcaShaderNames = listOf(
-    "flat", "flat_texture", "fxaa", "gouraud", "gouraud_light", "hotbed", "phong", "printbed", "ssao", "thumbnail", "variable_layer_height",
+    "flat", "flat_clip", "flat_texture", "fxaa", "gouraud", "gouraud_light", "hotbed", "phong", "printbed", "printbed_shadow", "ssao", "thumbnail",
+    "variable_layer_height", "xray", "texture_displacement_shaded", "texture_displacement_uvcheck",
 )
 
 val convertOrcaShaders = tasks.register<ConvertOrcaShaders>("convertOrcaShaders") {

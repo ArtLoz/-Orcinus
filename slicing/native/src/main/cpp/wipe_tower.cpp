@@ -319,7 +319,11 @@ PlateTower plate_tower(const Slic3r::Model& model, const Slic3r::DynamicPrintCon
     }();
     const bool need_tower = timelapse || config_bool(config, "enable_wrapping_detection");
     const std::size_t filament_count = engine().bundle->filament_presets.size();
+    // Belt printers replace the classic wipe tower with the auto-generated belt
+    // purge prism (a real model object), so never draw the tower widget.
+    const bool is_belt_printer = config_bool(config, "belt_printer");
     tower.shown = enabled
+        && !is_belt_printer
         && (need_tower || filament_count > 1)
         && !model.objects.empty()
         && (need_tower || tower.filaments.size() > 1);

@@ -25,16 +25,12 @@ import kotlin.math.sqrt
  * labels or clearance, and a camera of its own. [hidden] are the copies its
  * menu's "Hide" made faint (GLCanvas3D::set_selected_visible()).
  *
- * "Section View" (ModelObjectsClipper) clips the volumes at [sectionPosition],
- * 0 for none to 1, across their box along the plane's normal, which the
- * camera gave and [sectionResets] takes from it anew ("Reset direction");
- * [section] is the engine's mesh of the cut, drawn dark grey.
+ * Its canvas keeps a section view of its own (CanvasSectionView with
+ * assembly); [section] is the engine's mesh of its cut, drawn dark grey.
  */
 data class AssemblyView(
     val explosionRatio: Double = 1.0,
     val hidden: Set<PlateInstanceId> = emptySet(),
-    val sectionPosition: Double = 0.0,
-    val sectionResets: Int = 0,
     val section: ScenePath? = null,
     /** "Selection Mode: Part": a tap picks a volume, not its copy. */
     val partSelection: Boolean = false,

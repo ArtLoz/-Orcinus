@@ -31,11 +31,23 @@ class SliceActionUseCase(
     private val slicePlate: SlicePlateUseCase,
     private val sliceAllPlates: SliceAllPlatesUseCase,
     private val repository: PlateRepository,
+    /** The IDEX/IQEX parallel mode warnings both actions show first; null for none. */
+    private val imexWarnings: ImexSliceWarnings? = null,
+    private val applicationScope: CoroutineScope? = null,
 ) {
-    operator fun invoke() = when (repository.state.value.sliceMode) {
-        SliceMode.PLATE -> slicePlate()
-        SliceMode.ALL -> sliceAllPlates()
+    operator fun invoke() {
+        val all = repository.state.value.sliceMode == SliceMode.ALL
+        val warnings = imexWarnings
+        val scope = applicationScope
+        if (warnings == null || scope == null || !warnings.concerns(all)) {
+            slice(all)
+            return
+        }
+        // A No leaves the plates unsliced.
+        scope.launch { if (warnings.proceed(all)) slice(all) }
     }
+
+    private fun slice(all: Boolean) = if (all) sliceAllPlates() else slicePlate()
 }
 
 /**

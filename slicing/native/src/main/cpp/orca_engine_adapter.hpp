@@ -265,6 +265,15 @@ enum class VolumeType : std::int64_t {
     // SUPPORT_BLOCKER and SUPPORT_ENFORCER.
     support_blocker = 3,
     support_enforcer = 4,
+    // The Precise Seam modifiers (PRECISE_SEAM_CENTER to PRECISE_SEAM_NEUTRAL),
+    // which decide where the seam goes on the outer walls they intersect: the
+    // strong ones (centre, left, right), then the weak ones.
+    precise_seam_center = 5,
+    precise_seam_left = 6,
+    precise_seam_right = 7,
+    precise_seam_enforced = 8,
+    precise_seam_blocked = 9,
+    precise_seam_neutral = 10,
 };
 
 // ModelVolume::CutInfo: what a cut made of a volume — a connector of
@@ -327,6 +336,9 @@ struct ObjectPart {
     // create_mesh() of GUI_ObjectList.cpp names them; empty for a part read
     // from model_path.
     std::string shape;
+    // The dimensions of the generated shape in primitive_size_fields() order
+    // (PrimitiveSizeDialog); empty for its default size.
+    std::vector<double> size;
     // The mesh of a part a model file brought, in its own coordinates, as
     // import_model() wrote it; empty for a generated shape.
     std::string model_path;
@@ -463,6 +475,11 @@ struct CalibrationParams {
     std::string shaper_type;
     std::vector<double> accelerations;
     std::vector<double> speeds;
+    // The VFA tower's layer height, 0 for half the nozzle.
+    double vfa_layer_height{0.0};
+    // Whether the temperature and VFA towers scale to the nozzle; otherwise
+    // the 0.4 mm reference model prints as it is.
+    bool nozzle_based_resize{true};
 };
 
 SliceResult slice(
@@ -552,6 +569,37 @@ void set_translations(const std::string& po);
 // NaN when the presets cannot be selected.
 double overhang_normal_z(const ProfileSelection& profiles);
 
+// GLCanvas3D::CenterOfMass::model_markers(): what the canvas's center of mass
+// markers weigh, for every object in its own coordinates (the transformations
+// of its volumes applied, not of its copies), which the scene carries to every
+// copy by the copy's transformation as it stands, also while a finger drags it.
+// A solid is a MassProperties (TriangleMesh.hpp) weighed with its filament's
+// density (filament_density of the filament presets, DEFAULT_FILAMENT_DENSITY
+// for none): mass in mg, volume in mm³, the center, and the spread, the mean
+// over the mass of (x - center)(x - center)^T. An object of one model part and
+// no negative volume counts its part's mesh (its_mass_properties()); an
+// assembly, of several model parts or with negative volumes, its connected
+// bodies (solid_bodies() of ConnectedBodies.hpp, 500 slabs), each with the
+// outline seen from above as a convex hull and the height it spans, by which
+// SolidBody::bounding_box() boxes a body of a copy.
+struct ObjectMasses {
+    // False when the objects or the presets cannot be read.
+    bool read{false};
+    // Per object, in their order: whether it is an assembly, and its solid count.
+    std::vector<std::int32_t> assembly;
+    std::vector<std::int32_t> solid_counts;
+    // Per solid, one object's after another: mass, volume, center x, y, z and
+    // the spread row by row, 14 values each.
+    std::vector<double> solids;
+    // Per solid: its hull's point count (none for a part's mesh), its points
+    // x, y one after another, and z_min, z_max.
+    std::vector<std::int32_t> hull_counts;
+    std::vector<double> hulls;
+    std::vector<double> z_ranges;
+};
+
+ObjectMasses describe_object_masses(const std::vector<PlateObject>& objects, const ProfileSelection& profiles);
+
 // What a picture PartPlate::render_logo() lays on a Bambu Lab plate shows.
 enum class BedLogoKind : std::int32_t {
     // A part of the plate type's picture (PartPlateList::bed_texture_info).
@@ -612,6 +660,78 @@ struct PlateDescription {
     std::vector<std::string> logo_bed_types;
     std::vector<double> logo_rects;
     std::vector<std::string> logo_textures;
+    // PartPlate::calc_imex_zones() of an IDEX/IQEX printer (is_imex): for every
+    // mode a plate can be set to but Primary (imex_plate_mode_choices()), the
+    // zones compute_imex_zone_layout() lays on a plate in that mode, each
+    // clipped to the printable area and triangulated as init_model_from_poly()
+    // fills it: the mode's name, the zone's kind (ImexZoneKind), its corner
+    // count, and x, y of every corner. A plate draws the zones of the mode it
+    // prints in (PartPlate::get_effective_imex_mode()); none for another printer.
+    std::vector<std::string> imex_zone_modes;
+    std::vector<std::int32_t> imex_zone_kinds;
+    std::vector<std::int32_t> imex_zone_counts;
+    std::vector<float> imex_zone_triangles;
+    // imex_viz_theme (ImexVizTheme), whose colours render_imex_zones() draws them in.
+    std::int32_t imex_viz_theme{0};
+    // GCodeViewer::resolve_imex_marker_plan() of every mode a plate can be set
+    // to but Primary whose plan has a secondary carriage, on this printable
+    // area at its origin: the mode's name, the primary's physical head, the
+    // primary's box offsets and the box (pri_box_offset_x, pri_box_offset_y,
+    // box_wx, box_wy), and its carriage count. Every carriage
+    // (ImexMarkerPlan::Carriage) then has its physical head and mirror_x,
+    // mirror_y (1 or 0), x_term, y_term, box_offset_x, box_offset_y. The preview
+    // places a secondary marker at term - pos on a mirrored axis and pos + term
+    // on a tracked one; a mirrored term is for this plate at the origin, so
+    // twice another plate's origin is added to it there.
+    std::vector<std::string> imex_marker_modes;
+    std::vector<std::int32_t> imex_marker_primary_heads;
+    std::vector<float> imex_marker_boxes;
+    std::vector<std::int32_t> imex_marker_counts;
+    std::vector<std::int32_t> imex_marker_heads;
+    std::vector<float> imex_marker_carriages;
+    // PartPlate::calc_imex_ghosts() of every mode a plate can be set to but
+    // Primary: for each secondary head that gets a ghost, the mode's name, the
+    // physical head and imex_head_transform() of it (16 values, column-major)
+    // on this printable area at its origin. A copy's ghost stands at that
+    // transform times the copy's own (update_imex_ghost_transforms()), the
+    // transform moved to the plate the copy stands on.
+    std::vector<std::string> imex_ghost_modes;
+    std::vector<std::int32_t> imex_ghost_heads;
+    std::vector<double> imex_ghost_transforms;
+    // PartPlate::update_exclusion_volume_preview_models() of the printer's
+    // toolhead collision volumes (bed_exclude_volumes, extruder_bed_exclude_volumes)
+    // on a plate at the origin, one entry per collision region the preview
+    // draws (every extruder's but in the Shared mode, the first's alone): the
+    // extruder it belongs to; its z range, from 0 when it has none; and four
+    // corner counts with their corners (x, y) one after another in
+    // exclusion_volume_points: the footprint's outline (counter-clockwise),
+    // its triangles (the floor of a volume from the bed, the prism's cap),
+    // the 1.6 mm border ribbon of a volume above the bed, and the 0.55 mm
+    // border in its extruder's colour while the nozzles own their volumes
+    // (show_nozzle_ownership); none for a printer without collision volumes.
+    std::vector<std::int32_t> exclusion_volume_extruders;
+    std::vector<double> exclusion_volume_ranges;
+    std::vector<std::int32_t> exclusion_volume_counts;
+    std::vector<float> exclusion_volume_points;
+    // ... and the colour of every extruder's border, r, g, b, a each:
+    // preview_colors of the project's filament map, decoded, or the fallback.
+    std::vector<float> exclusion_extruder_colors;
+    // PartPlate::belt_open_y(): a belt printer with belt_printer_infinite_y, whose
+    // plates are open along Y for the containment tests (the drawn plate keeps its shape).
+    bool belt_open_y{false};
+    // Bed3D::render_gravity_arrow(): build_plate_tilt_up_direction(), the way the
+    // layers lean on a tilted plate, x, y, z; empty for a plate that is not tilted.
+    std::vector<double> gravity_up;
+};
+
+// What a zone of PartPlate::render_imex_zones() is: a secondary tool's copy
+// or mirror zone, a carriage collision strip inside the primary zone, or the
+// advisory band of imex_carriage_margin inside a strip.
+enum class ImexZoneKind : std::int32_t {
+    copy = 0,
+    mirror = 1,
+    collision = 2,
+    margin = 3,
 };
 
 PlateDescription describe_plate(const ProfileSelection& profiles, const std::string& output_dir);
@@ -870,16 +990,19 @@ struct PlateInspection {
 };
 
 // ObjectList::load_generic_subobject(): a shape added to the object as a part,
-// a negative volume, a modifier, or a support blocker or enforcer. The shape is
-// the size the desktop app gives it (5% of the largest side of the bed, a slab
-// from the object's bounding box), it is placed beside the object as the
-// desktop app places it, and its mesh is written to mesh_path for the 3D view.
+// a negative volume, a modifier, or a support blocker or enforcer. The shape
+// takes shape_size, its dimensions in primitive_size_fields() order as
+// PrimitiveSizeDialog asks for them, or else the size the desktop app gives it
+// (a tenth of the largest side of the bed, a slab from the object's bounding
+// box); it is placed beside the object as the desktop app places it, and its
+// mesh is written to mesh_path for the 3D view.
 ModelInspection add_object_part(
     const PlateObject& object,
     const std::string& shape,
     VolumeType type,
     const ProfileSelection& profiles,
-    const std::string& mesh_path
+    const std::string& mesh_path,
+    const std::vector<double>& shape_size = {}
 );
 
 // Commits a manipulation of the objects of plate as the desktop app's job does.
@@ -973,7 +1096,7 @@ struct ValidationMessage {
 
 // Plater::priv::update_background_process(): after every change the desktop
 // app applies the plate to its print and validates it. The error blocks
-// slicing and shows with the warning as notifications; while it does, the
+// slicing and shows with the warnings as notifications; while it does, the
 // sequential printing's clearance outlines (and the height limits of the
 // copies printed before the last) show on the plate. Validation also numbers
 // the copies in their print order (ModelInstance::arrange_order), which the
@@ -983,7 +1106,8 @@ struct PlateValidation {
     // False when the plate cannot be read.
     bool read{false};
     ValidationMessage error;
-    ValidationMessage warning;
+    // process_validation_warnings(): every warning, none empty.
+    std::vector<ValidationMessage> warnings;
     // The outlines, each its point count, then x and y of every point in mm.
     std::vector<std::int32_t> clearance_counts;
     std::vector<double> clearance;
@@ -1014,6 +1138,30 @@ struct PlateValidation {
     std::vector<std::int32_t> copy_hull_counts;
     std::vector<double> copy_hulls;
     std::vector<double> copy_tops;
+    // PartPlate::has_imex_multimaterial_conflict(): the plate prints in a
+    // parallel IDEX/IQEX mode with filaments Print::validate() refuses there,
+    // which the warning badge on the plate's mode icon shows.
+    bool imex_conflict{false};
+    // PartPlate::max_broad_phase_intersecting_object_height() of every plate,
+    // by its index: the top of the tallest printable copy on it whose outline
+    // meets a footprint of the bed's excluded regions, up to which the
+    // preview's prisms of its collision volumes rise (0 for none).
+    std::vector<double> exclusion_heights;
+    // PartPlate::m_exclusion_volume_intersection_triangles of every plate:
+    // the parts of the copies inside an excluded region that applies to them
+    // (ModelInstance::intersects_bed_exclude_region()), as triangles, x, y and
+    // z of every corner in the scene's coordinates.
+    std::vector<float> exclusion_intersections;
+    // GLVolumeCollection::check_outside_state() on a printer with one
+    // extruder: the copies of the current plate inside the build volume that
+    // meet a collision volume, which turns them Colliding as a copy across the
+    // plate's boundary is; their object's index and the copy's.
+    std::vector<std::int32_t> exclusion_colliding_objects;
+    std::vector<std::int32_t> exclusion_colliding_instances;
+    // The colour of every extruder's collision volume border on the current
+    // plate (PartPlate::update_exclusion_volume_preview_models()'s
+    // preview_colors of its filament map), r, g, b, a each.
+    std::vector<float> exclusion_extruder_colors;
 };
 
 // What a warning of the plate's filaments is about: EWarning::MixUsePLAAndPETG,
@@ -1029,6 +1177,19 @@ PlateValidation validate_plate(
     const std::vector<PlateObject>& plate,
     const ProfileSelection& profiles,
     const ModelSettings& plate_settings
+);
+
+// Plater.cpp's collect_imex_warnings() for the plates at [plates], by index
+// among the plate_settings.size() plates of the project, whose objects stand
+// in [objects]: before the slice button slices (on_action_slice_plate,
+// on_action_slice_all), a plate in a parallel IDEX/IQEX mode warns of the
+// bed temperatures and filament types of its tools that do not go together.
+// One list per plate asked for, translated; empty for none.
+std::vector<std::vector<std::string>> imex_pre_slice_warnings(
+    const std::vector<PlateObject>& objects,
+    const ProfileSelection& profiles,
+    const std::vector<ModelSettings>& plate_settings,
+    const std::vector<int>& plates
 );
 
 // The flushing volumes of the plate (WipingDialog): how much filament is
@@ -1120,6 +1281,10 @@ enum class PaintKind : std::int64_t {
     color = 2,
     // GLGizmoFuzzySkin: fuzzy_skin_facets, where the walls get fuzzy skin.
     fuzzy_skin = 3,
+    // GLGizmoTextureDisplacement: texture_displacement_facet(slot), where a
+    // texture layer displaces the surface; PaintPlacement::texture_slot says
+    // which layer's.
+    texture_displacement = 4,
 };
 
 // Which tool the finger paints with (GLGizmoPainterBase's ToolType and CursorType).
@@ -1216,6 +1381,9 @@ struct PaintPlacement {
     int instance{0};
     bool assembly_view{false};
     double explosion_ratio{1.0};
+    // The texture displacement layer whose paint mask PaintKind::texture_displacement
+    // paints (TextureDisplacementLayer::slot), 0 to TEXTURE_DISPLACEMENT_MAX_LAYERS - 1.
+    int texture_slot{0};
 };
 
 // Opens a painting session of a kind for the object, which paints every model
@@ -1297,6 +1465,16 @@ PaintingState renumber_painted_filaments(
     const std::string& output_prefix
 );
 
+// Sidebar::add_custom_filament() with mixed filaments: a physical filament goes
+// in before them, and the paint of the filaments from first_filament (from 1)
+// on moves up one, as their slots do (TriangleSelector::shift_states_above()).
+PaintingState shift_painted_filaments(
+    const PlateObject& object,
+    int first_filament,
+    const ProfileSelection& profiles,
+    const std::string& output_prefix
+);
+
 // What the desktop app's settings tabs edit (Preset::Type): the presets, and
 // the settings an object or the plate overrides them with.
 enum class PresetKind : std::int64_t {
@@ -1363,6 +1541,107 @@ struct PresetChange {
     std::vector<UiText> new_value;
 };
 
+// A point of a mixed filament's gradient curve (GradientAnchor of
+// FilamentMixer.hpp): x the height from 0 to 1, y the first component's share,
+// between 0.1 and 0.9, and the tangents a user bent it to, NaN for the ones the
+// curve derives.
+struct GradientPoint {
+    double x{0.0};
+    double y{0.0};
+    double m_in{std::numeric_limits<double>::quiet_NaN()};
+    double m_out{std::numeric_limits<double>::quiet_NaN()};
+};
+
+// MixedFilamentResult of the desktop's MixedFilamentDialog: two or three
+// physical filaments printed in alternating sublayers.
+struct MixedFilament {
+    // The physical filaments, numbered from 1; 0 for a component not chosen.
+    std::vector<int> components;
+    // The share of each, in percent, summing to 100.
+    std::vector<int> ratios;
+    // A blend that changes with the height (two components only).
+    bool gradient{false};
+    // 0: from the first component's 90 % at the bottom to 10 % at the top; 1: the other way.
+    int gradient_direction{0};
+    // The gradient runs over each part's own height rather than the plate's.
+    bool per_part_gradient{false};
+    // The custom curve of the first component's share over the height; empty for
+    // the straight line gradient_direction gives.
+    std::vector<GradientPoint> gradient_curve;
+};
+
+// A mixed filament of the plate, as Sidebar::update_mixed_filament_list() shows it.
+struct MixedFilamentSlot {
+    // The slot among all filaments, from 0; mixed slots follow the physical ones.
+    std::size_t slot{0};
+    MixedFilament mix;
+    // check_mixed_filament_integrity() or check_mixed_filament_type_consistency()
+    // found a component deleted or of another type than the others.
+    bool broken{false};
+    // mixed_gradient_ramp(): the colours of a gradient from the bottom up; empty
+    // when the slot prints one blend.
+    std::vector<std::string> ramp;
+};
+
+// A blend the dialog's "Mixing Recommendations" offer
+// (MixedFilamentDialog::rebuild_recommendation_items()).
+struct MixedFilamentRecommendation {
+    std::vector<int> components;
+    std::vector<int> ratios;
+    std::string color;
+    // The tooltip: the components' names joined by " + ".
+    std::string names;
+};
+
+// What MixedFilamentDialog shows for a mix as it is edited.
+struct MixedFilamentPreview {
+    SceneStatus status{SceneStatus::engine_not_ready};
+    std::string message;
+    // The blended colour, "#RRGGBB", and for a gradient of two components its
+    // ramp from the bottom up (the "Effect Preview").
+    std::string color;
+    std::vector<std::string> ramp;
+    // update_ok_button_state(): OK waits for every component to be chosen, and
+    // for them all to be of one type. With several types, the components by
+    // type, which the warning lists as "Slot 1, 2 (PLA); Slot 3 (PETG)".
+    bool has_unselected{false};
+    std::vector<std::string> mismatched_types;
+    std::vector<std::vector<int>> mismatched_slots;
+    std::vector<MixedFilamentRecommendation> recommendations;
+};
+
+// An ExtruderGroup of the sidebar's printer section (Plater.cpp), as
+// Sidebar::update_presets() fills it for the selected printer: the left and
+// right cards of a Bambu Lab printer with two extruders, or the card of
+// another printer, which reads its nozzle out and chooses its flow.
+struct ExtruderCard {
+    // The extruder its combo boxes edit; -1 for the card of a printer that is
+    // not a dual one (single_extruder), whose flow is extruder 0's
+    // (TabPrinter::set_extruder_volume_type()).
+    int extruder{-1};
+    // Its title, an msgid: DevPrinterConfigUtil::get_toolhead_display_name()
+    // of the printer type for a dual card ("Left Nozzle", "Main Nozzle"),
+    // "Nozzle" for the other one.
+    std::string title;
+    // combo_diameter, which only the dual cards show: the printer variants of
+    // the printer model with the extruder's own nozzle, and the one it selects
+    // (update_extruder_diameter); empty for the other card.
+    std::vector<std::string> diameters;
+    std::string diameter;
+    // combo_flow (update_extruder_variant): the nozzle volume types the
+    // extruder offers, NozzleVolumeType values with their labels (msgids), the
+    // one project_config's nozzle_volume_type selects, and whether the card
+    // shows the combo (the printer has flow variants).
+    std::vector<int> flow_types;
+    std::vector<std::string> flow_labels;
+    int flow_type{-1};
+    bool flow_shown{false};
+    // AMSCountPopupWindow::UpdateAMSCount(): the AMS of four slots and of one
+    // slot set for a dual card's extruder (PresetBundle::extruder_ams_counts).
+    int ams4{0};
+    int ams1{0};
+};
+
 struct PresetState {
     SceneStatus status{SceneStatus::engine_not_ready};
     std::string message;
@@ -1373,6 +1652,13 @@ struct PresetState {
     ProfileSelection selection;
     // project_config's filament_colour: the colour of every filament, "#RRGGBB".
     std::vector<std::string> filament_colors;
+    // project_config's filament_multi_colour and filament_colour_type as they
+    // are: the colours of every filament, space separated, and whether they
+    // fade ("0") or stand apart, which the sidebar's swatches draw
+    // (get_extruder_color_icons()) and its colour picker opens with
+    // (filament_color_picker_value() of PresetComboBoxes.cpp).
+    std::vector<std::string> filament_multi_colors;
+    std::vector<std::string> filament_colour_types;
     // filament_type of every filament's preset ("PLA", "PETG" ...), which the
     // send dialog of a printer with material boxes matches its slots by.
     std::vector<std::string> filament_types;
@@ -1380,6 +1666,10 @@ struct PresetState {
     // filament's preset ("Sup.PLA" for a support PLA), which the assembly
     // view's filament buttons show.
     std::vector<std::string> filament_display_types;
+    // PresetBundle::num_physical_filaments(): the slots of real filaments,
+    // which come first; the mixed filaments after them (filament_is_mixed).
+    std::size_t physical_filaments{0};
+    std::vector<MixedFilamentSlot> mixed_filaments;
     // PlaterPresetComboBox::update() for printers and the first filament.
     std::vector<PresetItem> printers;
     std::vector<PresetItem> filaments;
@@ -1405,9 +1695,11 @@ struct PresetState {
     // Transfer button, which a printer and a filament of another type lack).
     bool can_transfer{false};
     // The changes are a dependent preset's, which a printer of other extruder
-    // variants does not take whole: its Transfer warns "Use Modified Value"
-    // and leaves the values of the extruder variants behind.
-    bool transfer_drops_variants{false};
+    // variants does not take whole: the ids of the changes its Transfer leaves
+    // behind, the values of the extruder variants. It warns "Use Modified
+    // Value" when one of them is ticked (Tab::may_discard_current_dirty_preset()
+    // with no_transfer_variant).
+    std::vector<std::string> transfer_dropped;
     // The dialog's Cancel goes on with the selection, as the changed preset
     // depends on the selected one and suits the new one; it keeps its changes.
     bool cancel_selects{false};
@@ -1456,10 +1748,41 @@ struct PresetState {
     int extruder_count{1};
     // pellet_modded_printer: the sidebar's filament section is titled "Pellets".
     bool pellet_printer{false};
+    // An IDEX/IQEX printer (is_imex): the modes a plate can be set to, in the
+    // order the plate's mode icon cycles them (imex_plate_mode_choices(),
+    // Primary first), and the icon each shows (ImexModeKind of IMEXHelpers.hpp,
+    // PartPlate::render()'s PLATE_IMEX_MODE_ID icon); empty for another printer.
+    std::vector<std::string> imex_modes;
+    std::vector<std::int32_t> imex_mode_kinds;
+    // imex_parallel_mode of the edited process preset, which a plate on Primary
+    // prints in (PartPlate::get_effective_imex_mode()).
+    std::string imex_process_mode;
+    // An IDEX/IQEX printer's effective_physical_extruder_map(PresetBundle): the
+    // physical head of every nozzle slot, which the ghosts and the preview's
+    // carriages resolve a head's filament with (resolve_filament_for_head())
+    // and the ghost's filament picker lists the slots of a head from; empty
+    // for another printer.
+    std::vector<std::int32_t> imex_physical_extruder_map;
+    // Sidebar::priv::layout_printer() and Sidebar::update_presets(): the left
+    // and right cards of a Bambu Lab printer with two extruders (extruder 0
+    // left), or the one card of another printer when it has flow variants;
+    // none otherwise.
+    std::vector<ExtruderCard> extruder_cards;
 };
 
 // The preset combo boxes for the selection the app configuration remembers.
 PresetState describe_presets();
+
+// combo_flow of an extruder card (ExtruderGroup::create_nozzle_row()): the
+// extruder, -1 for the card of a printer that is not a dual one, takes the
+// nozzle volume type (NozzleVolumeType), which the app configuration
+// remembers for the printer (TabPrinter::set_extruder_volume_type()).
+PresetState select_nozzle_volume_type(int extruder, int volume_type);
+
+// AMSCountPopupWindow::SetAMSCount(): the AMS of four slots and of one slot
+// installed on the extruder of a dual card, which the filament grouping plans
+// with (PresetBundle::extruder_ams_counts).
+PresetState set_extruder_ams_count(int extruder, int ams4, int ams1);
 
 // Plater::priv::on_select_bed_type(): the project prints on the plate type of
 // value, one of curr_bed_type's, which the app configuration remembers for the
@@ -1490,6 +1813,12 @@ enum class PresetChoice : std::int64_t {
     // PlaterPresetComboBox::switch_to_tab()): the filament tab selects the
     // slot's preset and edits that slot (Sidebar's editing_filament).
     edit_filament = 6,
+    // The diameters the left and right cards of a Bambu Lab printer with two
+    // extruders show, separated by commas (Sidebar::priv::switch_diameter(false)):
+    // equal ones select the printer of that variant, as nozzle_diameter does;
+    // different ones go into the edited printer's nozzle_diameter, which the
+    // preset then has as an unsaved change.
+    extruder_diameters = 7,
 };
 
 // What happens to the unsaved changes of the edited preset when another one is
@@ -1506,6 +1835,19 @@ enum class PresetChangeAction : std::int64_t {
     cancel = 3,
 };
 
+// An answer of UnsavedChangesDialog: its button, and the changes whose box
+// was left unticked (UnsavedChangesDialog::m_option_checks), by the ids of
+// PresetChange. A Transfer moves only the ticked ones
+// (get_selected_options()); none unticked moves every change.
+struct PresetChangeAnswer {
+    PresetChangeAction action{PresetChangeAction::ask};
+    std::vector<std::string> unselected;
+};
+
+// The changes UnsavedChangesDialog of a project left unticked, by the kind of
+// their preset (get_unselected_options(type)).
+using UnselectedOptions = std::map<PresetKind, std::vector<std::string>>;
+
 // Selects a preset as the desktop app's sidebar does and remembers the
 // selection in the app configuration (PresetBundle::export_selections).
 // Tab::select_preset() asks about the unsaved changes of the edited preset,
@@ -1513,6 +1855,8 @@ enum class PresetChangeAction : std::int64_t {
 // the user answered so far, in that order. The changes are kept, moved, or
 // lost once every question is answered; saving them is a request of the
 // settings tab, after which the preset is not asked about any more.
+PresetState select_preset(PresetChoice choice, const std::string& value, const std::vector<PresetChangeAnswer>& answers);
+// The answers with every change ticked.
 PresetState select_preset(PresetChoice choice, const std::string& value, const std::vector<PresetChangeAction>& answers);
 // The selection with the answer to its first question, or none.
 PresetState select_preset(PresetChoice choice, const std::string& value, PresetChangeAction action = PresetChangeAction::ask);
@@ -1547,22 +1891,175 @@ DirtyPresets dirty_presets();
 PresetState discard_preset_changes();
 
 // Plater::priv::reset() for a new project: the presets the project before
-// brought go (PresetBundle::reset_project_embedded_presets).
-PresetState reset_project_presets();
+// brought go (PresetBundle::reset_project_embedded_presets). With kept, the
+// Transfer of GUI_App::check_and_keep_current_preset_changes(): every preset
+// with unsaved changes first keeps those whose box was ticked
+// (Tab::cache_config_diff(get_selected_options(type))), all but kept's, and
+// the presets left selected take them (apply_keeped_preset_modifications()).
+PresetState reset_project_presets(const UnselectedOptions* kept = nullptr);
 
 // GUI_App::update_saved_preset_from_current_preset(), when a project is saved
 // or a new one starts: the edited presets are what the project has.
 void update_saved_presets();
 
+// A colour of Bambu Lab's filament catalogue, filaments_color_codes.json
+// (FilamentColorCode of EncodedFilament.hpp).
+struct FilamentColorCode {
+    // fila_color_code, e.g. "10300".
+    std::string code;
+    // FilamentColor::m_colors as "#RRGGBBAA", in the order its set keeps them
+    // (by hue, saturation, value and alpha).
+    std::vector<std::string> colors;
+    // FilamentColor::ColorType: 0 one colour, 1 several, 2 a gradient.
+    int type{0};
+    // fila_color_name: each language code ("en", "de", ...) beside the name in it.
+    std::vector<std::string> name_languages;
+    std::vector<std::string> names;
+};
+
+// What PlaterPresetComboBox's clr_picker hands FilamentPickerDialog for the
+// filament of a sidebar slot.
+struct FilamentColorCodes {
+    SceneStatus status{SceneStatus::engine_not_ready};
+    std::string message;
+    // fila_type: the combo box's value without the modified mark.
+    std::string filament_type;
+    // is_official: it starts with "Bambu", and the dialog is offered.
+    bool official{false};
+    // get_cur_color_info(): the slot's colours, as FilamentColorCode::colors, and type.
+    std::vector<std::string> current_colors;
+    int current_type{0};
+    // FilamentColorCodes::GetFilamentColor2CodeMap() of the preset's filament
+    // id (FilamentColorCodeQuery::GetFilaInfoMap()), in the map's order; none
+    // when the catalogue has no colours for it (IsDataLoaded() is false).
+    std::vector<FilamentColorCode> codes;
+    // GetColorCode() of the slot's colours: their entry of codes, or -1.
+    std::int64_t current_code{-1};
+};
+
+// The colours FilamentPickerDialog offers for the filament at filament_index.
+FilamentColorCodes filament_color_codes(std::int64_t filament_index);
+
 // Sidebar::add_custom_filament(): another filament joins the plate, up to
 // MAXIMUM_EXTRUDER_NUMBER, with color ("#RRGGBB"), or without one the next
 // colour of OrcaSlicer's palette (Plater::get_next_color_for_filament()),
 // which goes round over the app's run.
-PresetState add_filament(const std::string& color = {});
+PresetState add_filament(const std::string& color = {}, const std::string& preset_name = {});
 
 // Sidebar::delete_filament(): the filament at index leaves the plate; the first
-// one cannot, as the desktop app keeps at least one.
+// one cannot, as the desktop app keeps at least one. A mixed filament leaves the
+// same way, and the mixes lose a physical filament that leaves.
 PresetState remove_filament(std::int64_t index);
+
+// Sidebar::add_mixed_filament() after the dialog's OK: the mix joins the plate as
+// the last slot, coloured with its blend; at least two physical filaments.
+PresetState add_mixed_filament(const MixedFilament& mix);
+
+// Sidebar::edit_mixed_filament() after the dialog's OK: the mixed slot takes the
+// mix and its blend.
+PresetState edit_mixed_filament(std::int64_t slot, const MixedFilament& mix);
+
+// The dialog's preview, OK state and recommendations for the mix.
+MixedFilamentPreview preview_mixed_filament(const MixedFilament& mix);
+
+// DecomposeMode of OrcaSlicer 2.5's ColorDecomposeDialog
+// (ColorDecomposeRecipeMode): a mix of the project's own filaments, or of the
+// standard CMYW or RYBW base colours.
+enum class ColorDecomposeMode : std::int64_t {
+    material_list = 0,
+    cmyw = 1,
+    rybw = 2,
+};
+
+// DecomposeBaseColor
+enum class DecomposeBaseColor : std::int64_t {
+    none = 0,
+    cyan = 1,
+    magenta = 2,
+    yellow = 3,
+    white = 4,
+    red = 5,
+    green = 6,
+    blue = 7,
+};
+
+// DecomposeComponent: its colour ("#RRGGBB"), its share in percent, the
+// physical filament it is (numbered from 1 among the physical filaments, -1
+// for a standard base colour) and that base colour.
+struct DecomposeComponent {
+    std::string color;
+    int ratio{50};
+    int filament{-1};
+    DecomposeBaseColor base{DecomposeBaseColor::none};
+};
+
+// DecomposeMissingComponent: a standard base colour the project has no
+// filament of, which Sidebar::decompose_filament_color() adds as a physical
+// filament: the component it becomes, its official colour, the preset it takes
+// (find_decompose_standard_preset_name(), empty for the default one), and the
+// colour and basic type ("PLA Basic") the question names it by.
+struct DecomposeMissingComponent {
+    std::size_t component{0};
+    std::string color;
+    std::string preset;
+    DecomposeBaseColor base{DecomposeBaseColor::none};
+    std::string basic_type;
+};
+
+// ColorDecomposeResult of a mode, and what the sidebar's OK makes of it:
+// new_physical is count_decompose_new_physical_filaments(), the filament limit
+// warning's count; mixable says whether prepare_decompose_mixed_result() makes
+// a mix of it, whose components are numbered from 1 among all filaments, 0 for
+// each one of missing.
+struct ColorDecomposeResult {
+    ColorDecomposeMode mode{ColorDecomposeMode::material_list};
+    std::string matched_color;
+    std::vector<DecomposeComponent> components;
+    std::size_t new_physical{0};
+    bool mixable{false};
+    MixedFilament mix;
+    std::vector<DecomposeMissingComponent> missing;
+};
+
+// What ColorDecomposeDialog shows for a target colour: the physical filaments
+// (Sidebar::collect_physical_filament_info()) with the types the dialog goes
+// by (filament_type_for_color_decompose()) and whether their preset is an
+// official Bambu Lab basic one; the source filament among them, -1 for none;
+// the number of filaments of the plate; the preferred type the results were
+// computed for; and the result of each mode (compute_decomposition()), in
+// ColorDecomposeMode's order.
+struct ColorDecomposition {
+    SceneStatus status{SceneStatus::engine_not_ready};
+    std::string message;
+    std::string target;
+    std::vector<std::string> colors;
+    std::vector<std::string> names;
+    std::vector<std::string> types;
+    std::vector<bool> official;
+    int source{-1};
+    std::size_t filament_count{0};
+    std::string preferred_type;
+    std::vector<ColorDecomposeResult> results;
+};
+
+// ColorDecomposeDialog of the filament at slot (Sidebar::decompose_filament_color()),
+// or of target with no source filament (slot -1, TextureImportDialog's
+// "Decompose Color"); target, when given, stands for the slot's colour. An
+// empty preferred_type is the one the dialog opens with.
+ColorDecomposition decompose_color(std::int64_t slot, const std::string& target, const std::string& preferred_type);
+
+// lookup_standard_recipe() of a colour for "PLA Basic", which
+// TextureImportDialog::apply_auto_standard_mix() makes a mix of: the colour the
+// recipe gives, and its base colours with their shares; invalid without one.
+struct StandardRecipe {
+    bool valid{false};
+    std::string matched_color;
+    std::vector<std::string> colors;
+    std::vector<int> ratios;
+};
+
+// The recipe of each of colors in mode (cmyw or rybw).
+std::vector<StandardRecipe> standard_recipes(const std::vector<std::string>& colors, ColorDecomposeMode mode);
 
 // The preset of the filament at index (PlaterPresetComboBox of that slot,
 // Plater::priv::on_select_preset()): the slot takes the preset's colour
@@ -1571,8 +2068,11 @@ PresetState remove_filament(std::int64_t index);
 // unsaved changes.
 PresetState select_filament(std::int64_t index, const std::string& name, PresetChangeAction action = PresetChangeAction::ask);
 
-// The colour the sidebar shows for a filament (project_config's filament_colour).
-PresetState set_filament_color(std::int64_t index, const std::string& color);
+// PlaterPresetComboBox::sync_colour_config() after the colour picker's OK: the
+// filament's colours ("#RRGGBB", or "#RRGGBBAA" with transparency) as
+// filament_multi_colour keeps them, the first one as its filament_colour, and
+// whether they fade (filament_colour_type "0") or stand apart ("1").
+PresetState set_filament_color(std::int64_t index, const std::vector<std::string>& colors, bool gradient);
 
 // ParamsDialog closing (Sidebar::finish_param_edit()): the filament tab edits
 // no slot any more.
@@ -1640,7 +2140,9 @@ SetupFilaments describe_setup_filaments(const std::vector<std::string>& models);
 // installs the printer models (model ids), each with all its nozzle diameters,
 // and the filaments in place of the installed ones, selects the first printer
 // the wizard added (PresetBundle::apply_vendor_config), and saves the configuration.
-PresetState apply_setup(const std::vector<std::string>& models, const std::vector<std::string>& filaments, bool keep_changes = false);
+// With keep_changes, the changes unselected left unticked stay behind.
+PresetState apply_setup(const std::vector<std::string>& models, const std::vector<std::string>& filaments, bool keep_changes = false,
+                        const UnselectedOptions& unselected = {});
 
 // GuideFrame::apply_config()'s check_unsaved_preset_changes: the wizard
 // installs other printers or filaments than the app configuration has, after
@@ -1812,6 +2314,13 @@ enum class SettingWidget : std::int64_t {
     compatible_prints = 3,
     // RammingDialog for filament_ramming_parameters.
     ramming = 4,
+    // TabPrinter's "Pre-slice warnings" check box: the app configuration's
+    // imex_pre_slice_warnings, which a setting of no preset keeps.
+    imex_pre_slice_warnings = 5,
+    // TabPrinter's "Modes" line (IMEXModesCtrl): the table of IDEX/IQEX modes,
+    // its rows the values of imex_mode_names, imex_mode_active_tools and
+    // imex_mode_gcodes, the line's options; set_imex_modes() writes them.
+    imex_modes = 6,
 };
 
 // An option a line of a settings tab shows (Option of OptionsGroup.hpp).
@@ -1921,6 +2430,9 @@ struct SettingState {
     bool enabled{true};
     // toggle_line
     bool visible{true};
+    // Why the field is disabled or its line hidden, as the tooltip tells
+    // (OptionStateRegistry); empty msgid when the tab gave no reason.
+    UiText disabled_reason;
     // The tab sets the entries of the combo box (TabPrint::toggle_options, the
     // filament lists): their values and labels, which replace the definition's.
     bool has_choices{false};
@@ -1937,8 +2449,14 @@ struct SettingState {
     // Whether that check box can be used at all.
     bool override_enabled{true};
     // The names a setting of several values holds: the presets of
-    // compatible_printers and compatible_prints, which their widget edits.
+    // compatible_printers and compatible_prints, which their widget edits, and
+    // the rows of the IDEX/IQEX modes table (imex_mode_names,
+    // imex_mode_active_tools, imex_mode_gcodes).
     std::vector<std::string> list_values;
+    // Those of the modes table in the selected preset as it was saved
+    // (m_presets->get_selected_preset().config), which IMEXModesCtrl's reset of
+    // a row goes back to (set_parent_config_lookup()).
+    std::vector<std::string> saved_list_values;
 };
 
 // The edited preset of a kind as its settings tab shows it.
@@ -1972,6 +2490,9 @@ struct PresetSettings {
     // with more than one variant (m_variant_combo->Enable(options.size() > 1)).
     std::vector<std::string> variants;
     int variant{0};
+    // Tab::m_extruder_sync, the copy button beside the switch, which shows with
+    // it: whether it is enabled (Tab::extruder_sync_enabled()).
+    bool extruder_sync{false};
     std::vector<SettingState> settings;
     // The name SavePresetDialog suggests: the preset's name, followed by " - "
     // and the translation of "Copy" (context "PresetName") when copy_suffix is set.
@@ -2000,32 +2521,500 @@ using DialogAnswers = std::vector<std::pair<std::string, bool>>;
 // and whether its compounds and compsolids split into objects; chosen is false
 // until the dialog was answered. The dialog's OK writes them into the app
 // configuration itself (through set_app_config_value()).
-// ObjColorDialog's answer for an OBJ file with colours: its OK gives the
-// filament (1-based, as the dialog's combo boxes number them) of every colour
-// of the last clustering it showed (m_cluster_map_filaments); its Cancel none.
-struct ObjColorChoice {
-    bool chosen{false};
+// GLGizmoTextureDisplacement's settings of one texture layer
+// (TextureDisplacementLayer): the slot whose paint mask it displaces (the
+// stack folds the layers in slot order), its name, and how its height map is
+// mapped and how far it moves the surface. projection, tile_method and blend
+// are TextureProjectionMethod, TextureTileMethod and TextureBlendMode.
+struct TextureLayerSettings {
+    int slot{-1};
+    std::string name;
+    double depth{0.4};
+    double tile_size{12.5};
+    double rotation{0.0};
+    double midlevel{0.0};
+    double smoothing{0.0};
+    bool edge_fade{false};
+    double edge_fade_amount{0.5};
+    bool invert{false};
+    bool tile{true};
+    int tile_method{0};
+    int projection{0};
+    int blend{0};
+    // view_project_projective: placed by the projection frame; set false it
+    // goes back to the axes (the frame's "Clear").
+    bool view_projective{false};
+    // color_enabled: the layer prints the painted area in its image's colours
+    // ("Colors").
+    bool color{false};
+    // offset: where the texture lies, in uv, as "Adjust placement" drags it.
+    double offset_u{0.0};
+    double offset_v{0.0};
+};
+
+// TextureDisplacementOptions of the stack, as the panel shows and edits
+// them: Pro mode's "Result" (displace_border, the smoothing and its strength,
+// passes and outer ring), which pipeline bakes (pipeline_v2), and where the
+// panel was left (panel_mode 0 Standard or 1 Pro, active_slot).
+struct TextureStackOptions {
+    bool displace_border{true};
+    bool smooth_enabled{false};
+    double smooth_strength{0.3};
+    int smooth_iterations{2};
+    bool smooth_skip_border{true};
+    bool pipeline_v2{true};
+    int panel_mode{0};
+    int active_slot{0};
+    // The colours of the colouring layers: "Mix filaments" (color_mix_enabled),
+    // "Mixed colors" (color_mix_count) and "Denoise" (color_despeckle).
+    bool color_mix{true};
+    int color_mix_count{8};
+    int color_despeckle{2};
+};
+
+// A texture layer as the tool shows it: its settings, its height map written
+// as a PNG file, whether some model part is painted with it, and whether its
+// image has colours (height_texture_has_color()).
+struct TextureLayerState {
+    TextureLayerSettings settings;
+    std::string image;
+    bool painted{false};
+    bool has_color{false};
+    // "Adjust placement"'s anchor in the first model part's own coordinates
+    // (update_adjust_anchor()): the plane a drag is measured against
+    // (adjust_plane_point()), the patch's u and v axes (adjust_tangent_basis())
+    // and its normal, three values each; empty when nothing is painted.
+    std::vector<double> anchor;
+    // layer_texture_aspect(): the image's width over its height.
+    double aspect{1.0};
+};
+
+// The texture displacement of an object (GLGizmoTextureDisplacement): the
+// layer stack of its first model part, in slot order; the default pipeline's
+// resolution (v2_refine_mm, 0 for automatic) and triangle budget
+// (v2_max_triangles_k, -1 for automatic) with what recommend_v2_resolution()
+// suggests; and the triangles of the painted parts (or of every part while
+// nothing is painted). After an edit, facets and part_facets are the painted
+// files of the object's own mesh and of each part, as PaintingState's.
+// options are the stack's own; mean_edge_mm is the mean edge length of the
+// first model part's mesh, which Pro mode's Remesh and Subdivide start from;
+// painted_area_mm2 is painted_area_mm2() of that part, the area its
+// refinement covers; has_model_uv tells whether it carries a UV channel of
+// its own (Model UV). notices are what the edit told (show_error()).
+struct TextureDisplacementState {
+    SceneStatus status{SceneStatus::engine_not_ready};
+    std::string message;
+    std::vector<TextureLayerState> layers;
+    double refine_mm{0.0};
+    int budget_k{-1};
+    double recommended_refine_mm{0.0};
+    int recommended_budget_k{0};
+    int base_triangles{0};
+    std::string facets;
+    std::vector<std::string> part_facets;
+    TextureStackOptions options;
+    double mean_edge_mm{0.0};
+    double painted_area_mm2{0.0};
+    bool has_model_uv{false};
+    std::vector<SettingsDialog> notices;
+    // any_layer_colors(): some layer colours what it paints.
+    bool colors{false};
+    // The colour card's "%1% printable colors %2%" (cached_palette()) and the
+    // most "Mixed colors" there are slots for.
+    int printable_colors{0};
+    int color_filaments{0};
+    int max_mixes{1};
+    // The volume of the first model part (ModelObject::volumes), and the half
+    // size of "Adjust placement"'s panel there (bbox_size * 0.04 + 1).
+    int owner_volume{0};
+    double handle_half{1.0};
+};
+
+// What an edit of the layer stack does, as the gizmo's controls do it:
+// add_texture_layer() with the texture at the path (the library's first
+// without one), remove_texture_layer() of the slot, swap_layer_slots() of
+// slot and other_slot (Move up / Move down), set_layer_texture() of the slot,
+// the settings of a layer, the default pipeline's resolution and budget, the
+// stack's options (store_panel_state() and Pro mode's "Result"; Standard
+// pins apply_standard_mode_presets()), select_whole_model() into the slot,
+// the view projection of the slot's layer (project_view) or
+// commit_image_adjust() of its image.
+enum class TextureLayerEditKind : std::int64_t {
+    add = 0,
+    remove = 1,
+    swap = 2,
+    set_texture = 3,
+    set_settings = 4,
+    set_quality = 5,
+    set_options = 6,
+    select_whole_model = 7,
+    project_view = 8,
+    adjust_image = 9,
+    // move_texture_layer(): the layer at slot dragged to the place other_slot
+    // names in the stack's order, those between shifting over by one.
+    move = 10,
+    // One of the UV editor's commands (TextureUvEdit) on the layer at slot.
+    uv = 11,
+};
+
+// The UV editor's commands on an Unwrap (LSCM) layer (UVEditorCanvas::Command
+// and GLGizmoTextureDisplacement's run_uv_command(), on_island_edited(),
+// on_uv_vertex_edited(), toggle_seam_at() and mark_seam_path()).
+enum class TextureUvCommand : std::int64_t {
+    // Command::Unwrap: the painted area unwrapped anew, laid out as a
+    // connected net when the layer connects its islands.
+    unwrap = 0,
+    // on_island_edited() of a finished gesture: a move (offset alone) moves
+    // the selection with the islands joined to it, a turn or a scale the
+    // island alone, about its own centre.
+    move_islands = 1,
+    // on_uv_vertex_edited(): unwrapped vertices moved to new raw uvs.
+    edit_vertices = 2,
+    average_scale = 3,
+    cut = 4,
+    join = 5,
+    unjoin = 6,
+    // Command::SetSeamAngle and SetConnectIslands, the value taken from value.
+    seam_angle = 7,
+    connect_islands = 8,
+    clear_seams = 9,
+    clear_uv_edits = 10,
+    // toggle_seam_at() and mark_seam_path() under a finger's ray.
+    toggle_seam = 11,
+    seam_path = 12,
+};
+
+// What a UV editor command works with: the island (selected_island()) and
+// the selection (selected_islands()); a gesture's offset in unwrap
+// millimetres, turn in degrees and scale factor; the unwrapped vertices
+// moved and their raw uvs, two each; the command's value; and the finger's
+// ray in world coordinates (origin, then direction) on the copy at
+// TextureLayerEdit::instance, with the seam path's start vertex.
+struct TextureUvEdit {
+    TextureUvCommand command{TextureUvCommand::unwrap};
+    int island{-1};
+    std::vector<int> selection;
+    double offset_u{0.0};
+    double offset_v{0.0};
+    double rotation{0.0};
+    double scale{1.0};
+    std::vector<int> vertices;
+    std::vector<double> vertex_uvs;
+    double value{0.0};
+    std::vector<double> ray;
+    int anchor{-1};
+};
+
+// TextureAdjustments of the image-adjustment panel: brightness and contrast
+// in [-1, 1], sharpness and blur in [0, 1], hue_deg in [-180, 180].
+struct TextureImageAdjust {
+    double brightness{0.0};
+    double contrast{0.0};
+    double sharpness{0.0};
+    double blur{0.0};
+    double hue_deg{0.0};
+};
+
+// What a project_view edit captures: the camera's view and projection
+// matrices (column-major) and its viewport (x, y, width, height in pixels),
+// as the 3D view drew its last frame; with frame, the projection frame's
+// rectangle (x, y, width, height) in the viewport's pixels from its top left.
+// capture takes the view's axes (capture_view_projection()), visible_only
+// paints the visible faces (select_visible_faces()), and frame is
+// apply_projection_frame(). The edit's settings, when their slot is the
+// layer's, are applied first (choosing "From view" captures the view).
+struct TextureViewProjection {
+    std::vector<double> view;
+    std::vector<double> projection;
+    std::vector<double> viewport;
+    std::vector<double> frame_rect;
+    bool capture{false};
+    bool visible_only{false};
+    bool frame{false};
+};
+
+struct TextureLayerEdit {
+    TextureLayerEditKind kind{TextureLayerEditKind::add};
+    int slot{-1};
+    int other_slot{-1};
+    std::string texture;
+    TextureLayerSettings settings;
+    double refine_mm{0.0};
+    int budget_k{-1};
+    TextureStackOptions options;
+    TextureViewProjection view;
+    TextureImageAdjust adjust;
+    // The copy whose placement the camera looks at (project_view), or the
+    // finger's ray picks on (uv).
+    int instance{0};
+    TextureUvEdit uv;
+};
+
+// The texture displacement of the object, its layers' images written into
+// files whose names start with output_prefix.
+TextureDisplacementState texture_displacement_state(const PlateObject& object, const ProfileSelection& profiles, const std::string& output_prefix);
+
+// The edit applied to the object's stack: the state after it, with the
+// object's painted files written anew.
+TextureDisplacementState edit_texture_displacement(
+    const PlateObject& object,
+    const TextureLayerEdit& edit,
+    const ProfileSelection& profiles,
+    const std::string& output_prefix
+);
+
+// What the tool runs in the background (GLGizmoTextureDisplacement's jobs):
+// the bake (and the "Normal" view of it), Pro mode's Remesh (remesh_model()),
+// uniform Subdivide (subdivide_model()), adaptive Subdivide
+// (subdivide_model_adaptive()) and "Smooth baked mesh now" (smooth_model()),
+// or the image-adjustment panel's preview of its image. The values are the
+// panel's m_remesh_* and m_subdivide_* (subdiv_budget_k: m_subdivide_budget_k,
+// thousands of triangles the refinement may add). adjust_slot, when not -1,
+// is the layer the image-adjustment panel shows adjust on (preview_adjust).
+// The View row's "Fast", "Checker" and "Distortion" (rebuild_shaded_preview_mesh()
+// and rebuild_uvcheck_mesh()) of the layer at slot, and the UV editor's pane
+// (update_uv_editor() and push_uv_pane_state()) are views of it too.
+enum class TextureJobKind : std::int64_t {
+    bake = 0,
+    remesh = 1,
+    subdivide = 2,
+    subdivide_adaptive = 3,
+    smooth = 4,
+    adjust_image = 5,
+    fast = 6,
+    checker = 7,
+    distortion = 8,
+    uv_editor = 9,
+};
+
+struct TextureJob {
+    TextureJobKind kind{TextureJobKind::bake};
+    double remesh_edge_mm{0.0};
+    double remesh_sharp_deg{0.0};
+    int subdivide_count{1};
+    double subdiv_target_mm{0.0};
+    double subdiv_detail_mm{0.0};
+    double subdiv_min_edge_mm{0.0};
+    double subdiv_border_mm{0.0};
+    bool subdiv_feature{false};
+    int subdiv_budget_k{750};
+    int adjust_slot{-1};
+    TextureImageAdjust adjust;
+    // m_subdivide_color_mm: the edge where two colours meet (0 ignores colour).
+    double subdiv_color_mm{0.0};
+    // The bake's "Normal" view with a layer's settings as a slider shows them
+    // before they are kept ("Auto"), when layer.slot is a layer's; and with
+    // the stack's options and the quality so, when has_options and
+    // has_quality.
+    TextureLayerSettings layer;
+    bool has_options{false};
+    TextureStackOptions options;
+    bool has_quality{false};
+    double refine_mm{0.0};
+    int budget_k{-1};
+    // The layer a view or the UV editor shows. The UV editor's pane is open
+    // (uv_pane: its unwrap is kept up to date with the layer's UV edits) or
+    // only its seams are drawn; the pane already has the islands of
+    // uv_generation; uv_ray (origin, then direction, world) picks the mesh
+    // vertex under a finger on the copy at uv_instance; uv_anchor is the
+    // seam path's start vertex, whose edges are drawn.
+    int slot{-1};
+    bool uv_pane{false};
+    std::int64_t uv_generation{0};
+    std::vector<double> uv_ray;
+    int uv_instance{0};
+    int uv_anchor{-1};
+};
+
+// The gizmo's "Normal" view: every painted model part displaced as Bake
+// would displace it (build_texture_displacement()), written as a mesh file
+// in the part's coordinates, with its volume (ModelObject::volumes).
+// progress is told the percentage done; cancel stops it (cancelled). A
+// subdivide or subdivide_adaptive job is rebuild_subdivide_preview(): the
+// first model part subdivided as Subdivide would, its triangles counted; an
+// adjust_image job writes adjust_slot's image adjusted, at the panel's
+// preview size, as the PNG image. A fast, checker or distortion job writes
+// the view's mesh of the first model part (a texture view file, see
+// write_texture_view()) with its volume, none while the layer has no paint;
+// a uv_editor job writes the pane (a UV editor file, see
+// write_uv_editor()) and the layer's height map as the PNG image.
+struct TextureDisplacementPreview {
+    SceneStatus status{SceneStatus::engine_not_ready};
+    std::string message;
+    bool cancelled{false};
+    std::vector<std::string> meshes;
+    std::vector<int> volumes;
+    int triangles{-1};
+    std::string image;
+    // group_preview_by_color(): the triangles of each displaced part a colour
+    // of the palette prints in, a mesh file each with its volume and its
+    // colour ("#RRGGBB").
+    std::vector<std::string> color_meshes;
+    std::vector<int> color_volumes;
+    std::vector<std::string> color_values;
+};
+
+TextureDisplacementPreview preview_texture_displacement(
+    const PlateObject& object,
+    const ProfileSelection& profiles,
+    const std::string& output_prefix,
+    const std::function<void(int)>& progress = nullptr,
+    const std::function<bool()>& cancel = nullptr,
+    const TextureJob& job = {}
+);
+
+struct ImportedModels;
+
+// GLGizmoTextureDisplacement::bake() and TextureDisplacementBakeJob: every
+// painted model part of the object at object_index displaced into real
+// geometry, its other painting carried over onto the new triangles and the
+// baked layers' paint taken off, the object resting on the bed; written as
+// import_model() writes objects. A bake that moves nothing changes nothing
+// (notices say why), and a cancelled one is cancelled. The triangle budget's
+// notice tells when it limited the detail. Another job than the bake runs
+// that job instead (queue_prepare() and TextureDisplacementPrepareJob, or
+// subdivide_model() and smooth_model()), which replaces the parts' meshes
+// keeping their paint; one with nothing to do changes nothing and says why.
+ImportedModels bake_texture_displacement(
+    const std::vector<PlateObject>& plate,
+    std::size_t object_index,
+    const ProfileSelection& profiles,
+    const std::string& output_prefix,
+    const std::function<void(int)>& progress = nullptr,
+    const std::function<bool()>& cancel = nullptr,
+    const TextureJob& job = {}
+);
+
+// The preview or bake that runs stops at its next check. It returns at once.
+void cancel_texture_displacement();
+
+// TextureLibrary: the textures shipped in resources/textures/displacement,
+// then the user's own in <data_dir>/textures/displacement, each by name.
+struct TextureLibraryEntry {
+    std::string name;
+    std::string path;
+    bool user{false};
+};
+
+std::vector<TextureLibraryEntry> texture_library();
+
+// import_texture_to_library(): the image at source (PNG, JPG or BMP) saved
+// into the user's folder under name as a PNG the bake reads, grey for a grey
+// image; error says why it failed.
+TextureLibraryEntry import_texture_to_library(const std::string& source, const std::string& name, std::string& error);
+
+// remove_user_texture(): one of the user's own textures deleted.
+bool remove_user_texture(const std::string& path, std::string& error);
+
+// TextureFilamentKind of TextureImportDialog: a filament of the project, or
+// one the dialog adds when it is confirmed.
+enum class TextureFilamentKind : std::int64_t {
+    existing_physical = 0,
+    existing_mixed = 1,
+    new_physical = 2,
+    new_mixed = 3,
+};
+
+// TextureFilamentEntry: a filament TextureImportDialog can map a colour to.
+// project_index is its place among the project's filaments, -1 for a new
+// one; color is "#RRGGBB"; name is the preset's label (Preset::label(false))
+// or "Filament %d"; type its filament_type; preset_name the preset a new
+// physical filament takes. A mixed one names its components (1-based) and
+// their ratios in percent.
+struct TextureFilamentEntry {
+    TextureFilamentKind kind{TextureFilamentKind::existing_physical};
+    int project_index{-1};
+    std::string color;
+    std::string name;
+    std::string type;
+    std::string preset_name;
+    std::vector<int> mixed_components;
+    std::vector<int> mixed_ratios;
+};
+
+// What TextureImportDialog opens on (Plater::priv::run_textured_mesh_import_dialog()):
+// the project's filaments, the preset a new physical filament takes
+// (resolve_default_virtual_filament_preset_name()), and the textured mesh in
+// its own colours for the "Original" view: original_mesh is a mesh file and
+// original_colors its colours file (see write_face_colors()). A mesh with
+// textures and no colours of its own shows them (set_texture_render_data()):
+// original_texture is then a texture file with its images and the texture and
+// UVs of every face (see write_original_texture()), empty otherwise.
+struct TextureImportQuestion {
+    std::vector<TextureFilamentEntry> filaments;
+    std::string default_preset;
+    std::string original_mesh;
+    std::string original_colors;
+    std::string original_texture;
+};
+
+// TextureImportDialog's parameters for a computation (start_computation()):
+// the number of colours, 0 for "Auto"; the smooth level, 0 to 10; and the
+// answer to the mesh repair question.
+enum class TextureMeshRepair : std::int64_t {
+    ask = 0,
+    import_without_repair = 1,
+    repair_and_import = 2,
+};
+
+struct TexturePaintingRequest {
+    int color_count{0};
+    int smooth{5};
+    TextureMeshRepair repair{TextureMeshRepair::ask};
+};
+
+// The computation's result: ok when it painted the mesh; repair_required when
+// it stopped to ask whether the mesh is repaired first
+// (EVT_TEXTURE_MESH_REPAIR_DECISION); cancelled when the user cancelled it.
+// cluster_colors are the colours of the painting (PaintedMesh::cluster_colors,
+// "#RRGGBB"); painted_mesh is the painted mesh's file and painted_colors its
+// colours file, whose palette is cluster_colors.
+struct TexturePainting {
+    bool ok{false};
+    bool repair_required{false};
+    bool cancelled{false};
+    std::vector<std::string> cluster_colors;
+    std::string painted_mesh;
+    std::string painted_colors;
+};
+
+// TextureImportDialog's answer for a file with a texture. confirmed: OK, which
+// paints the objects with the last computation, each colour of it
+// (cluster_colors) with the filament cluster_filaments gives (from 0, among
+// the project's filaments once the dialog's new ones were added; -1 for none).
+// skipped: "Skip Matching", which imports the geometry alone. failed: the
+// first computation failed, which imports the geometry alone with a warning.
+enum class TextureImportAnswer : std::int64_t {
+    none = 0,
+    confirmed = 1,
+    skipped = 2,
+    failed = 3,
+};
+
+struct TextureImportChoice {
+    TextureImportAnswer answer{TextureImportAnswer::none};
     std::vector<int> cluster_filaments;
 };
 
-// What ObjColorDialog opens on: the error it shows instead of its panel (the
-// material the MTL file lacks, or faces without a colour), or the colours the
-// file's clustered into (m_cluster_colours, "#RRGGBB") and their number, which
-// the dialog recommends (m_color_num_recommend).
-struct ObjColorQuestion {
-    std::string lost_material_name;
-    bool some_face_no_color{false};
-    std::vector<std::string> cluster_colors;
-    int recommended{0};
-};
+// TextureImportDialog::start_computation(): the textured mesh of the file at
+// path that waits for the dialog painted as request asks, the painting kept
+// for the dialog's answer. The meshes are written into files whose names
+// start with output_prefix. progress is told the percentage done; cancel is
+// asked whether to stop. A path that waits for no dialog fails.
+TexturePainting texture_painting(
+    const std::string& path,
+    const TexturePaintingRequest& request,
+    const std::string& output_prefix,
+    const std::function<void(int)>& progress = nullptr,
+    const std::function<bool()>& cancel = nullptr
+);
 
-// ObjColorPanel::deal_algo() for the number of colours the user set: the
-// colours of the OBJ file at path that waits for the dialog, clustered into
-// that many; none when path is not a file that waits.
-std::vector<std::string> obj_color_clusters(const std::string& path, int cluster_number);
+// The computation that runs stops at its next check. It returns at once.
+void cancel_texture_painting();
 
-// The colours kept for the dialog are let go, as the load that asked ended.
-void release_obj_colors();
+// The textured meshes and paintings kept for the dialog are let go, as the
+// load that asked ended.
+void release_textures();
 
 struct StepMeshChoice {
     bool chosen{false};
@@ -2190,12 +3179,13 @@ struct ImportedModels {
     bool step_split_compound{false};
     // The STEP file that waits, by its place among the files of the load.
     int step_file{0};
-    // An OBJ file with colours waits for ObjColorDialog, which opens on
-    // obj_color: the load is requested again with the user's ObjColorChoice.
-    bool obj_colors{false};
-    ObjColorQuestion obj_color;
-    // The OBJ file that waits, by its place among the files of the load.
-    int obj_color_file{0};
+    // A file with a texture or colours waits for TextureImportDialog, which
+    // opens on texture_question: the load is requested again with the user's
+    // TextureImportChoice.
+    bool texture{false};
+    TextureImportQuestion texture_question;
+    // The file that waits, by its place among the files of the load.
+    int texture_file{0};
     // load_files()'s is_user_cancel: the user cancelled the load in its
     // progress dialog. Nothing was added, and no error tells of it.
     bool cancelled{false};
@@ -2233,6 +3223,14 @@ struct ImportedModels {
     // prepare_calibration(): the plates its objects stand on, which the PA
     // pattern's handles may fill beyond the first; 0 for any other load.
     int plate_count{0};
+    // prepare_calibration(): the codes the test puts on the current plate's layers
+    // (Model::plates_custom_gcodes), as the belt temperature provini do; none for
+    // any other load.
+    std::vector<LayerGcode> layer_gcodes;
+    // TextureDisplacementBakeJob's ensure_mixed_filament(): the mixes its colours
+    // print in that the plate has no slot for yet, which join it, in order,
+    // after its last filament before the object takes the paint naming them.
+    std::vector<MixedFilament> mixed_filaments;
 };
 
 // What saving a project came to.
@@ -2263,6 +3261,16 @@ struct CalibrationPrinter {
     // get_shaper_type_values() of calib_dlg.cpp: the input shapers the
     // firmware knows but Disable, as input_shaping_type writes them.
     std::vector<std::string> shaper_types;
+    // is_belt_printer_selected() of calib_dlg.cpp: the PA dialog keeps to the PA
+    // Tower and the temperature dialog shows its "Test model" picker.
+    bool belt_printer{false};
+    // belt_calib_rotation_params() of Plater.cpp: a belt printer that slices
+    // tilted, which calib_pa() refuses PA Line and PA Pattern on.
+    bool belt_tilted{false};
+    // The start and end temperatures of every belt provini tower OrcaSlicer's
+    // resources hold (belt_temp_tower_asset()), in pairs, which calib_temp()
+    // refuses another range of before the project is replaced.
+    std::vector<int> belt_temp_towers;
 };
 
 CalibrationPrinter describe_calibration_printer(const ProfileSelection& profiles);
@@ -2499,6 +3507,17 @@ AssemblySection assembly_section(
     const ProfileSelection& profiles,
     const std::vector<double>& plane,
     double explosion_ratio,
+    const std::string& mesh_path
+);
+
+// GLCanvas3D::_render_section_view_caps() of the canvas's section view: the
+// sections of every model part of every copy of every object of plate with
+// the plane (its normal and offset), kept above the plate, written as one mesh
+// in world coordinates; [mesh] is empty while the plane meets nothing.
+AssemblySection section_view_cut(
+    const std::vector<PlateObject>& plate,
+    const ProfileSelection& profiles,
+    const std::vector<double>& plane,
     const std::string& mesh_path
 );
 
@@ -2812,7 +3831,7 @@ void end_measure();
 // GLGizmoBrimEars opens on the copy instance of the object at index: the
 // first layer of its model parts less its negative volumes
 // (first_layer_slicer()), the detection radius the window allows
-// (get_detection_radius_max()), the head diameter of a new ear
+// (get_detection_radius_max()), the radius of a new ear
 // (get_brim_default_radius()), and whether the object's brim is "painted"
 // (the window warns that the ears take no effect otherwise); until
 // end_brim_ears().
@@ -2820,7 +3839,7 @@ struct BrimEars {
     SceneStatus status{SceneStatus::model_read_failed};
     std::string message;
     double detection_radius_max{100.0};
-    double default_head_diameter{0.0};
+    double default_head_radius{0.0};
     bool painted{false};
 };
 
@@ -2841,9 +3860,9 @@ BrimEarHit hit_brim_ears(const std::vector<double>& origin, const std::vector<do
 
 // auto_generate(): points (x, y, z and the radius of each, in the object's
 // coordinates) with ears added along the corners of the first layer sharper
-// than max_angle, its outline simplified within detection_radius,
-// head_diameter wide; a point there already is is left out.
-std::vector<double> generate_brim_ears(const std::vector<double>& points, double max_angle, double detection_radius, double head_diameter);
+// than max_angle, its outline simplified within detection_radius, of
+// head_radius; a point there already is is left out.
+std::vector<double> generate_brim_ears(const std::vector<double>& points, double max_angle, double detection_radius, double head_radius);
 
 // find_single(): the indexes of the ears among points that touch neither
 // the first layer nor an ear that does.
@@ -3375,29 +4394,55 @@ ImportedModels move_volume(
 // sunk, its volumes sorted as order_volumes says. failed names the volumes
 // the file has nothing for. A file that cannot be read fails the call. The
 // object is written as import_model() writes objects when a volume changed.
-// An OBJ file with colours waits for ObjColorDialog (obj_colors) until
-// obj_color holds its answer; its colours stay kept for the reload's other
-// objects until release_obj_colors().
 ImportedModels reload_volumes(
     const std::vector<PlateObject>& plate,
     std::size_t object_index,
     const std::vector<int>& volume_indices,
     const std::string& source_path,
     const ProfileSelection& profiles,
-    const std::string& output_prefix,
-    const ObjColorChoice& obj_color = {}
+    const std::string& output_prefix
 );
 
 // ObjectList::load_shape_object() and load_mesh_object(): a shape of
-// create_mesh() ("Cube", "Cylinder", "Sphere", "Cone", "Disc" or "Torus"), a
-// tenth of the largest side of the bed, joins the plate as an object named
-// name, printing with filament 1, in the empty cell nearest to the centre of
-// the plate. It is written as import_model() writes objects.
+// create_mesh() ("Cube", "Cylinder", "Sphere", "Cone", "Disc" or "Torus"), of
+// size, its dimensions in primitive_size_fields() order, or else a tenth of the
+// largest side of the bed, its overhangs turned towards the part cooling fan
+// (but for the cube), joins the plate as an object named name, printing with
+// filament 1, in the empty cell nearest to the centre of the plate. It is
+// written as import_model() writes objects.
 ImportedModels add_primitive(
     const std::vector<PlateObject>& plate,
     const std::string& shape,
     const std::string& name,
     const ProfileSelection& profiles,
+    const std::string& output_prefix,
+    const std::vector<double>& size = {}
+);
+
+// Plater::priv::ensure_belt_purge_tower() (GUI::ensure_belt_purge_tower() of
+// BeltPurgeTower.cpp), which update_background_process() runs on every change:
+// the auto-generated belt purge prisms of a belt printer, one per plate whose
+// parts print with more than one filament, kept in sync with the presets, the
+// plate's settings and the plates' contents. signatures holds the inputs each
+// plate's prism was last made from (BeltPurgeSignature, 16 values per plate:
+// valid, filament count and the 14 keys), as the last call answered them; the
+// prism of a plate whose inputs did not change is left where it stands.
+struct BeltPurgeTowers {
+    SceneStatus status{SceneStatus::model_read_failed};
+    std::string message;
+    // The prisms deleted, by their indices in the plate (highest first); the
+    // prisms made (added.objects, written as import_model() writes objects)
+    // join the end of the plate's list after them.
+    std::vector<std::int32_t> removed;
+    ImportedModels added;
+    std::vector<std::int64_t> signatures;
+};
+
+BeltPurgeTowers ensure_belt_purge_tower(
+    const std::vector<PlateObject>& plate,
+    const ProfileSelection& profiles,
+    const ModelSettings& plate_settings,
+    const std::vector<std::int64_t>& signatures,
     const std::string& output_prefix
 );
 
@@ -3442,7 +4487,7 @@ ImportedModels import_model(
     // configuration remembers (import_project_action).
     bool chosen = false,
     const StepMeshChoice& step_mesh = {},
-    const ObjColorChoice& obj_color = {}
+    const TextureImportChoice& texture = {}
 );
 
 // Plater::priv::load_files() for several model files at once, none of them a
@@ -3452,9 +4497,10 @@ ImportedModels import_model(
 // together; with ask_multi (Plater::add_file() of several model files) the
 // user is asked whether they make one object of several parts and whether
 // they drop onto the plate. step_meshes holds StepMeshDialog's answer for
-// each file; a STEP file without one stops the load (step_file). obj_colors
-// holds ObjColorDialog's answer for each file; an OBJ file with colours
-// without one stops the load (obj_color_file). progress is told of the load
+// each file; a STEP file without one stops the load (step_file). textures
+// holds TextureImportDialog's answer for each file; a file with a texture or
+// colours without one stops the load (texture_file), and only when it loads
+// alone, as the desktop app asks only then. progress is told of the load
 // as load_files()'s ProgressDialog is; when it answers false, the load stops
 // and adds nothing (cancelled).
 ImportedModels import_models(
@@ -3467,15 +4513,9 @@ ImportedModels import_models(
     bool chosen,
     const std::vector<StepMeshChoice>& step_meshes,
     bool ask_multi,
-    const std::vector<ObjColorChoice>& obj_colors = {},
+    const std::vector<TextureImportChoice>& textures = {},
     const LoadProgressFn& progress = nullptr
 );
-
-// ObjColorPanel::deal_thumbnail(): the OBJ file at path that waits for the
-// dialog, painted with the filaments of choice (its combo boxes'
-// m_cluster_map_filaments), with one copy, written as import_model() writes
-// objects, for the dialog's thumbnail.
-ImportedModels obj_color_preview(const std::string& path, const ObjColorChoice& choice, const std::string& output_prefix);
 
 // What a request of the settings of an object or of the plate carries, since
 // the engine keeps no plate of its own: the overrides of the object or plate
@@ -3550,6 +4590,13 @@ PresetSettings set_compatible_presets(PresetKind kind, const std::string& page, 
 // update_changed_ui(). parameters is what the dialog wrote,
 // "<width %> <spacing %> <speeds...>| <time> <speed> ...".
 PresetSettings set_ramming_parameters(PresetKind kind, const std::string& page, const std::string& parameters, const DialogAnswers& answers);
+
+// IMEXModesCtrl::on_change of TabPrinter's "Modes" line: the editor's table
+// (IMEXModesCtrl::get_mode_data(), one entry per row of each) becomes
+// imex_mode_names, imex_mode_active_tools and imex_mode_gcodes of the edited
+// printer, then update_dirty() and on_value_change("imex_mode_names").
+PresetSettings set_imex_modes(PresetKind kind, const std::string& page, const std::vector<std::string>& names, const std::vector<std::string>& tools,
+                              const std::vector<std::string>& gcodes, const DialogAnswers& answers);
 
 // The names the list of compatible presets offers, in the order of the collection.
 struct PresetNames {
@@ -3950,6 +4997,10 @@ struct SearchOption {
     std::vector<UiText> label;
     // The settings mode the setting belongs to (ConfigOptionDef::mode).
     SettingsMode mode{SettingsMode::simple};
+    // Search::Option::tooltip and wiki_path, which the Speed Dial's footer
+    // shows: ConfigOptionDef::tooltip, and the label_path of the line.
+    std::vector<UiText> tooltip;
+    std::string label_path;
 };
 
 struct SearchCatalog {
@@ -4094,6 +5145,61 @@ PresetSettings set_settings_mode(PresetKind kind, SettingsMode mode, const Model
 PresetSettings set_settings_variant(PresetKind kind, const std::string& page, int variant, const DialogAnswers& answers,
                                     const ModelSettingsRequest& model = {});
 
+// One value of the table of UnsavedChangesDialog::update_list(SyncExtruderParams):
+// an option of the copy in the column of an extruder (or of a nozzle variant).
+struct ExtruderSyncCell {
+    // The position of the option's value in the column, -1 for a column
+    // without one, e.g. an extruder without its nozzle variant.
+    int index{-1};
+    // A target whose value differs from the source's: its box, ticked at
+    // first, copies the source's value there.
+    bool copies{false};
+    // get_string_value() of the value there; empty for a column without one.
+    std::vector<UiText> value;
+};
+
+// A row of that table: an option, where it sits in the tab, and its values.
+struct ExtruderSyncRow {
+    std::string key;
+    std::vector<UiText> category;
+    std::vector<UiText> group;
+    std::vector<UiText> label;
+    // One per column.
+    std::vector<ExtruderSyncCell> cells;
+};
+
+// Tab::sync_excluder() up to its dialog (UnsavedChangesDialog with
+// SyncExtruderParams): the modified values of the switch's selection on the
+// page the tab shows, which can be copied to the extruders that take them, or
+// on the filament tab to the filament's other nozzle variants.
+struct ExtruderSync {
+    SceneStatus status{SceneStatus::engine_not_ready};
+    std::string message;
+    // The source and targets, in extruder (or nozzle variant) order, as the
+    // switch names them; fewer than two: nothing to copy between, and the
+    // button does nothing.
+    std::vector<std::string> columns;
+    // The source's column.
+    int source{0};
+    // The dialog's caption ("Modify parameters of %s") and its question.
+    std::vector<UiText> title;
+    std::vector<UiText> header;
+    // In the order of the tab; none: "No modifications need to be copied."
+    std::vector<ExtruderSyncRow> rows;
+};
+
+ExtruderSync extruder_sync(PresetKind kind, const std::string& page);
+
+// A ticked box of that dialog (UnsavedChangesDialog::get_sync_selection()):
+// the option, and the position of its value in the target's column.
+struct ExtruderCopy {
+    std::string key;
+    int index{0};
+};
+
+// The dialog's Yes: the ticked values take the source's (Tab::sync_excluder()).
+PresetSettings sync_extruders(PresetKind kind, const std::string& page, const std::vector<ExtruderCopy>& copies, const DialogAnswers& answers);
+
 // get_formatted_tooltip_text(): the tooltip of a setting's field, with the
 // value of the parent preset and the range.
 std::vector<UiText> setting_tooltip(PresetKind kind, const std::string& id);
@@ -4124,8 +5230,11 @@ PresetNameValidation check_preset_name(PresetKind kind, const std::string& name)
 // SavePresetDialog's OK and Tab::save_preset(): the edited preset is saved as
 // name, replacing a user preset of that name, and becomes the selection. A new
 // preset goes into the project with save_to_project ("Preset Inside
-// Project"), and loses its parent with detach ("Detach from parent").
-PresetSettings save_preset(PresetKind kind, const std::string& name, bool detach = false, bool save_to_project = false);
+// Project"), and loses its parent with detach ("Detach from parent"). The
+// Save of UnsavedChangesDialog first reverts the changes left unticked
+// there, unselected (get_unselected_options()), to the saved values.
+PresetSettings save_preset(PresetKind kind, const std::string& name, bool detach = false, bool save_to_project = false,
+                           const std::vector<std::string>& unselected = {});
 
 // Tab::delete_preset() for the selected user preset, which asks first; another
 // preset is selected.

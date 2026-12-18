@@ -14,12 +14,14 @@ import app.orcinus.shadow.core.model.CustomFilamentsOutcome
 import app.orcinus.shadow.core.model.DialogIcon
 import app.orcinus.shadow.core.model.EngineAvailability
 import app.orcinus.shadow.core.model.EngineState
+import app.orcinus.shadow.core.model.ExtruderCopy
 import app.orcinus.shadow.core.model.FilamentPresetsOutcome
 import app.orcinus.shadow.core.model.ModelDimensions
 import app.orcinus.shadow.core.model.ModelInspection
 import app.orcinus.shadow.core.model.ObjectPart
 import app.orcinus.shadow.core.model.ObjectPartId
 import app.orcinus.shadow.core.model.PresetBundlesOutcome
+import app.orcinus.shadow.core.model.PresetChangeAnswer
 import app.orcinus.shadow.core.model.PresetCreationOutcome
 import app.orcinus.shadow.core.model.PresetSave
 import app.orcinus.shadow.core.model.VolumeType
@@ -284,18 +286,18 @@ class PresetSettingsTabsTest {
     fun `the tabs the bed's presets describe again inside a request leave the next request free to run`() {
         val repository = FakeRepository(READY)
         val printer = STANDARD.copy(kind = PresetKind.PRINTER, preset = "printer", label = "printer")
-        val area = SettingState("bed_exclude_area", "bed_exclude_area", "", modified = false, system = true, enabled = true, visible = true)
+        val volumes = SettingState("bed_exclude_volumes", "bed_exclude_volumes", "", modified = false, system = true, enabled = true, visible = true)
         val edited = printer.copy(
             label = "* printer",
             dirty = true,
-            settings = listOf(area.copy(value = "0x0,10x0,10x10,0x10", modified = true, system = false)),
+            settings = listOf(volumes.copy(value = "0..40;10x0,90x0,90x80,10x80", modified = true, system = false)),
         )
         val editor = FakeEditor { call ->
             when {
                 call.kind != PresetKind.PRINTER -> PresetSettingsOutcome.Success(STANDARD.copy(kind = call.kind), emptyList())
                 call.request is SettingsRequest.Change -> PresetSettingsOutcome.Success(edited, emptyList())
-                call.request is SettingsRequest.Reset -> PresetSettingsOutcome.Success(printer.copy(settings = listOf(area)), emptyList())
-                else -> PresetSettingsOutcome.Success(printer.copy(settings = listOf(area)), emptyList())
+                call.request is SettingsRequest.Reset -> PresetSettingsOutcome.Success(printer.copy(settings = listOf(volumes)), emptyList())
+                else -> PresetSettingsOutcome.Success(printer.copy(settings = listOf(volumes)), emptyList())
             }
         }
         lateinit var tabs: PresetSettingsTabs
@@ -306,24 +308,24 @@ class PresetSettingsTabsTest {
         runSuspend { tabs.refresh() }
         val printerTab = { repository.state.value.settingsTabs.getValue(PresetKind.PRINTER) }
 
-        // An excluded bed area, which builds the bed anew.
-        tabs.request(PresetKind.PRINTER, SettingsRequest.Change("bed_exclude_area", "0x0,10x0,10x10,0x10"))
+        // A collision volume, which builds the bed anew.
+        tabs.request(PresetKind.PRINTER, SettingsRequest.Change("bed_exclude_volumes", "0..40;10x0,90x0,90x80,10x80"))
         assertEquals(SettingsRequest.Describe, editor.requests.last().request)
         assertFalse(printerTab().changing)
         editor.requests.clear()
 
         // The field's undo button: the reset runs, and the tab shows the saved value.
-        tabs.request(PresetKind.PRINTER, SettingsRequest.Reset(listOf("bed_exclude_area")))
-        assertEquals(SettingsRequest.Reset(listOf("bed_exclude_area")), editor.requests.firstOrNull()?.request)
-        assertEquals(listOf(area), printerTab().settings?.settings)
+        tabs.request(PresetKind.PRINTER, SettingsRequest.Reset(listOf("bed_exclude_volumes")))
+        assertEquals(SettingsRequest.Reset(listOf("bed_exclude_volumes")), editor.requests.firstOrNull()?.request)
+        assertEquals(listOf(volumes), printerTab().settings?.settings)
         assertFalse(printerTab().changing)
 
         // ... and the preset's, after the same change again.
-        tabs.request(PresetKind.PRINTER, SettingsRequest.Change("bed_exclude_area", "0x0,10x0,10x10,0x10"))
+        tabs.request(PresetKind.PRINTER, SettingsRequest.Change("bed_exclude_volumes", "0..40;10x0,90x0,90x80,10x80"))
         editor.requests.clear()
         tabs.request(PresetKind.PRINTER, SettingsRequest.Reset(emptyList()))
         assertEquals(SettingsRequest.Reset(emptyList()), editor.requests.firstOrNull()?.request)
-        assertEquals(listOf(area), printerTab().settings?.settings)
+        assertEquals(listOf(volumes), printerTab().settings?.settings)
         assertFalse(printerTab().settings!!.dirty)
     }
 
@@ -703,6 +705,23 @@ class PresetSettingsTabsTest {
     }
 
     @Test
+    fun `the copy button's Yes and the unsaved-changes Save reach the engine with the boxes they had ticked`() {
+        val repository = FakeRepository(READY)
+        val editor = FakeEditor()
+        val tabs = PresetSettingsTabs(editor, FakePresetManager(), NO_FLUSH_UPDATES, repository, scope)
+
+        // Tab::sync_excluder() after Yes: the ticked copies, on the page the tab shows.
+        val copies = listOf(ExtruderCopy("retraction_length", 2), ExtruderCopy("max_layer_height", 1))
+        tabs.request(PresetKind.PRINTER, SettingsRequest.SyncExtruders(copies))
+        assertEquals(SettingsRequest.SyncExtruders(copies), editor.requests.last().request)
+        assertEquals(PresetKind.PRINTER, editor.requests.last().kind)
+
+        // UnsavedChangesDialog's Save: the unticked change goes back before the save (get_unselected_options()).
+        runSuspend { tabs.save(PresetKind.PRINT, PresetSave("mine"), listOf("initial_layer_print_height")) }
+        assertEquals(SettingsRequest.Save(PresetSave("mine"), listOf("initial_layer_print_height")), editor.requests.last().request)
+    }
+
+    @Test
     fun `nothing is requested while the plate is busy, and a failure is reported`() {
         val repository = FakeRepository(READY.copy(changingPresets = true))
         val editor = FakeEditor { PresetSettingsOutcome.Failure("broken") }
@@ -849,8 +868,11 @@ class PresetSettingsTabsTest {
 
         override suspend fun checkPresetName(kind: PresetKind, name: String) = PresetNameOutcome.Failure("not used")
 
-        override suspend fun savePreset(kind: PresetKind, name: String, detach: Boolean, saveToProject: Boolean) =
-            run(kind, "", SettingsRequest.Save(PresetSave(name, saveToProject, detach)), emptyMap())
+        override suspend fun savePreset(kind: PresetKind, name: String, detach: Boolean, saveToProject: Boolean, unticked: List<String>) =
+            run(kind, "", SettingsRequest.Save(PresetSave(name, saveToProject, detach), unticked), emptyMap())
+
+        override suspend fun syncExtruders(kind: PresetKind, page: String, copies: List<ExtruderCopy>, answers: Map<String, Boolean>) =
+            run(kind, page, SettingsRequest.SyncExtruders(copies), answers)
 
         override suspend fun deletePreset(kind: PresetKind, answers: Map<String, Boolean>) = run(kind, "", SettingsRequest.Delete, answers)
     }
@@ -863,7 +885,7 @@ class PresetSettingsTabsTest {
             return PresetsOutcome.Success(PRESETS.copy(processes = listOf(PresetListItem("process", "* process", PresetGroup.SYSTEM, "", selected = true))))
         }
 
-        override suspend fun selectPreset(choice: PresetChoice, answers: List<PresetChangeAction>) = PresetsOutcome.Failure("not used")
+        override suspend fun selectPreset(choice: PresetChoice, answers: List<PresetChangeAnswer>) = PresetsOutcome.Failure("not used")
 
         override suspend fun transferPresetOptions(kind: PresetKind, from: String, to: String, options: List<String>) =
             PresetsOutcome.Failure("not used")
@@ -889,19 +911,20 @@ class PresetSettingsTabsTest {
         override suspend fun createPrinter(request: CreatePrinterRequest, answers: Map<String, Boolean>) =
             PresetCreationOutcome.Failure("not used")
 
-        override suspend fun addFilament(color: String?) = PresetsOutcome.Failure("not used")
+        override suspend fun addFilament(color: String?, preset: String?) = PresetsOutcome.Failure("not used")
 
         override suspend fun removeFilament(index: Int) = PresetsOutcome.Failure("not used")
 
         override suspend fun selectFilament(index: Int, name: ProfileId, action: PresetChangeAction) = PresetsOutcome.Failure("not used")
 
-        override suspend fun setFilamentColor(index: Int, color: String) = PresetsOutcome.Failure("not used")
+        override suspend fun setFilamentColor(index: Int, colors: List<String>, gradient: Boolean) = PresetsOutcome.Failure("not used")
 
         override suspend fun setupPrinters() = SetupPrintersOutcome.Failure("not used")
 
         override suspend fun setupFilaments(models: List<String>) = SetupFilamentsOutcome.Failure("not used")
 
-        override suspend fun applySetup(models: List<String>, filaments: List<String>, keepChanges: Boolean) = PresetsOutcome.Failure("not used")
+        override suspend fun applySetup(models: List<String>, filaments: List<String>, keepChanges: Boolean, unticked: Map<PresetKind, List<String>>) =
+            PresetsOutcome.Failure("not used")
 
         override suspend fun applyDefaultSetup() = PresetsOutcome.Failure("not used")
     }

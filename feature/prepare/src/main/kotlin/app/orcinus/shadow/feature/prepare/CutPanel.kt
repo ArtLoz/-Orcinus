@@ -139,7 +139,7 @@ internal fun CutPanel(mode: CutMode, actions: CutActions, imperial: Boolean, pla
         val koef = displayKoef(imperial)
         val size = mode.buildVolume?.let { Vector3(it.x * koef, it.y * koef, it.z * koef) }
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
-            Text(orcaString("Build Volume"), color = colors.onCanvasPanel, style = OrcaTheme.typography.body12, modifier = Modifier.weight(1f))
+            Text(orcaString("Size"), color = colors.onCanvasPanel, style = OrcaTheme.typography.body12, modifier = Modifier.weight(1f))
             Text(
                 text = size?.let { String.format(textLocale(), "%.2f x %.2f x %.2f %s", it.x, it.y, it.z, orcaString(if (imperial) "in" else "mm")) }.orEmpty(),
                 color = colors.onCanvasPanel,

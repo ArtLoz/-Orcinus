@@ -64,6 +64,8 @@ class SettingsView(
      */
     fun isVisible(line: SettingsLine): Boolean {
         if (line.separator) return true
+        // TabPrinter's "Pre-slice warnings" line, whose placeholder option is comAdvanced.
+        if (line.widget == SettingWidget.IMEX_PRE_SLICE_WARNINGS) return settings.mode.ordinal >= SettingsMode.ADVANCED.ordinal
         if (line.widget != SettingWidget.NONE && line.options.isEmpty()) return true
         val first = line.options.firstOrNull()?.let(::definition) ?: return false
         return first.mode.ordinal <= settings.mode.ordinal && line.options.all { states[it.id]?.visible == true }

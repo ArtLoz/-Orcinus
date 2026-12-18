@@ -341,6 +341,19 @@ sealed interface ModelLoadOutcome {
          * the file had nothing for (fail_list).
          */
         val failed: List<String> = emptyList(),
+        /**
+         * A calibration's load: the codes the test puts on the current plate's
+         * layers (Model::plates_custom_gcodes), as the belt temperature provini
+         * do; none for any other load.
+         */
+        val layerGcodes: List<LayerGcode> = emptyList(),
+        /**
+         * The texture displacement bake: the mixes its colours print in that
+         * the plate has no slot for yet (ensure_mixed_filament()), which join
+         * it, in order, after its last filament before the object takes the
+         * paint naming them.
+         */
+        val mixedFilaments: List<MixedFilament> = emptyList(),
     ) : ModelLoadOutcome
 
     /** The load asks [question] before it adds anything; it is requested again with the answer. */
@@ -358,13 +371,13 @@ sealed interface ModelLoadOutcome {
     ) : ModelLoadOutcome
 
     /**
-     * An OBJ file with colours waits for ObjColorDialog, which opens on
-     * [question]; the load is requested again with the user's choice.
+     * A file with a texture or colours waits for TextureImportDialog, which
+     * opens on [question]; the load is requested again with the user's choice.
      */
-    data class ObjColors(
-        val question: ObjColorQuestion,
+    data class Texture(
+        val question: TextureImportQuestion,
         override val notices: List<SettingsDialog>,
-        /** The OBJ file, by its place among the files of the load. */
+        /** The file, by its place among the files of the load. */
         val file: Int = 0,
     ) : ModelLoadOutcome
 
@@ -376,28 +389,6 @@ sealed interface ModelLoadOutcome {
      */
     data class Cancelled(override val notices: List<SettingsDialog> = emptyList()) : ModelLoadOutcome
 }
-
-/**
- * What ObjColorDialog opens on: the error it shows instead of its panel (the
- * material the MTL file lacks, or faces without a colour), or the colours the
- * file's are clustered into ("#RRGGBB") and their number, which it recommends.
- */
-data class ObjColorQuestion(
-    val lostMaterialName: String = "",
-    val someFaceNoColor: Boolean = false,
-    val clusterColors: List<String> = emptyList(),
-    val recommended: Int = 0,
-) {
-    /** The dialog shows its error, and its OK loads the file without colours. */
-    val error: Boolean get() = lostMaterialName.isNotEmpty() || someFaceNoColor
-}
-
-/**
- * ObjColorDialog's answer: its OK gives the filament (1-based, as its combo
- * boxes number them) of every colour of the last clustering it showed; its
- * Cancel gives none.
- */
-data class ObjColorChoice(val clusterFilaments: List<Int> = emptyList())
 
 /** StepMeshDialog's values: the deflections a STEP file is meshed with, and whether its compounds and compsolids split into objects. */
 data class StepMeshOptions(val linearDeflection: Double, val angleDeflection: Double, val splitCompound: Boolean)
@@ -580,6 +571,10 @@ data class CalibrationParams(
     val accelerations: List<Double> = emptyList(),
     val speeds: List<Double> = emptyList(),
     val extruderId: Int = 0,
+    /** The VFA tower's layer height, 0 for half the nozzle. */
+    val vfaLayerHeight: Double = 0.0,
+    /** Whether the temperature and VFA towers scale to the nozzle; otherwise the 0.4 mm reference model prints as it is. */
+    val nozzleBasedResize: Boolean = true,
 )
 
 /**
@@ -592,6 +587,15 @@ data class CalibrationPrinter(
     val gcodeFlavor: String,
     val junctionDeviation: Boolean,
     val shaperTypes: List<String>,
+    /**
+     * is_belt_printer_selected() of calib_dlg.cpp: the PA dialog keeps to the
+     * PA Tower and the temperature dialog shows its "Test model" picker.
+     */
+    val beltPrinter: Boolean = false,
+    /** belt_calib_rotation_params() of Plater.cpp: a belt printer that slices tilted, which calib_pa() keeps to the PA Tower. */
+    val beltTilted: Boolean = false,
+    /** The start and end temperatures of the belt provini towers there are (belt_temp_tower_asset()). */
+    val beltTempTowers: List<Pair<Int, Int>> = emptyList(),
 )
 
 /** GLGizmoCut3D::bounding_box(): the solid parts of the copy the cut gizmo is open on, in the world. */

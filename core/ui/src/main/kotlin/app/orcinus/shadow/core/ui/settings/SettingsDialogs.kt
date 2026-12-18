@@ -1,15 +1,11 @@
 package app.orcinus.shadow.core.ui.settings
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -201,7 +197,7 @@ private fun SettingsAlert(
  * page, as the desktop label does when it is clicked (OG_CustomCtrl::OnMotion).
  */
 @Composable
-fun SettingTooltipDialog(label: String, tooltip: List<OrcaText>?, onDismiss: () -> Unit, wikiUrl: String? = null) {
+fun SettingTooltipDialog(label: String, tooltip: List<OrcaText>?, onDismiss: () -> Unit, wikiUrl: String? = null, note: String? = null) {
     val colors = OrcaTheme.colors
     val uriHandler = LocalUriHandler.current
     AlertDialog(
@@ -225,6 +221,8 @@ fun SettingTooltipDialog(label: String, tooltip: List<OrcaText>?, onDismiss: () 
                 } else {
                     Text(orcaText(tooltip), style = OrcaTheme.typography.body14)
                 }
+                // Why the field is disabled, after its tooltip as the desktop app adds it.
+                note?.let { Text(it, style = OrcaTheme.typography.body14, modifier = Modifier.padding(top = 12.dp)) }
             }
         },
         containerColor = colors.window,
@@ -411,59 +409,6 @@ private fun PresetChoiceRow(label: String, checked: Boolean, onCheckedChange: (B
     }
 }
 
-/**
- * The colour of a setting (ColourPicker): the filament colours OrcaSlicer
- * offers, and any other colour as "#RRGGBB".
- */
-@Composable
-fun SettingColorDialog(value: String, onPick: (String) -> Unit, onDismiss: () -> Unit) {
-    val colors = OrcaTheme.colors
-    var text by rememberSaveable { mutableStateOf(value) }
-    val picked = parseColor(text)
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        confirmButton = { OrcaButton(orcaString("OK"), onClick = { onPick(text) }, enabled = picked != null) },
-        dismissButton = { OrcaButton(orcaString("Cancel"), onClick = onDismiss, style = OrcaButtonStyle.Regular) },
-        title = { Text(orcaString("Color"), style = OrcaTheme.typography.head16) },
-        text = {
-            Column(Modifier.fillMaxWidth()) {
-                for (row in FILAMENT_COLORS.chunked(6)) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        for (color in row) {
-                            val chosen = parseColor(color) == picked
-                            Box(
-                                Modifier
-                                    .size(36.dp)
-                                    .background(parseColor(color) ?: colors.window, OrcaTheme.shapes.control)
-                                    .border(if (chosen) 2.dp else 1.dp, if (chosen) colors.accent else colors.border, OrcaTheme.shapes.control)
-                                    .orcaClickable { text = color },
-                            )
-                        }
-                    }
-                }
-                OrcaTextField(
-                    value = text,
-                    onValueChange = { text = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                )
-                if (picked == null) {
-                    Text("#RRGGBB", color = colors.error, style = OrcaTheme.typography.body13, modifier = Modifier.padding(top = 4.dp))
-                }
-            }
-        },
-        containerColor = colors.window,
-        titleContentColor = colors.text,
-        textContentColor = colors.text,
-        shape = OrcaTheme.shapes.window,
-    )
-}
-
 /** Tab::title(): the name the save dialog and the settings page show. */
 val PresetKind.tabTitle: String
     get() = when (this) {
@@ -477,12 +422,5 @@ val PresetKind.tabTitle: String
         PresetKind.PART -> "Part"
         PresetKind.LAYER -> "Layer"
     }
-
-/** The filament colours of OrcaSlicer's colour picker (PresetComboBox's custom colours). */
-private val FILAMENT_COLORS = listOf(
-    "#FFFFFF", "#D3D3D3", "#808080", "#404040", "#000000", "#8B4513",
-    "#FF0000", "#FF6600", "#FFFF00", "#00FF00", "#008000", "#00FFFF",
-    "#0000FF", "#000080", "#800080", "#FF00FF", "#FFC0CB", "#C0C0C0",
-)
 
 private const val CHECK_DELAY_MILLIS = 150L

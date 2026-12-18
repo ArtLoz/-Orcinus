@@ -283,7 +283,7 @@ private fun PreferenceRow(
                 decreaseDescription = stringResource(R.string.preferences_decrease),
                 increaseDescription = stringResource(R.string.preferences_increase),
                 unit = orcaString(item.unit),
-                enabled = enabled,
+                enabled = enabled && (item.enabledBy == null || AppConfigKeys.bool(values[item.enabledBy])),
                 modifier = Modifier.width(CONTROL_WIDTH),
             )
             is PreferenceItem.Decimal -> DecimalField(item, value, enabled) { onChange(item.key, it) }
@@ -407,7 +407,7 @@ private fun LanguageDialog(onContinue: () -> Unit, onCancel: () -> Unit) {
         title = { Text("Language selection", style = OrcaTheme.typography.head16) },
         text = {
             Text(
-                orcaString("Switching the language requires application restart.\n") + "\n" + orcaString("Do you want to continue?"),
+                orcaString("Switching languages requires the application to restart.\n") + "\n" + orcaString("Do you want to continue?"),
                 style = OrcaTheme.typography.body14,
             )
         },

@@ -47,7 +47,10 @@
 #include "toolpaths_file.hpp"
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/I18N.hpp"
+#include "libslic3r/PNGReadWrite.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/TextureDisplacement.hpp"
+#include "libslic3r/TriangleSelector.hpp"
 #include "libslic3r/Utils.hpp"
 
 namespace orca = orcinus::orca;
@@ -226,7 +229,7 @@ TEST_CASE("The Setup Wizard offers every bundled printer model and the filaments
     CHECK(k2_plus->nozzle_diameters == std::vector<std::string>{"0.2", "0.4", "0.6", "0.8"});
     // The wizard installs a model with all its nozzle diameters.
     CHECK(k2_plus->installed_nozzles == k2_plus->nozzle_diameters);
-    CHECK(std::count(k2_plus->default_materials.begin(), k2_plus->default_materials.end(), "Creality Generic PLA @K2-all") == 1);
+    CHECK(std::count(k2_plus->default_materials.begin(), k2_plus->default_materials.end(), "Generic PLA @Creality K2-all") == 1);
     CHECK(fs::exists(k2_plus->cover));
     const auto klipper = std::find_if(printers.models.begin(), printers.models.end(), [](const orca::SetupPrinterModel& model) {
         return model.model == "Generic Klipper Printer";
@@ -251,7 +254,7 @@ TEST_CASE("The Setup Wizard offers every bundled printer model and the filaments
     CHECK(installed->selected);
     CHECK(installed->type == "PLA");
     // A default material of the K2 Plus.
-    const orca::SetupFilament* default_material = find_filament("Creality Generic PLA @K2-all");
+    const orca::SetupFilament* default_material = find_filament("Generic PLA @Creality K2-all");
     REQUIRE(default_material != nullptr);
     CHECK(default_material->selected);
     CHECK(default_material->models == std::vector<std::int32_t>{0});
@@ -630,7 +633,8 @@ TEST_CASE("The process tab edits the print preset as the desktop app does", "[Ad
         CHECK(setting(zero, "layer_height").value == "0.08");
 
         // Not a number.
-        const orca::PresetSettings letters = orca::change_setting(print, speed, "outer_wall_speed", "fast", {});
+        // A speed has a value per extruder variant, its field the first one's.
+        const orca::PresetSettings letters = orca::change_setting(print, speed, "outer_wall_speed#0", "fast", {});
         CHECK(has_notice(letters, "invalid_numeric"));
 
         // The same value changes nothing.
@@ -1267,7 +1271,7 @@ TEST_CASE("Selecting another preset asks what happens to the unsaved changes", "
         CHECK(asked_filament.changed_kind == filament);
         CHECK(asked_filament.can_transfer);
         CHECK(asked_filament.cancel_selects);
-        CHECK_FALSE(asked_filament.transfer_drops_variants);
+        CHECK(asked_filament.transfer_dropped.empty());
 
         const orca::PresetState selected = orca::select_preset(orca::PresetChoice::process, strength, orca::PresetChangeAction::cancel);
         REQUIRE(selected.status == orca::SceneStatus::success);
@@ -1288,6 +1292,25 @@ TEST_CASE("Selecting another preset asks what happens to the unsaved changes", "
         const orca::PresetSettings kept = orca::describe_settings(print, quality, {});
         CHECK(kept.dirty);
         CHECK(value_of(kept, "layer_height") == "0.16");
+        REQUIRE(orca::select_preset(orca::PresetChoice::process, standard, orca::PresetChangeAction::discard).status == orca::SceneStatus::success);
+        REQUIRE(orca::apply_setup({"Creality K2 Plus"}, {"Generic PLA @K2 Plus-all"}).status == orca::SceneStatus::success);
+        REQUIRE(orca::select_preset(orca::PresetChoice::printer, "Creality K2 Plus 0.4 nozzle").status == orca::SceneStatus::success);
+    }
+
+    SECTION("the Setup Wizard keeps only the changes whose box was ticked")
+    {
+        // check_and_keep_current_preset_changes(): cache_config_diff() of
+        // get_selected_options(type), the unticked one left behind.
+        const std::string first_layer = value_of(orca::describe_settings(print, quality, {}), "initial_layer_print_height");
+        REQUIRE(first_layer != "0.24");
+        REQUIRE(orca::change_setting(print, quality, "initial_layer_print_height", "0.24", {}).dirty);
+        CHECK(orca::setup_changes_installation({"Creality K2 Plus", "Bambu Lab A1"}, {"Generic PLA @K2 Plus-all"}));
+        const orca::UnselectedOptions unticked{{print, {"initial_layer_print_height"}}};
+        REQUIRE(orca::apply_setup({"Creality K2 Plus", "Bambu Lab A1"}, {"Generic PLA @K2 Plus-all"}, true, unticked).status == orca::SceneStatus::success);
+        const orca::PresetSettings kept = orca::describe_settings(print, quality, {});
+        CHECK(kept.dirty);
+        CHECK(value_of(kept, "layer_height") == "0.16");
+        CHECK(value_of(kept, "initial_layer_print_height") == first_layer);
         REQUIRE(orca::select_preset(orca::PresetChoice::process, standard, orca::PresetChangeAction::discard).status == orca::SceneStatus::success);
         REQUIRE(orca::apply_setup({"Creality K2 Plus"}, {"Generic PLA @K2 Plus-all"}).status == orca::SceneStatus::success);
         REQUIRE(orca::select_preset(orca::PresetChoice::printer, "Creality K2 Plus 0.4 nozzle").status == orca::SceneStatus::success);
@@ -1607,7 +1630,7 @@ TEST_CASE("The G-code is named after the process's filename_format", "[Adapter]"
                                                  [](int, const std::string&) {});
     REQUIRE(failed.status == orca::SliceStatus::success);
     CHECK(failed.output_name.empty());
-    CHECK(failed.output_name_error.find("Failed processing of the filename_format template.") != std::string::npos);
+    CHECK(failed.output_name_error.find("Processing of the filename_format template failed.") != std::string::npos);
 }
 
 TEST_CASE("Bundled K2 Plus profiles slice the calibration cube into Orca G-code", "[Adapter]")
@@ -1647,7 +1670,11 @@ TEST_CASE("Bundled K2 Plus profiles slice the calibration cube into Orca G-code"
     CHECK_FALSE(fs::exists(toolpaths + ".part"));
     libvgcode::GCodeInputData data;
     orcinus::toolpaths::Statistics statistics;
-    REQUIRE(orcinus::toolpaths::read_file(toolpaths, data, statistics));
+    orcinus::toolpaths::Belt belt;
+    REQUIRE(orcinus::toolpaths::read_file(toolpaths, data, statistics, belt));
+    // No belt view of a printer without a belt.
+    CHECK_FALSE(belt.enabled);
+    CHECK(belt.layer_zs.empty());
     // Layer i of the 0.2 mm process extrudes at (i + 1) * 0.2 mm, within float rounding.
     std::set<std::uint32_t> extrusion_layers;
     float worst_height_error = 0.0f;
@@ -3008,6 +3035,26 @@ TEST_CASE("A painting tool's section view hides the model beyond its plane", "[A
     REQUIRE(orca::end_painting().status == orca::SceneStatus::success);
 }
 
+TEST_CASE("The canvas's section view caps the models where its plane cuts them", "[Adapter][SectionView]")
+{
+    require_engine();
+    const orca::ModelInspection cube = orca::inspect_model({}, k2_plus_profiles(), output_path("section-view.mesh"), {});
+    REQUIRE(cube.status == orca::SceneStatus::success);
+    const std::vector<orca::PlateObject> plate = plate_of({}, matrix_of(cube));
+    const std::vector<double> center = matrix_of(cube);
+
+    // A plane across the middle of the cube facing up caps its lower half.
+    const orca::AssemblySection cut = orca::section_view_cut(plate, k2_plus_profiles(), {0.0, 0.0, 1.0, center[14]}, output_path("section-view-cut.mesh"));
+    INFO(cut.message);
+    REQUIRE(cut.status == orca::SceneStatus::success);
+    CHECK_FALSE(cut.mesh.empty());
+    // Over the cube it meets nothing.
+    const orca::AssemblySection above =
+        orca::section_view_cut(plate, k2_plus_profiles(), {0.0, 0.0, 1.0, center[14] + 50.0}, output_path("section-view-above.mesh"));
+    REQUIRE(above.status == orca::SceneStatus::success);
+    CHECK(above.mesh.empty());
+}
+
 TEST_CASE("A model painted with a filament prints with it", "[Adapter][Scene]")
 {
     require_engine();
@@ -3286,10 +3333,21 @@ TEST_CASE("A plate prints with several filaments the sidebar lists", "[Adapter][
     // The tab still edits the first filament.
     CHECK(changed.selection.filament == k2_plus_profiles().filament);
 
-    const orca::PresetState colored = orca::set_filament_color(1, "#123456");
+    const orca::PresetState colored = orca::set_filament_color(1, {"#123456"}, false);
     REQUIRE(colored.status == orca::SceneStatus::success);
     REQUIRE(colored.filament_colors.size() == 2);
     CHECK(colored.filament_colors[1] == "#123456");
+
+    // PlaterPresetComboBox::sync_colour_config() of a translucent gradient:
+    // the colours in order, the first as filament_colour, and type "0".
+    const orca::PresetState faded = orca::set_filament_color(1, {"#FF000080", "#00FF00", "#0000FF"}, true);
+    REQUIRE(faded.status == orca::SceneStatus::success);
+    CHECK(faded.filament_colors[1] == "#FF000080");
+    REQUIRE(faded.filament_multi_colors.size() >= 2);
+    CHECK(faded.filament_multi_colors[1] == "#FF000080 #00FF00 #0000FF");
+    REQUIRE(faded.filament_colour_types.size() >= 2);
+    CHECK(faded.filament_colour_types[1] == "0");
+    CHECK(orca::set_filament_color(1, {}, false).status != orca::SceneStatus::success);
 
     // Sidebar::delete_filament(): the plate keeps at least one filament.
     const orca::PresetState removed = orca::remove_filament(1);
@@ -4568,14 +4626,17 @@ TEST_CASE("The filament tab offers the extruder variants of a printer that has s
     INFO(added.message);
     REQUIRE(added.status == orca::SceneStatus::success);
 
-    const orca::PresetSettings filament = orca::describe_settings(orca::PresetKind::filament, {}, {});
+    // The tab opens on the page it showed last, which another test may have
+    // left on one without variant options, such as Dependencies; there the
+    // desktop hides the combo (Tab::update_variant_sizer_visibility()).
+    const orca::PresetSettings filament = orca::describe_settings(orca::PresetKind::filament, "Filament", {});
     INFO(filament.message + " | filament " + filament.preset);
     REQUIRE(filament.status == orca::SceneStatus::success);
     INFO("variants: " + std::to_string(filament.variants.size()));
     REQUIRE(filament.variants.size() > 1);
     CHECK(filament.variant == 0);
-    // generate_extruder_options(): "<drive>: <nozzle>".
-    CHECK(filament.variants.front().find(": ") != std::string::npos);
+    // generate_extruder_options(): "<drive> <nozzle flow tag>".
+    CHECK(filament.variants.front() == "Direct Drive SF");
 
     const orca::PresetSettings switched =
         orca::set_settings_variant(orca::PresetKind::filament, filament.active_page, 1, {});
@@ -5473,7 +5534,7 @@ TEST_CASE("Fix model closes an open mesh with CGAL", "[Adapter][Edit]")
     // The CgalFinished notification names what it repaired.
     REQUIRE(fixed.notices.size() == 1);
     CHECK(fixed.notices.front().id == "fix_finished");
-    CHECK(fixed.notices.front().text.front().msgid == "Following model object has been repaired");
+    CHECK(fixed.notices.front().text.front().msgid == "The following model object has been repaired");
 }
 
 TEST_CASE("Split to parts drops a flat shell, even the one the volume keeps", "[Adapter][Edit]")
@@ -5507,43 +5568,22 @@ TEST_CASE("Split to parts drops a flat shell, even the one the volume keeps", "[
     CHECK(split.objects.front().instances.front().size_x == Catch::Approx(20.0));
 }
 
-TEST_CASE("Fix model of a flat mesh fails and leaves the object as it was", "[Adapter][Edit]")
+TEST_CASE("A flat mesh is removed on import as an object with zero volume", "[Adapter][Import]")
 {
     require_engine();
-    // A 10 mm square 10 mm above the origin: a surface without thickness,
-    // whose signed volume still passes the zero-volume check of the import.
+    // A 10 mm square 10 mm above the origin: a surface without thickness. Up to
+    // OrcaSlicer 2.4.2 its signed volume passed the zero-volume check, and Fix
+    // model left the object without a volume, which crashed writing it
+    // (Crashlytics a0afdc96); 2.5.3 removes it on import, as load_files() does.
     const std::string obj = device_dir + "/tmp/import/flat-square.obj";
     write_text(obj, "v 0 0 10\nv 10 0 10\nv 10 10 10\nv 0 10 10\nf 1 2 3\nf 1 3 4\n");
     const orca::ImportedModels flat = orca::import_model(obj, k2_plus_profiles(), {}, import_prefix("flat-square"), {});
     INFO(flat.message);
-    REQUIRE(flat.objects.size() == 1);
-
-    // The repair drops the square as not a solid; the object would be left
-    // without a volume, which crashed writing it (Crashlytics a0afdc96).
-    const orca::ImportedModels fixed = orca::edit_object({plate_object_of(flat.objects.front())}, 0, orca::ObjectEdit::fix, -1,
-                                                         k2_plus_profiles(), import_prefix("flat-square-fixed"), {});
-    INFO(fixed.message);
-    REQUIRE(fixed.status == orca::SceneStatus::success);
-    CHECK(fixed.objects.empty());
-    REQUIRE(fixed.notices.size() == 1);
-    REQUIRE(fixed.notices.front().text.size() == 2);
-    CHECK(fixed.notices.front().text.front().msgid == "Failed to repair following model object");
-    CHECK(fixed.notices.front().text[1].args.back() == "The volume of the object is zero");
-
-    // Of several objects, the flat one is written as the plate has it, in its place.
-    const std::string cube = device_dir + "/tmp/import/fix-cube.obj";
-    write_text(cube, cube_obj(20.0));
-    const orca::ImportedModels solid = orca::import_model(cube, k2_plus_profiles(), {}, import_prefix("fix-cube"), {});
-    REQUIRE(solid.objects.size() == 1);
-    const orca::ImportedModels pair = orca::edit_objects({plate_object_of(solid.objects.front()), plate_object_of(flat.objects.front())}, {0, 1},
-                                                         orca::ObjectEdit::fix, k2_plus_profiles(), import_prefix("fix-pair"), {});
-    INFO(pair.message);
-    REQUIRE(pair.status == orca::SceneStatus::success);
-    REQUIRE(pair.objects.size() == 2);
-    CHECK(pair.objects[0].instances.front().facet_count == 12);
-    CHECK(pair.objects[1].instances.front().facet_count == 2);
-    REQUIRE(pair.notices.size() == 1);
-    CHECK(pair.notices.front().text.back().args.back() == "The volume of the object is zero");
+    CHECK(flat.objects.empty());
+    // Then load_files() finds nothing left of the file.
+    REQUIRE(flat.notices.size() == 2);
+    CHECK(flat.notices[0].id == "zero_volume");
+    CHECK(flat.notices[1].id == "no_geometry");
 }
 
 // A generated cylinder, a tenth of the bed wide, made 7 mm wide and moved into
@@ -5645,8 +5685,10 @@ TEST_CASE("Painting that does not fit the mesh is dropped instead of read past i
     profiles.filaments = {profiles.filament, profiles.filament};
     REQUIRE(orca::begin_painting(fine, orca::PaintKind::color, profiles, output_path("unfit-paint")).status == orca::SceneStatus::success);
     orca::PaintStroke stroke;
-    stroke.origin[0] = smoothed.objects.front().instances.front().instance_matrix[12];
-    stroke.origin[1] = smoothed.objects.front().instances.front().instance_matrix[13];
+    // Beside the middle of the top, where the subdivided triangles meet in an
+    // edge a ray straight down may pass between.
+    stroke.origin[0] = smoothed.objects.front().instances.front().instance_matrix[12] + 1.3;
+    stroke.origin[1] = smoothed.objects.front().instances.front().instance_matrix[13] + 0.7;
     stroke.origin[2] = 100.0;
     stroke.direction[2] = -1.0;
     stroke.state = 2;
@@ -5882,14 +5924,14 @@ TEST_CASE("Assemble makes one object of the selected objects and their copies, a
         INFO(fixed.message);
         REQUIRE(fixed.status == orca::SceneStatus::success);
         CHECK_FALSE(fixed.appended);
-        CHECK(fixed.objects.size() == 2);
+        // Closed cubes: ModelVolume::repair() modifies neither, so the plate keeps them.
+        CHECK(fixed.objects.empty());
         // One CgalFinished notification over both.
         REQUIRE(fixed.notices.size() == 1);
         CHECK(fixed.notices.front().id == "fix_finished");
-        REQUIRE(fixed.notices.front().text.size() == 5);
-        CHECK(fixed.notices.front().text.front().msgid_plural == "Following model objects have been repaired");
+        REQUIRE(fixed.notices.front().text.size() == 1);
+        CHECK(fixed.notices.front().text.front().msgid_plural == "%1$d model objects needed no repair.");
         CHECK(fixed.notices.front().text.front().count == 2);
-        CHECK(fixed.notices.front().text[2].msgid == "\n   - %s");
     }
     SECTION("the volumes of one object")
     {
@@ -5916,13 +5958,13 @@ TEST_CASE("Assemble makes one object of the selected objects and their copies, a
                                                               import_prefix("assembly-fixed"), {}, {0, 2});
         INFO(fixed.message);
         REQUIRE(fixed.status == orca::SceneStatus::success);
-        CHECK(fixed.objects.size() == 1);
+        CHECK(fixed.objects.empty());
         REQUIRE(fixed.notices.size() == 1);
         CHECK(fixed.notices.front().text.front().count == 2);
     }
 }
 
-TEST_CASE("An OBJ file with colours asks ObjColorDialog, and its OK paints the filaments it chose", "[Adapter][Import]")
+TEST_CASE("A file with colours asks TextureImportDialog, and its OK paints the filaments it chose", "[Adapter][Import][Texture]")
 {
     require_engine();
     // A 20 mm cube with red vertices at the bottom and blue ones at the top.
@@ -5944,67 +5986,273 @@ TEST_CASE("An OBJ file with colours asks ObjColorDialog, and its OK paints the f
     const orca::ImportedModels asked = orca::import_model(path, k2_plus_profiles(), {}, import_prefix("colored-cube"), {});
     INFO(asked.message);
     REQUIRE(asked.status == orca::SceneStatus::success);
-    REQUIRE(asked.obj_colors);
-    CHECK(asked.obj_color.lost_material_name.empty());
-    CHECK_FALSE(asked.obj_color.some_face_no_color);
-    // deal_algo(-1) finds the two colours.
-    REQUIRE(asked.obj_color.cluster_colors.size() == 2);
-    CHECK(asked.obj_color.recommended == 2);
-    // The clustering goes through Lab, which leaves the last bits of a colour: red and blue, nearly.
-    std::vector<std::string> colors = asked.obj_color.cluster_colors;
+    REQUIRE(asked.texture);
+    CHECK(asked.texture_file == 0);
+    CHECK(asked.objects.empty());
+    // run_textured_mesh_import_dialog(): the project's filaments.
+    REQUIRE_FALSE(asked.texture_question.filaments.empty());
+    CHECK(asked.texture_question.filaments.front().kind == orca::TextureFilamentKind::existing_physical);
+    CHECK(asked.texture_question.filaments.front().project_index == 0);
+    // Preset::label(false): the preset's alias.
+    CHECK(asked.texture_question.filaments.front().name == "Generic PLA");
+    CHECK(fs::exists(asked.texture_question.original_mesh));
+    CHECK(fs::exists(asked.texture_question.original_colors));
+
+    // start_computation(): two colours, the bottom's red and the top's blue.
+    orca::TexturePaintingRequest request;
+    request.color_count = 2;
+    std::vector<int> told;
+    const orca::TexturePainting painting =
+        orca::texture_painting(path, request, output_path("colored-cube-painting"), [&told](const int percent) { told.push_back(percent); });
+    REQUIRE(painting.ok);
+    CHECK_FALSE(painting.repair_required);
+    REQUIRE(painting.cluster_colors.size() == 2);
+    CHECK(fs::exists(painting.painted_mesh));
+    CHECK(fs::exists(painting.painted_colors));
+    CHECK_FALSE(told.empty());
+    std::vector<std::string> colors = painting.cluster_colors;
     std::sort(colors.begin(), colors.end());
-    CHECK(colors[0].substr(5) == "FF");
-    CHECK(colors[1].substr(1, 2) == "FF");
-    // The dialog's number of colours clusters them again.
-    CHECK(orca::obj_color_clusters(path, 1).size() == 1);
-    const std::vector<std::string> two = orca::obj_color_clusters(path, 2);
-    REQUIRE(two.size() == 2);
-    // The dialog's thumbnail: the object painted with the boxes' filaments.
-    {
-        orca::ObjColorChoice shown;
-        shown.chosen = true;
-        shown.cluster_filaments = {1, 2};
-        const orca::ImportedModels preview = orca::obj_color_preview(path, shown, import_prefix("colored-cube-preview"));
-        INFO(preview.message);
-        REQUIRE(preview.status == orca::SceneStatus::success);
-        REQUIRE(preview.objects.size() == 1);
-        CHECK(preview.objects.front().instances.size() == 1);
-        CHECK_FALSE(preview.objects.front().painted.empty());
-    }
+    CHECK(colors[0].substr(5) > colors[0].substr(1, 2));
+    CHECK(colors[1].substr(1, 2) > colors[1].substr(5));
 
     SECTION("OK")
     {
-        orca::ObjColorChoice choice;
-        choice.chosen = true;
-        choice.cluster_filaments = {1, 2};
+        orca::TextureImportChoice choice;
+        choice.answer = orca::TextureImportAnswer::confirmed;
+        choice.cluster_filaments = {0, 1};
         const orca::ImportedModels loaded = orca::import_model(path, k2_plus_profiles(), {}, import_prefix("colored-cube-ok"), {},
                                                                orca::ModelLoad::geometry, false, {}, choice);
         INFO(loaded.message);
         REQUIRE(loaded.status == orca::SceneStatus::success);
-        CHECK_FALSE(loaded.obj_colors);
+        CHECK_FALSE(loaded.texture);
         REQUIRE(loaded.objects.size() == 1);
-        // The faces of both colours are painted, and the object prints with the first cluster's filament.
+        // The faces of both colours are painted, and the object prints with the
+        // lowest filament it uses.
         CHECK_FALSE(loaded.objects.front().painted.empty());
-        // The 3D view draws the triangles of both filaments over it.
-        const orca::PaintingState colors = orca::painted_colors(plate_object_of(loaded.objects.front()), k2_plus_profiles(), output_path("colored-cube-colors"));
-        INFO(colors.message);
-        REQUIRE(colors.status == orca::SceneStatus::success);
-        std::vector<int> states = colors.states;
+        const orca::ModelSettings& settings = loaded.objects.front().settings;
+        const auto extruder = std::find(settings.keys.begin(), settings.keys.end(), "extruder");
+        REQUIRE(extruder != settings.keys.end());
+        CHECK(settings.values[std::size_t(extruder - settings.keys.begin())] == "1");
+        const orca::PaintingState painted = orca::painted_colors(plate_object_of(loaded.objects.front()), k2_plus_profiles(), output_path("colored-cube-colors"));
+        INFO(painted.message);
+        REQUIRE(painted.status == orca::SceneStatus::success);
+        std::vector<int> states = painted.states;
         std::sort(states.begin(), states.end());
         CHECK(states == std::vector<int>{1, 2});
     }
-    SECTION("Cancel")
+    SECTION("Skip Matching")
     {
-        orca::ObjColorChoice choice;
-        choice.chosen = true;
-        const orca::ImportedModels loaded = orca::import_model(path, k2_plus_profiles(), {}, import_prefix("colored-cube-cancel"), {},
+        orca::TextureImportChoice choice;
+        choice.answer = orca::TextureImportAnswer::skipped;
+        const orca::ImportedModels loaded = orca::import_model(path, k2_plus_profiles(), {}, import_prefix("colored-cube-skip"), {},
                                                                orca::ModelLoad::geometry, false, {}, choice);
         INFO(loaded.message);
         REQUIRE(loaded.objects.size() == 1);
         CHECK(loaded.objects.front().painted.empty());
+        CHECK(loaded.notices.empty());
     }
-    // The load ended, and its colours are let go.
-    CHECK(orca::obj_color_clusters(path, 2).empty());
+    SECTION("A failed first computation imports the geometry with a warning")
+    {
+        orca::TextureImportChoice choice;
+        choice.answer = orca::TextureImportAnswer::failed;
+        const orca::ImportedModels loaded = orca::import_model(path, k2_plus_profiles(), {}, import_prefix("colored-cube-failed"), {},
+                                                               orca::ModelLoad::geometry, false, {}, choice);
+        INFO(loaded.message);
+        REQUIRE(loaded.objects.size() == 1);
+        CHECK(loaded.objects.front().painted.empty());
+        REQUIRE(loaded.notices.size() == 1);
+        CHECK(loaded.notices.front().id == "texture_import_failed");
+    }
+    // The load ended, and its texture is let go.
+    CHECK_FALSE(orca::texture_painting(path, request, output_path("colored-cube-released")).ok);
+}
+
+TEST_CASE("A GLB file with a texture asks TextureImportDialog, which finds its two colours", "[Adapter][Import][Texture]")
+{
+    require_engine();
+    const std::string path = device_dir + "/data/texture_import/two_color_png.glb";
+    const orca::ImportedModels asked = orca::import_model(path, k2_plus_profiles(), {}, import_prefix("two-color-glb"), {});
+    INFO(asked.message);
+    REQUIRE(asked.status == orca::SceneStatus::success);
+    REQUIRE(asked.texture);
+    // The dialog's first computation: "Auto" colours.
+    const orca::TexturePainting painting = orca::texture_painting(path, {}, output_path("two-color-glb-painting"));
+    REQUIRE(painting.ok);
+    REQUIRE(painting.cluster_colors.size() >= 2);
+
+    orca::TextureImportChoice choice;
+    choice.answer = orca::TextureImportAnswer::confirmed;
+    for (std::size_t cluster = 0; cluster < painting.cluster_colors.size(); ++cluster) {
+        choice.cluster_filaments.push_back(int(cluster % 2));
+    }
+    const orca::ImportedModels loaded = orca::import_model(path, k2_plus_profiles(), {}, import_prefix("two-color-glb-ok"), {},
+                                                           orca::ModelLoad::geometry, false, {}, choice);
+    INFO(loaded.message);
+    REQUIRE(loaded.status == orca::SceneStatus::success);
+    REQUIRE(loaded.objects.size() == 1);
+    CHECK_FALSE(loaded.objects.front().painted.empty());
+}
+
+namespace {
+
+// The texture file of the "Original" view (texture_file_magic of texture_import.cpp).
+struct OriginalTexture {
+    std::vector<std::array<std::uint32_t, 2>> sizes;
+    std::vector<std::vector<unsigned char>> pixels;
+    std::vector<std::int32_t> faces;
+    std::vector<std::array<float, 6>> uvs;
+};
+
+OriginalTexture read_original_texture(const std::string& path)
+{
+    std::ifstream in(path, std::ios::binary);
+    std::array<char, 4> magic{};
+    in.read(magic.data(), 4);
+    REQUIRE(std::string(magic.data(), 4) == "OTEX");
+    const auto read_u32 = [&in]() {
+        std::uint32_t value = 0;
+        in.read(reinterpret_cast<char*>(&value), sizeof(value));
+        return value;
+    };
+    REQUIRE(read_u32() == 1);
+    OriginalTexture texture;
+    const std::uint32_t images = read_u32();
+    for (std::uint32_t i = 0; i < images; ++i) {
+        const std::uint32_t width = read_u32();
+        const std::uint32_t height = read_u32();
+        texture.sizes.push_back({width, height});
+        std::vector<unsigned char> pixels(std::size_t(width) * height * 3);
+        in.read(reinterpret_cast<char*>(pixels.data()), std::streamsize(pixels.size()));
+        texture.pixels.push_back(std::move(pixels));
+    }
+    const std::uint32_t faces = read_u32();
+    for (std::uint32_t i = 0; i < faces; ++i) {
+        std::int32_t id = 0;
+        in.read(reinterpret_cast<char*>(&id), sizeof(id));
+        std::array<float, 6> uv{};
+        in.read(reinterpret_cast<char*>(uv.data()), sizeof(uv));
+        texture.faces.push_back(id);
+        texture.uvs.push_back(uv);
+    }
+    REQUIRE(in.good());
+    return texture;
+}
+
+// A 4 x 2 PNG image: its left half red, its right half blue.
+const std::vector<unsigned char> two_color_png = {
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x04, 0x00,
+    0x00, 0x00, 0x02, 0x08, 0x02, 0x00, 0x00, 0x00, 0xF0, 0xCA, 0xEA, 0x34, 0x00, 0x00, 0x00, 0x13, 0x49, 0x44, 0x41, 0x54, 0x78,
+    0xDA, 0x63, 0xF8, 0xCF, 0xC0, 0x00, 0x44, 0x60, 0xE2, 0x3F, 0x03, 0x32, 0x07, 0x00, 0x67, 0xB2, 0x07, 0xF9, 0xF7, 0x92, 0x56,
+    0x82, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82};
+
+// A 20 mm cube whose bottom, front and left faces take the red half of the
+// texture and the others the blue half, through one material whose map_Kd
+// names the image in another case than its file's.
+const char* const textured_cube_obj = R"(mtllib cube.mtl
+v 0 0 0
+v 20 0 0
+v 20 20 0
+v 0 20 0
+v 0 0 20
+v 20 0 20
+v 20 20 20
+v 0 20 20
+vt 0.25 0.5
+vt 0.75 0.5
+usemtl Painted
+f 1/1 3/1 2/1
+f 1/1 4/1 3/1
+f 1/1 2/1 6/1
+f 1/1 6/1 5/1
+f 1/1 5/1 8/1
+f 1/1 8/1 4/1
+f 5/2 6/2 7/2
+f 5/2 7/2 8/2
+f 4/2 8/2 7/2
+f 4/2 7/2 3/2
+f 2/2 3/2 7/2
+f 2/2 7/2 6/2
+)";
+
+}  // namespace
+
+TEST_CASE("An OBJ file with its MTL file and texture beside it shows the texture in TextureImportDialog", "[Adapter][Import][Texture]")
+{
+    require_engine();
+    // The files as they lie in a folder the user granted, or as the app unzips
+    // them from an archive: the MTL file beside the OBJ file, the image in a folder.
+    const std::string folder = device_dir + "/tmp/import/textured-cube";
+    fs::remove_all(folder);
+    const std::string obj = folder + "/cube.obj";
+    write_text(obj, textured_cube_obj);
+
+    SECTION("with its texture")
+    {
+        write_text(folder + "/cube.mtl", "newmtl Painted\nKd 1 1 1\nmap_Kd -s 1 1 1 Textures/Two_Colors.PNG\n");
+        write_text(folder + "/textures/two_colors.png", std::string(two_color_png.begin(), two_color_png.end()));
+        const orca::ImportedModels asked = orca::import_model(obj, k2_plus_profiles(), {}, import_prefix("textured-cube"), {});
+        INFO(asked.message);
+        REQUIRE(asked.status == orca::SceneStatus::success);
+        REQUIRE(asked.texture);
+        CHECK(fs::exists(asked.texture_question.original_mesh));
+        CHECK(fs::exists(asked.texture_question.original_colors));
+        REQUIRE_FALSE(asked.texture_question.original_texture.empty());
+        // set_texture_render_data(): the image in RGB, and every face on it
+        // with the UVs its corners name, V turned as obj_to_textured_mesh() turns it.
+        const OriginalTexture texture = read_original_texture(asked.texture_question.original_texture);
+        REQUIRE(texture.sizes.size() == 1);
+        CHECK(texture.sizes.front() == std::array<std::uint32_t, 2>{4, 2});
+        const std::vector<unsigned char>& pixels = texture.pixels.front();
+        CHECK(std::vector<unsigned char>(pixels.begin(), pixels.begin() + 3) == std::vector<unsigned char>{255, 0, 0});
+        CHECK(std::vector<unsigned char>(pixels.begin() + 9, pixels.begin() + 12) == std::vector<unsigned char>{0, 0, 255});
+        REQUIRE(texture.faces.size() == 12);
+        CHECK(std::all_of(texture.faces.begin(), texture.faces.end(), [](const std::int32_t id) { return id == 0; }));
+        CHECK(texture.uvs.front()[0] == Catch::Approx(0.25f));
+        CHECK(texture.uvs.front()[1] == Catch::Approx(0.5f));
+        CHECK(texture.uvs.back()[0] == Catch::Approx(0.75f));
+
+        // The texture's two colours are the painting's.
+        orca::TexturePaintingRequest request;
+        request.color_count = 2;
+        const orca::TexturePainting painting = orca::texture_painting(obj, request, output_path("textured-cube-painting"));
+        REQUIRE(painting.ok);
+        REQUIRE(painting.cluster_colors.size() == 2);
+        orca::TextureImportChoice skip;
+        skip.answer = orca::TextureImportAnswer::skipped;
+        const orca::ImportedModels loaded = orca::import_model(obj, k2_plus_profiles(), {}, import_prefix("textured-cube-skip"), {},
+                                                               orca::ModelLoad::geometry, false, {}, skip);
+        REQUIRE(loaded.objects.size() == 1);
+    }
+    SECTION("without its MTL file the geometry loads alone")
+    {
+        const orca::ImportedModels loaded = orca::import_model(obj, k2_plus_profiles(), {}, import_prefix("textured-cube-alone"), {});
+        INFO(loaded.message);
+        REQUIRE(loaded.status == orca::SceneStatus::success);
+        CHECK_FALSE(loaded.texture);
+        CHECK(loaded.objects.size() == 1);
+    }
+}
+
+TEST_CASE("Orca's textured sphere shows its JPEG texture from a folder beside it", "[Adapter][Import][Texture]")
+{
+    require_engine();
+    const std::string path = device_dir + "/data/texture_import/two_color_sphere/test_two_color_sphere_textured.obj";
+    const orca::ImportedModels asked = orca::import_model(path, k2_plus_profiles(), {}, import_prefix("textured-sphere"), {});
+    INFO(asked.message);
+    REQUIRE(asked.status == orca::SceneStatus::success);
+    REQUIRE(asked.texture);
+    REQUIRE_FALSE(asked.texture_question.original_texture.empty());
+    const OriginalTexture texture = read_original_texture(asked.texture_question.original_texture);
+    // Both materials name textures/two_color.jpg, which loads once.
+    REQUIRE(texture.sizes.size() == 1);
+    CHECK(texture.sizes.front() == std::array<std::uint32_t, 2>{8, 8});
+    CHECK_FALSE(texture.faces.empty());
+    CHECK(std::all_of(texture.faces.begin(), texture.faces.end(), [](const std::int32_t id) { return id == 0; }));
+    // The load ended, and its texture is let go.
+    orca::TextureImportChoice skip;
+    skip.answer = orca::TextureImportAnswer::skipped;
+    CHECK(orca::import_model(path, k2_plus_profiles(), {}, import_prefix("textured-sphere-skip"), {}, orca::ModelLoad::geometry, false, {}, skip)
+              .objects.size() == 1);
 }
 
 TEST_CASE("A model that looks like metres offers to be scaled to millimetres", "[Adapter][Import]")
@@ -6218,6 +6466,37 @@ TEST_CASE("A primitive joins the plate as an object of its own", "[Adapter][Copy
     SECTION("an unknown shape is refused")
     {
         CHECK(orca::add_primitive({}, "Pyramid", "Pyramid", k2_plus_profiles(), output_path("pyramid")).status != orca::SceneStatus::success);
+    }
+}
+
+TEST_CASE("A primitive takes the size PrimitiveSizeDialog asks for", "[Adapter][PrimitiveSize]")
+{
+    require_engine();
+    SECTION("a cube of 10 x 20 x 30 mm")
+    {
+        const orca::ImportedModels added = orca::add_primitive({}, "Cube", "Cube", k2_plus_profiles(), output_path("sized-cube"), {10.0, 20.0, 30.0});
+
+        INFO(added.message);
+        REQUIRE(added.status == orca::SceneStatus::success);
+        REQUIRE(added.objects.size() == 1);
+        REQUIRE(added.objects.front().instances.size() == 1);
+        const orca::ModelInspection& cube = added.objects.front().instances.front();
+        CHECK(cube.size_x == Catch::Approx(10.0).margin(0.01));
+        CHECK(cube.size_y == Catch::Approx(20.0).margin(0.01));
+        CHECK(cube.size_z == Catch::Approx(30.0).margin(0.01));
+    }
+    SECTION("a size of other count, or not above zero, leaves the default")
+    {
+        for (const std::vector<double>& size : {std::vector<double>{10.0, 20.0}, std::vector<double>{10.0, 0.0, 30.0}}) {
+            const orca::ImportedModels added = orca::add_primitive({}, "Cube", "Cube", k2_plus_profiles(), output_path("unsized-cube"), size);
+
+            INFO(added.message);
+            REQUIRE(added.status == orca::SceneStatus::success);
+            REQUIRE(added.objects.size() == 1);
+            REQUIRE(added.objects.front().instances.size() == 1);
+            // 10% of the K2 Plus's 350 mm bed.
+            CHECK(added.objects.front().instances.front().size_x == Catch::Approx(35.0).margin(0.01));
+        }
     }
 }
 
@@ -6547,7 +6826,7 @@ TEST_CASE("Reload from disk gives a volume the mesh its file has now", "[Adapter
         CHECK(object.volume_origin.mesh_offset[0] == Catch::Approx(10.0));
         CHECK(object.volume_input_file == changed);
     }
-    SECTION("a file of the volume's name with colours asks ObjColorDialog, and its answer paints the volume")
+    SECTION("a file of the volume's name with colours reloads its geometry without a question, as OrcaSlicer 2.5 does")
     {
         const fs::path folder = fs::path(device_dir) / "tmp" / "reload-colored";
         fs::remove_all(folder);
@@ -6565,19 +6844,12 @@ TEST_CASE("Reload from disk gives a volume the mesh its file has now", "[Adapter
         const std::string changed = (folder / "20mm_cube.obj").string();
         write_text(changed, obj);
 
-        const orca::ImportedModels asked = orca::reload_volumes(plate, 0, {0}, changed, k2_plus_profiles(), import_prefix("reload-asked"));
-        INFO(asked.message);
-        REQUIRE(asked.obj_colors);
-        CHECK(asked.obj_color.cluster_colors.size() == 2);
-        orca::ObjColorChoice choice;
-        choice.chosen = true;
-        choice.cluster_filaments = {1, 2};
-        const orca::ImportedModels reloaded =
-            orca::reload_volumes(plate, 0, {0}, changed, k2_plus_profiles(), import_prefix("reload-painted"), choice);
+        const orca::ImportedModels reloaded = orca::reload_volumes(plate, 0, {0}, changed, k2_plus_profiles(), import_prefix("reload-colored"));
         INFO(reloaded.message);
+        REQUIRE(reloaded.status == orca::SceneStatus::success);
+        CHECK_FALSE(reloaded.texture);
         REQUIRE(reloaded.objects.size() == 1);
-        CHECK_FALSE(reloaded.objects.front().painted.empty());
-        orca::release_obj_colors();
+        CHECK(reloaded.objects.front().painted.empty());
     }
     SECTION("a file of another name reloads nothing")
     {
@@ -9307,7 +9579,7 @@ TEST_CASE("The brim ears tool places, generates and checks ears on the first lay
     INFO(opened.message);
     REQUIRE(opened.status == orca::SceneStatus::success);
     CHECK_FALSE(opened.painted);
-    CHECK(opened.default_head_diameter > 0.0);
+    CHECK(opened.default_head_radius > 0.0);
     CHECK(opened.detection_radius_max > 0.0);
 
     // A press on the top of the cube places an ear on the plate under it.
@@ -9334,11 +9606,11 @@ TEST_CASE("The brim ears tool places, generates and checks ears on the first lay
     CHECK(orca::hit_brim_ears({cx + 2.0, cy + 3.0, 100.0}, {0.0, 0.0, -1.0}, {0.0, 0.0, 1.0, 25.0}).hit);
 
     // Auto-generate at 125 degrees: an ear at each of the cube's four corners, which touch its first layer.
-    const std::vector<double> generated = orca::generate_brim_ears({}, 125.0, 1.0, opened.default_head_diameter);
+    const std::vector<double> generated = orca::generate_brim_ears({}, 125.0, 1.0, opened.default_head_radius);
     REQUIRE(generated.size() == 4 * 4);
     CHECK(orca::check_brim_ears(generated).empty());
     // Again: the same ears are not added twice.
-    CHECK(orca::generate_brim_ears(generated, 125.0, 1.0, opened.default_head_diameter).size() == generated.size());
+    CHECK(orca::generate_brim_ears(generated, 125.0, 1.0, opened.default_head_radius).size() == generated.size());
 
     // An ear far off the cube touches nothing.
     std::vector<double> with_single = generated;
@@ -9538,6 +9810,8 @@ TEST_CASE("A newer system bundle is cached, offered, installed and loaded as the
             fs::remove_all(system / "Creality");
             copy_tree(backup / "Creality", system / "Creality");
             fs::copy_file(backup / "Creality.json", system / "Creality.json", fs::copy_options::overwrite_existing);
+            // The preset cache the update was loaded into would shadow the profile put back.
+            fs::remove(system / "Creality.opc");
             fs::remove_all(ota);
             fs::remove_all(backup);
             orca::reload_system_presets();
@@ -9815,7 +10089,8 @@ TEST_CASE("A G-code file and a sliced plate's .gcode.3mf open in the preview, as
     }
     libvgcode::GCodeInputData data;
     orcinus::toolpaths::Statistics statistics;
-    REQUIRE(orcinus::toolpaths::read_file(toolpaths, data, statistics));
+    orcinus::toolpaths::Belt belt;
+    REQUIRE(orcinus::toolpaths::read_file(toolpaths, data, statistics, belt));
     REQUIRE_FALSE(data.vertices.empty());
     CHECK(data.vertices.back().layer_id + 1 == opened.layer_count);
     CHECK(statistics.total_cost == Catch::Approx(opened.total_cost));
@@ -9835,7 +10110,7 @@ TEST_CASE("A G-code file and a sliced plate's .gcode.3mf open in the preview, as
     const std::string second = output_path("opened-second.toolpaths");
     REQUIRE(orca::load_gcode(gcode, second, {}, 1, 2, false).toolpaths_written);
     libvgcode::GCodeInputData moved;
-    REQUIRE(orcinus::toolpaths::read_file(second, moved, statistics));
+    REQUIRE(orcinus::toolpaths::read_file(second, moved, statistics, belt));
     CHECK(min_x(moved) == Catch::Approx(min_x(data) + 420.0f).margin(0.01));
 
     // "does not contain valid G-code.": a file without moves has no layers.
@@ -9882,4 +10157,2423 @@ TEST_CASE("A G-code file and a sliced plate's .gcode.3mf open in the preview, as
     CHECK_FALSE(modelled.objects.empty());
     REQUIRE_FALSE(modelled.plates.empty());
     CHECK(modelled.plates.front().gcode_path.empty());
+}
+
+
+TEST_CASE("Mixed filaments follow the physical ones, blend their colours and keep their components", "[Adapter][Presets][Mixed]")
+{
+    require_engine();
+    REQUIRE(orca::select_preset(orca::PresetChoice::printer, "Creality K2 Plus 0.4 nozzle").status == orca::SceneStatus::success);
+    REQUIRE(orca::select_preset(orca::PresetChoice::filament, "Generic PLA @K2 Plus-all").status == orca::SceneStatus::success);
+    REQUIRE(orca::set_filament_color(0, {"#FFFFFF"}, false).status == orca::SceneStatus::success);
+    const orca::PresetState two = orca::add_filament("#0000FF");
+    REQUIRE(two.status == orca::SceneStatus::success);
+    REQUIRE(two.physical_filaments == 2);
+    CHECK(two.mixed_filaments.empty());
+
+    // MixedFilamentDialog: the preview of white and blue, half and half, and the
+    // same-type pairs it recommends.
+    orca::MixedFilament mix;
+    mix.components = {1, 2};
+    mix.ratios = {50, 50};
+    const orca::MixedFilamentPreview preview = orca::preview_mixed_filament(mix);
+    REQUIRE(preview.status == orca::SceneStatus::success);
+    CHECK(preview.color.size() == 7);
+    CHECK(preview.ramp.empty());
+    CHECK_FALSE(preview.has_unselected);
+    CHECK(preview.mismatched_types.empty());
+    REQUIRE(preview.recommendations.size() == 1);
+    CHECK(preview.recommendations.front().components == std::vector<int>{1, 2});
+    orca::MixedFilament unselected = mix;
+    unselected.components = {1, 0};
+    CHECK(orca::preview_mixed_filament(unselected).has_unselected);
+
+    // create_mixed_filament_from_result(): the last slot, coloured with the blend.
+    const orca::PresetState mixed = orca::add_mixed_filament(mix);
+    REQUIRE(mixed.status == orca::SceneStatus::success);
+    REQUIRE(mixed.selection.filaments.size() == 3);
+    CHECK(mixed.physical_filaments == 2);
+    REQUIRE(mixed.mixed_filaments.size() == 1);
+    CHECK(mixed.mixed_filaments.front().slot == 2);
+    CHECK(mixed.mixed_filaments.front().mix.components == std::vector<int>{1, 2});
+    CHECK(mixed.mixed_filaments.front().mix.ratios == std::vector<int>{50, 50});
+    CHECK_FALSE(mixed.mixed_filaments.front().broken);
+    CHECK(mixed.filament_colors[2] == orca::preview_mixed_filament(mix).color);
+
+    // edit_mixed_filament(): a gradient has a ramp from the bottom up.
+    orca::MixedFilament gradient = mix;
+    gradient.gradient = true;
+    const orca::PresetState edited = orca::edit_mixed_filament(2, gradient);
+    REQUIRE(edited.status == orca::SceneStatus::success);
+    REQUIRE(edited.mixed_filaments.size() == 1);
+    CHECK(edited.mixed_filaments.front().mix.gradient);
+    CHECK(edited.mixed_filaments.front().mix.gradient_direction == 0);
+    CHECK_FALSE(edited.mixed_filaments.front().ramp.empty());
+
+    // A cube on the mix prints with both of its filaments, one sublayer after another.
+    {
+        std::vector<orca::PlateObject> objects = plate_of({});
+        objects.front().settings.keys = {"extruder"};
+        objects.front().settings.values = {"3"};
+        orca::ProfileSelection profiles = k2_plus_profiles();
+        profiles.filaments = edited.selection.filaments;
+        const std::string output = output_path("mixed.gcode");
+        const orca::SliceResult sliced = orca::slice("mixed", objects, output, {}, profiles, {}, [](int, const std::string&) {});
+        INFO(sliced.message);
+        REQUIRE(sliced.status == orca::SliceStatus::success);
+        const std::string gcode = read_file(output);
+        CHECK(gcode.find("\nT0") != std::string::npos);
+        CHECK(gcode.find("\nT1") != std::string::npos);
+    }
+
+    // Sidebar::add_custom_filament(): a physical filament goes in before the mix.
+    const orca::PresetState three = orca::add_filament("#FF0000");
+    REQUIRE(three.status == orca::SceneStatus::success);
+    CHECK(three.physical_filaments == 3);
+    REQUIRE(three.mixed_filaments.size() == 1);
+    CHECK(three.mixed_filaments.front().slot == 3);
+    CHECK(three.filament_colors[2] == "#FF0000");
+    CHECK(three.mixed_filaments.front().mix.components == std::vector<int>{1, 2});
+
+    // A component that leaves breaks the mix (update_num_filaments() remaps it to 0).
+    const orca::PresetState removed = orca::remove_filament(1);
+    REQUIRE(removed.status == orca::SceneStatus::success);
+    REQUIRE(removed.mixed_filaments.size() == 1);
+    CHECK(removed.mixed_filaments.front().slot == 2);
+    CHECK(removed.mixed_filaments.front().broken);
+
+    // Back to one filament for the other tests.
+    REQUIRE(orca::remove_filament(2).status == orca::SceneStatus::success);
+    REQUIRE(orca::remove_filament(1).status == orca::SceneStatus::success);
+    CHECK(orca::describe_presets().mixed_filaments.empty());
+}
+
+TEST_CASE("A mixed filament keeps its custom gradient curve, which its ramp follows", "[Adapter][Presets][Mixed][GradientCurve]")
+{
+    require_engine();
+    REQUIRE(orca::select_preset(orca::PresetChoice::printer, "Creality K2 Plus 0.4 nozzle").status == orca::SceneStatus::success);
+    REQUIRE(orca::select_preset(orca::PresetChoice::filament, "Generic PLA @K2 Plus-all").status == orca::SceneStatus::success);
+    REQUIRE(orca::set_filament_color(0, {"#FFFFFF"}, false).status == orca::SceneStatus::success);
+    REQUIRE(orca::add_filament("#0000FF").status == orca::SceneStatus::success);
+    const auto red_of = [](const std::string& hex) { return std::stoi(hex.substr(1, 2), nullptr, 16); };
+
+    // GradientCurveEditor: white 90 % at the bottom and the top, 10 % half way up.
+    orca::MixedFilament mix;
+    mix.components = {1, 2};
+    mix.ratios = {50, 50};
+    mix.gradient = true;
+    mix.gradient_curve = {{0.0, 0.9}, {0.5, 0.1}, {1.0, 0.9}};
+    const orca::MixedFilamentPreview preview = orca::preview_mixed_filament(mix);
+    REQUIRE(preview.ramp.size() >= 3);
+    const std::string bottom = preview.ramp.front();
+    const std::string middle = preview.ramp[preview.ramp.size() / 2];
+    const std::string top = preview.ramp.back();
+    CHECK(std::abs(red_of(bottom) - red_of(top)) <= 2);
+    CHECK(red_of(middle) + 64 < red_of(bottom));
+
+    // add_mixed_filament(): the curve is kept, and the sidebar's ramp is the dialog's.
+    const orca::PresetState added = orca::add_mixed_filament(mix);
+    REQUIRE(added.status == orca::SceneStatus::success);
+    REQUIRE(added.mixed_filaments.size() == 1);
+    const orca::MixedFilament kept = added.mixed_filaments.front().mix;
+    REQUIRE(kept.gradient_curve.size() == 3);
+    CHECK(kept.gradient_curve[1].x == Catch::Approx(0.5));
+    CHECK(kept.gradient_curve[1].y == Catch::Approx(0.1));
+    CHECK_FALSE(std::isfinite(kept.gradient_curve[1].m_out));
+    CHECK(added.mixed_filaments.front().ramp == preview.ramp);
+
+    // A bent segment keeps its tangent; the straight line of the direction is no custom curve.
+    orca::MixedFilament bent = mix;
+    bent.gradient_curve[0].m_out = -1.5;
+    const orca::PresetState edited = orca::edit_mixed_filament(2, bent);
+    REQUIRE(edited.mixed_filaments.size() == 1);
+    REQUIRE(edited.mixed_filaments.front().mix.gradient_curve.size() == 3);
+    CHECK(edited.mixed_filaments.front().mix.gradient_curve[0].m_out == Catch::Approx(-1.5));
+    orca::MixedFilament straight = mix;
+    straight.gradient_curve = {{0.0, 0.9}, {1.0, 0.1}};
+    const orca::PresetState linear = orca::edit_mixed_filament(2, straight);
+    REQUIRE(linear.mixed_filaments.size() == 1);
+    CHECK(linear.mixed_filaments.front().mix.gradient_curve.empty());
+
+    REQUIRE(orca::remove_filament(2).status == orca::SceneStatus::success);
+    REQUIRE(orca::remove_filament(1).status == orca::SceneStatus::success);
+}
+
+TEST_CASE("Decompose Color makes a colour of the project's filaments or of PLA Basic's base colours", "[Adapter][Presets][Mixed][Decompose]")
+{
+    require_engine();
+    // Catch runs the cases in random order: the case installs the printer it
+    // takes, as the setup wizard does, and starts from the one filament the
+    // others may have left more of, whose preset the filament choice sets.
+    const orca::PresetState installed = orca::apply_setup({"Bambu Lab A1"}, {"Bambu PLA Basic @BBL A1"});
+    INFO(installed.message);
+    REQUIRE(installed.status == orca::SceneStatus::success);
+    REQUIRE(orca::select_preset(orca::PresetChoice::printer, "Bambu Lab A1 0.4 nozzle").status == orca::SceneStatus::success);
+    for (std::size_t count = orca::describe_presets().selection.filaments.size(); count > 1; --count) {
+        REQUIRE(orca::remove_filament(std::int64_t(count) - 1).status == orca::SceneStatus::success);
+    }
+    REQUIRE(orca::select_preset(orca::PresetChoice::filament, "Bambu PLA Basic @BBL A1").status == orca::SceneStatus::success);
+    REQUIRE(orca::describe_presets().selection.filaments == std::vector<std::string>{"Bambu PLA Basic @BBL A1"});
+    REQUIRE(orca::set_filament_color(0, {"#808080"}, false).status == orca::SceneStatus::success);
+    REQUIRE(orca::add_filament("#FFFFFF", "Bambu PLA Basic @BBL A1").status == orca::SceneStatus::success);
+    REQUIRE(orca::add_filament("#000000", "Bambu PLA Basic @BBL A1").status == orca::SceneStatus::success);
+
+    // Sidebar::decompose_filament_color() of the grey filament.
+    const orca::ColorDecomposition grey = orca::decompose_color(0, "", "");
+    INFO(grey.message);
+    REQUIRE(grey.status == orca::SceneStatus::success);
+    CHECK(grey.target == "#808080");
+    CHECK(grey.source == 0);
+    CHECK(grey.filament_count == 3);
+    CHECK(grey.preferred_type == "PLA Basic");
+    CHECK(grey.types == std::vector<std::string>{"PLA Basic", "PLA Basic", "PLA Basic"});
+    CHECK(grey.official == std::vector<bool>{true, true, true});
+    REQUIRE(grey.results.size() == 3);
+
+    // The material list: white and black, the source left out.
+    const orca::ColorDecomposeResult& list = grey.results[0];
+    CHECK(list.mode == orca::ColorDecomposeMode::material_list);
+    REQUIRE(list.components.size() == 2);
+    int ratio_sum = 0;
+    for (const orca::DecomposeComponent& component : list.components) {
+        CHECK((component.filament == 2 || component.filament == 3));
+        ratio_sum += component.ratio;
+    }
+    CHECK(ratio_sum == 100);
+    REQUIRE(list.mixable);
+    CHECK(list.missing.empty());
+    CHECK(list.new_physical == 0);
+    CHECK(list.mix.components.size() == 2);
+
+    // CMYW: white is the project's white PLA Basic, every other base colour joins with Bambu PLA Basic.
+    const orca::ColorDecomposeResult& cmyw = grey.results[1];
+    CHECK(cmyw.mode == orca::ColorDecomposeMode::cmyw);
+    REQUIRE(cmyw.components.size() >= 2);
+    REQUIRE(cmyw.mixable);
+    std::size_t missing = 0;
+    for (std::size_t i = 0; i < cmyw.components.size(); ++i) {
+        const orca::DecomposeComponent& component = cmyw.components[i];
+        CHECK(component.base != orca::DecomposeBaseColor::none);
+        if (component.base == orca::DecomposeBaseColor::white) {
+            CHECK(cmyw.mix.components[i] == 2);
+            continue;
+        }
+        CHECK(cmyw.mix.components[i] == 0);
+        REQUIRE(missing < cmyw.missing.size());
+        const orca::DecomposeMissingComponent& added = cmyw.missing[missing++];
+        CHECK(added.component == i);
+        CHECK(added.base == component.base);
+        CHECK(added.preset == "Bambu PLA Basic @BBL A1");
+        CHECK(added.basic_type == "PLA Basic");
+        if (component.base == orca::DecomposeBaseColor::cyan) CHECK(added.color == "#0086D6");
+    }
+    CHECK(missing == cmyw.missing.size());
+    CHECK(cmyw.new_physical == missing);
+
+    // A target that is PLA Basic's cyan is cyan alone, which makes no mix (try_build_single_base_result()).
+    const orca::ColorDecomposition cyan = orca::decompose_color(-1, "#0086D6", "PLA Basic");
+    REQUIRE(cyan.status == orca::SceneStatus::success);
+    CHECK(cyan.source == -1);
+    REQUIRE(cyan.results.size() == 3);
+    REQUIRE(cyan.results[1].components.size() == 1);
+    CHECK(cyan.results[1].components[0].base == orca::DecomposeBaseColor::cyan);
+    CHECK(cyan.results[1].components[0].ratio == 100);
+    CHECK_FALSE(cyan.results[1].mixable);
+
+    // TextureImportDialog's one-click auto-mix: a recipe for a colour, none for what is not one.
+    const std::vector<orca::StandardRecipe> recipes = orca::standard_recipes({"#808080", "grey"}, orca::ColorDecomposeMode::rybw);
+    REQUIRE(recipes.size() == 2);
+    REQUIRE(recipes[0].valid);
+    CHECK(recipes[0].colors.size() >= 2);
+    CHECK(recipes[0].colors.size() == recipes[0].ratios.size());
+    CHECK(std::accumulate(recipes[0].ratios.begin(), recipes[0].ratios.end(), 0) == 100);
+    CHECK_FALSE(recipes[1].valid);
+
+    REQUIRE(orca::remove_filament(2).status == orca::SceneStatus::success);
+    REQUIRE(orca::remove_filament(1).status == orca::SceneStatus::success);
+}
+
+TEST_CASE("FilamentPickerDialog offers Bambu Lab's official colours of the slot's filament", "[Adapter][Presets][FilamentPicker]")
+{
+    require_engine();
+    // The case installs the printer and the one filament it takes, as Catch runs the cases in random order.
+    const orca::PresetState installed = orca::apply_setup({"Bambu Lab A1"}, {"Bambu PLA Basic @BBL A1"});
+    INFO(installed.message);
+    REQUIRE(installed.status == orca::SceneStatus::success);
+    REQUIRE(orca::select_preset(orca::PresetChoice::printer, "Bambu Lab A1 0.4 nozzle").status == orca::SceneStatus::success);
+    for (std::size_t count = orca::describe_presets().selection.filaments.size(); count > 1; --count) {
+        REQUIRE(orca::remove_filament(std::int64_t(count) - 1).status == orca::SceneStatus::success);
+    }
+    REQUIRE(orca::select_preset(orca::PresetChoice::filament, "Bambu PLA Basic @BBL A1").status == orca::SceneStatus::success);
+    REQUIRE(orca::set_filament_color(0, {"#FF6A13"}, false).status == orca::SceneStatus::success);
+
+    // The official filament's colours of filaments_color_codes.json (GFA00), with Orange (10300) the slot's.
+    const orca::FilamentColorCodes orange = orca::filament_color_codes(0);
+    INFO(orange.message);
+    REQUIRE(orange.status == orca::SceneStatus::success);
+    CHECK(orange.official);
+    CHECK(orange.filament_type.rfind("Bambu PLA Basic", 0) == 0);
+    CHECK(orange.current_colors == std::vector<std::string>{"#FF6A13FF"});
+    REQUIRE(orange.codes.size() > 10);
+    REQUIRE(orange.current_code >= 0);
+    CHECK(orange.codes[std::size_t(orange.current_code)].code == "10300");
+    // FilamentColor::operator<(): the colours of fewer colours first.
+    CHECK(std::is_sorted(orange.codes.begin(), orange.codes.end(),
+                         [](const orca::FilamentColorCode& a, const orca::FilamentColorCode& b) { return a.colors.size() < b.colors.size(); }));
+
+    // A gradient matches whatever order its colours are in: Arctic Whisper (10900).
+    REQUIRE(orca::set_filament_color(0, {"#FFFFFF", "#9CDBD9"}, true).status == orca::SceneStatus::success);
+    const orca::FilamentColorCodes gradient = orca::filament_color_codes(0);
+    REQUIRE(gradient.current_code >= 0);
+    const orca::FilamentColorCode& whisper = gradient.codes[std::size_t(gradient.current_code)];
+    CHECK(whisper.code == "10900");
+    CHECK(whisper.type == 2);
+    CHECK(whisper.colors.size() == 2);
+
+    CHECK(orca::filament_color_codes(5).status != orca::SceneStatus::success);
+    REQUIRE(orca::set_filament_color(0, {"#808080"}, false).status == orca::SceneStatus::success);
+}
+
+TEST_CASE("Texture displacement paints a layer onto the cube's top and bakes it into relief", "[Adapter][TextureDisplacement]")
+{
+    require_engine();
+    const orca::ProfileSelection profiles = k2_plus_profiles();
+    const orca::ModelInspection cube = orca::inspect_model({}, profiles, output_path("texture-cube.mesh"), {});
+    REQUIRE(cube.status == orca::SceneStatus::success);
+    std::vector<orca::PlateObject> plate = plate_of({}, matrix_of(cube));
+
+    // TextureLibrary: the shipped height maps, by name.
+    const std::vector<orca::TextureLibraryEntry> library = orca::texture_library();
+    REQUIRE(library.size() >= 40);
+    CHECK(library.front().name == "Bark");
+    CHECK_FALSE(library.front().user);
+
+    // add_texture_layer(): slot 0 on the library's first texture.
+    orca::TextureLayerEdit add;
+    add.kind = orca::TextureLayerEditKind::add;
+    const orca::TextureDisplacementState added = orca::edit_texture_displacement(plate.front(), add, profiles, output_path("texture-add"));
+    INFO(added.message);
+    REQUIRE(added.status == orca::SceneStatus::success);
+    REQUIRE(added.layers.size() == 1);
+    CHECK(added.layers.front().settings.slot == 0);
+    CHECK(added.layers.front().settings.name == "Bark");
+    CHECK(added.layers.front().settings.depth == Catch::Approx(0.4));
+    CHECK_FALSE(added.layers.front().painted);
+    CHECK(fs::exists(added.layers.front().image));
+    REQUIRE_FALSE(added.facets.empty());
+    plate.front().painted = added.facets;
+    // The painted file keeps the stack.
+    REQUIRE(orca::texture_displacement_state(plate.front(), profiles, output_path("texture-read")).layers.size() == 1);
+
+    // The layer's settings.
+    orca::TextureLayerEdit deeper;
+    deeper.kind = orca::TextureLayerEditKind::set_settings;
+    deeper.settings = added.layers.front().settings;
+    deeper.settings.depth = 1.0;
+    const orca::TextureDisplacementState set = orca::edit_texture_displacement(plate.front(), deeper, profiles, output_path("texture-set"));
+    REQUIRE(set.status == orca::SceneStatus::success);
+    CHECK(set.layers.front().settings.depth == Catch::Approx(1.0));
+    plate.front().painted = set.facets;
+
+    // The bucket fill paints the top face into the layer's mask.
+    orca::PaintPlacement placement;
+    placement.texture_slot = 0;
+    REQUIRE(orca::begin_painting(plate.front(), orca::PaintKind::texture_displacement, profiles, output_path("texture-paint"), placement).status ==
+            orca::SceneStatus::success);
+    orca::PaintStroke stroke;
+    const std::vector<double> center = matrix_of(cube);
+    stroke.origin[0] = center[12];
+    stroke.origin[1] = center[13];
+    stroke.origin[2] = 100.0;
+    stroke.direction[2] = -1.0;
+    stroke.state = 1;
+    stroke.tool = orca::PaintTool::bucket;
+    stroke.starts = true;
+    CHECK(orca::paint(stroke, output_path("texture-paint")).hit);
+    const orca::PaintingState closed = orca::end_painting();
+    REQUIRE(closed.status == orca::SceneStatus::success);
+    plate.front().painted = closed.facets;
+    const orca::TextureDisplacementState painted = orca::texture_displacement_state(plate.front(), profiles, output_path("texture-painted"));
+    REQUIRE(painted.layers.size() == 1);
+    CHECK(painted.layers.front().painted);
+    CHECK(painted.layers.front().settings.depth == Catch::Approx(1.0));
+
+    // The "Normal" view: the cube displaced as Bake would.
+    std::vector<int> told;
+    const orca::TextureDisplacementPreview preview =
+        orca::preview_texture_displacement(plate.front(), profiles, output_path("texture-preview"), [&told](const int percent) { told.push_back(percent); });
+    INFO(preview.message);
+    REQUIRE(preview.status == orca::SceneStatus::success);
+    REQUIRE(preview.meshes.size() == 1);
+    CHECK(preview.volumes.front() == 0);
+    CHECK(fs::exists(preview.meshes.front()));
+
+    // Bake: the top rises by the relief, the mask goes and the layer stays.
+    const orca::ImportedModels baked = orca::bake_texture_displacement(plate, 0, profiles, import_prefix("texture-baked"));
+    INFO(baked.message);
+    REQUIRE(baked.status == orca::SceneStatus::success);
+    CHECK_FALSE(baked.cancelled);
+    REQUIRE(baked.objects.size() == 1);
+    REQUIRE_FALSE(baked.objects.front().instances.empty());
+    CHECK(baked.objects.front().instances.front().size_z > 20.0 + 0.05);
+    CHECK(baked.objects.front().instances.front().size_z <= 21.0 + 1e-3);
+    const orca::PlateObject after = plate_object_of(baked.objects.front());
+    const orca::TextureDisplacementState left = orca::texture_displacement_state(after, profiles, output_path("texture-after"));
+    REQUIRE(left.layers.size() == 1);
+    CHECK_FALSE(left.layers.front().painted);
+
+    // remove_texture_layer()
+    orca::TextureLayerEdit remove;
+    remove.kind = orca::TextureLayerEditKind::remove;
+    remove.slot = 0;
+    CHECK(orca::edit_texture_displacement(after, remove, profiles, output_path("texture-remove")).layers.empty());
+}
+
+TEST_CASE("Texture displacement's Pro mode subdivides the cube and a layer's image is adjusted into a copy", "[Adapter][TextureDisplacement]")
+{
+    require_engine();
+    const orca::ProfileSelection profiles = k2_plus_profiles();
+    const orca::ModelInspection cube = orca::inspect_model({}, profiles, output_path("texture-pro-cube.mesh"), {});
+    REQUIRE(cube.status == orca::SceneStatus::success);
+    std::vector<orca::PlateObject> plate = plate_of({}, matrix_of(cube));
+
+    orca::TextureLayerEdit add;
+    add.kind = orca::TextureLayerEditKind::add;
+    const orca::TextureDisplacementState added = orca::edit_texture_displacement(plate.front(), add, profiles, output_path("texture-pro-add"));
+    INFO(added.message);
+    REQUIRE(added.layers.size() == 1);
+    CHECK(added.base_triangles == 12);
+    CHECK(added.mean_edge_mm > 0.0);
+    CHECK(added.options.panel_mode == 0);
+    plate.front().painted = added.facets;
+
+    // store_panel_state(): Pro keeps its Result; Standard pins it (apply_standard_mode_presets()).
+    orca::TextureLayerEdit pro;
+    pro.kind = orca::TextureLayerEditKind::set_options;
+    pro.options.panel_mode = 1;
+    pro.options.displace_border = false;
+    pro.options.smooth_enabled = true;
+    const orca::TextureDisplacementState in_pro = orca::edit_texture_displacement(plate.front(), pro, profiles, output_path("texture-pro-mode"));
+    CHECK(in_pro.options.panel_mode == 1);
+    CHECK_FALSE(in_pro.options.displace_border);
+    CHECK(in_pro.options.smooth_enabled);
+    orca::TextureLayerEdit standard = pro;
+    standard.options.panel_mode = 0;
+    const orca::TextureDisplacementState in_standard = orca::edit_texture_displacement(plate.front(), standard, profiles, output_path("texture-pro-standard"));
+    CHECK(in_standard.options.panel_mode == 0);
+    CHECK(in_standard.options.displace_border);
+    CHECK_FALSE(in_standard.options.smooth_enabled);
+
+    // select_whole_model(): every face painted with the layer.
+    orca::TextureLayerEdit whole;
+    whole.kind = orca::TextureLayerEditKind::select_whole_model;
+    whole.slot = 0;
+    const orca::TextureDisplacementState selected = orca::edit_texture_displacement(plate.front(), whole, profiles, output_path("texture-pro-whole"));
+    REQUIRE(selected.layers.size() == 1);
+    CHECK(selected.layers.front().painted);
+    CHECK(selected.painted_area_mm2 > 0.0);
+    plate.front().painted = selected.facets;
+
+    // rebuild_subdivide_preview(): one uniform step splits each triangle into four.
+    orca::TextureJob step;
+    step.kind = orca::TextureJobKind::subdivide;
+    step.subdivide_count = 1;
+    const orca::TextureDisplacementPreview previewed = orca::preview_texture_displacement(plate.front(), profiles, output_path("texture-pro-preview"), nullptr, nullptr, step);
+    INFO(previewed.message);
+    REQUIRE(previewed.status == orca::SceneStatus::success);
+    REQUIRE(previewed.meshes.size() == 1);
+    CHECK(previewed.triangles == 48);
+
+    // subdivide_model(): the object takes the subdivided mesh; the texture paint, which has no remap, goes.
+    const orca::ImportedModels subdivided = orca::bake_texture_displacement(plate, 0, profiles, import_prefix("texture-pro-subdivided"), nullptr, nullptr, step);
+    INFO(subdivided.message);
+    REQUIRE(subdivided.status == orca::SceneStatus::success);
+    REQUIRE(subdivided.objects.size() == 1);
+    const orca::PlateObject finer = plate_object_of(subdivided.objects.front());
+    const orca::TextureDisplacementState after = orca::texture_displacement_state(finer, profiles, output_path("texture-pro-after"));
+    REQUIRE(after.layers.size() == 1);
+    CHECK(after.base_triangles == 48);
+    CHECK_FALSE(after.layers.front().painted);
+
+    // The image-adjustment panel's picture, then "Save as copy" (commit_image_adjust()).
+    orca::TextureJob picture;
+    picture.kind = orca::TextureJobKind::adjust_image;
+    picture.adjust_slot = 0;
+    picture.adjust.brightness = 0.5;
+    const orca::TextureDisplacementPreview adjusted_picture =
+        orca::preview_texture_displacement(finer, profiles, output_path("texture-pro-picture"), nullptr, nullptr, picture);
+    REQUIRE(adjusted_picture.status == orca::SceneStatus::success);
+    CHECK(read_file(adjusted_picture.image).compare(1, 3, "PNG") == 0);
+    orca::TextureLayerEdit save;
+    save.kind = orca::TextureLayerEditKind::adjust_image;
+    save.slot = 0;
+    save.adjust.brightness = 0.5;
+    const orca::TextureDisplacementState saved = orca::edit_texture_displacement(finer, save, profiles, output_path("texture-pro-saved"));
+    INFO(saved.message);
+    REQUIRE(saved.status == orca::SceneStatus::success);
+    REQUIRE(saved.layers.size() == 1);
+    const std::vector<orca::TextureLibraryEntry> library = orca::texture_library();
+    const auto copy = std::find_if(library.begin(), library.end(), [&saved](const auto& entry) {
+        return entry.user && entry.name == saved.layers.front().settings.name;
+    });
+    REQUIRE(copy != library.end());
+    std::string error;
+    CHECK(orca::remove_user_texture(copy->path, error));
+}
+
+TEST_CASE("Texture displacement colours a layer in the filaments and the mixes its image needs", "[Adapter][TextureDisplacement][Mixed]")
+{
+    require_engine();
+    // Catch runs the cases in random order: the case installs its printer and starts from one red and one
+    // blue filament, which the gradient below needs mixes of.
+    const orca::PresetState installed = orca::apply_setup({"Bambu Lab A1"}, {"Bambu PLA Basic @BBL A1"});
+    INFO(installed.message);
+    REQUIRE(installed.status == orca::SceneStatus::success);
+    REQUIRE(orca::select_preset(orca::PresetChoice::printer, "Bambu Lab A1 0.4 nozzle").status == orca::SceneStatus::success);
+    for (std::size_t count = orca::describe_presets().selection.filaments.size(); count > 1; --count) {
+        REQUIRE(orca::remove_filament(std::int64_t(count) - 1).status == orca::SceneStatus::success);
+    }
+    REQUIRE(orca::select_preset(orca::PresetChoice::filament, "Bambu PLA Basic @BBL A1").status == orca::SceneStatus::success);
+    REQUIRE(orca::set_filament_color(0, {"#FF0000"}, false).status == orca::SceneStatus::success);
+    REQUIRE(orca::add_filament("#0000FF", "Bambu PLA Basic @BBL A1").status == orca::SceneStatus::success);
+    const orca::ProfileSelection profiles = orca::describe_presets().selection;
+    REQUIRE(profiles.filaments.size() == 2);
+
+    const orca::ModelInspection cube = orca::inspect_model({}, profiles, output_path("texture-color-cube.mesh"), {});
+    REQUIRE(cube.status == orca::SceneStatus::success);
+    std::vector<orca::PlateObject> plate = plate_of({}, matrix_of(cube));
+
+    // A colour image: red fading across it and blue rising down it, the purples between them no
+    // single filament prints. It spreads over many colour bins, as a photograph does: a gradient
+    // along one axis only falls in a handful and counts as flat colours (analyze_texture_detail()),
+    // which take no mixes.
+    const std::string gradient = output_path("texture-color-gradient.png");
+    std::vector<uint8_t> rgb;
+    for (int y = 0; y < 64; ++y) {
+        for (int x = 0; x < 64; ++x) {
+            rgb.insert(rgb.end(), {uint8_t(255 - x * 4), 0, uint8_t(y * 4)});
+        }
+    }
+    REQUIRE(Slic3r::png::write_rgb_to_file(gradient, 64, 64, rgb));
+
+    orca::TextureLayerEdit add;
+    add.kind = orca::TextureLayerEditKind::add;
+    add.texture = gradient;
+    const orca::TextureDisplacementState added = orca::edit_texture_displacement(plate.front(), add, profiles, output_path("texture-color-add"));
+    INFO(added.message);
+    REQUIRE(added.layers.size() == 1);
+    CHECK(added.layers.front().has_color);
+    // Nothing colours yet: the palette is the filaments.
+    CHECK_FALSE(added.colors);
+    CHECK(added.color_filaments == 2);
+    CHECK(added.max_mixes == int(Slic3r::EnforcerBlockerType::ExtruderMax) - 2);
+    CHECK(added.options.color_mix);
+    CHECK(added.options.color_mix_count == 8);
+    CHECK(added.options.color_despeckle == 2);
+    plate.front().painted = added.facets;
+
+    // "Colors" on, and the whole model painted with the layer.
+    orca::TextureLayerEdit colored;
+    colored.kind = orca::TextureLayerEditKind::set_settings;
+    colored.settings = added.layers.front().settings;
+    colored.settings.color = true;
+    const orca::TextureDisplacementState coloring = orca::edit_texture_displacement(plate.front(), colored, profiles, output_path("texture-color-on"));
+    REQUIRE(coloring.layers.front().settings.color);
+    plate.front().painted = coloring.facets;
+    orca::TextureLayerEdit whole;
+    whole.kind = orca::TextureLayerEditKind::select_whole_model;
+    whole.slot = 0;
+    const orca::TextureDisplacementState painted = orca::edit_texture_displacement(plate.front(), whole, profiles, output_path("texture-color-whole"));
+    plate.front().painted = painted.facets;
+    // cached_palette(): the two filaments and the purples between them (rank_mixes()), at most "Mixed colors".
+    CHECK(painted.colors);
+    CHECK(painted.printable_colors > 2);
+    CHECK(painted.printable_colors <= 2 + 8);
+
+    // "Mix filaments" off: the filaments alone.
+    orca::TextureLayerEdit unmixed;
+    unmixed.kind = orca::TextureLayerEditKind::set_options;
+    unmixed.options = painted.options;
+    unmixed.options.color_mix = false;
+    const orca::TextureDisplacementState single = orca::edit_texture_displacement(plate.front(), unmixed, profiles, output_path("texture-color-single"));
+    CHECK(single.printable_colors == 2);
+    orca::TextureLayerEdit mixed = unmixed;
+    mixed.options.color_mix = true;
+    mixed.options.color_mix_count = 2;
+    const orca::TextureDisplacementState two = orca::edit_texture_displacement(plate.front(), mixed, profiles, output_path("texture-color-two"));
+    CHECK(two.printable_colors == 4);
+    plate.front().painted = two.facets;
+
+    // The "Normal" view: the triangles of each colour, in the colour they print in.
+    const orca::TextureDisplacementPreview preview = orca::preview_texture_displacement(plate.front(), profiles, output_path("texture-color-preview"));
+    INFO(preview.message);
+    REQUIRE(preview.status == orca::SceneStatus::success);
+    REQUIRE_FALSE(preview.color_meshes.empty());
+    CHECK(preview.color_meshes.size() == preview.color_values.size());
+    CHECK(preview.color_meshes.size() == preview.color_volumes.size());
+    CHECK(std::find(preview.color_values.begin(), preview.color_values.end(), "#FF0000") != preview.color_values.end());
+    CHECK(std::find(preview.color_values.begin(), preview.color_values.end(), "#0000FF") != preview.color_values.end());
+
+    // Bake: the mixes it painted with are the slots the plate is to add, red and blue blended.
+    const orca::ImportedModels baked = orca::bake_texture_displacement(plate, 0, profiles, import_prefix("texture-color-baked"));
+    INFO(baked.message);
+    REQUIRE(baked.status == orca::SceneStatus::success);
+    REQUIRE(baked.objects.size() == 1);
+    REQUIRE_FALSE(baked.mixed_filaments.empty());
+    CHECK(baked.mixed_filaments.size() <= 2);
+    for (const orca::MixedFilament& mix : baked.mixed_filaments) {
+        CHECK(mix.components == std::vector<int>{1, 2});
+        REQUIRE(mix.ratios.size() == 2);
+        CHECK(mix.ratios[0] + mix.ratios[1] == 100);
+        CHECK(orca::add_mixed_filament(mix).status == orca::SceneStatus::success);
+    }
+    // The slots joined where the bake's paint names them: after the two filaments.
+    const orca::ProfileSelection with_mixes = orca::describe_presets().selection;
+    REQUIRE(with_mixes.filaments.size() == 2 + baked.mixed_filaments.size());
+    const orca::PaintingState colors = orca::painted_colors(plate_object_of(baked.objects.front()), with_mixes, output_path("texture-color-painted"));
+    REQUIRE(colors.status == orca::SceneStatus::success);
+    CHECK(std::find(colors.states.begin(), colors.states.end(), 1) != colors.states.end());
+    CHECK(std::find(colors.states.begin(), colors.states.end(), 2) != colors.states.end());
+    CHECK(std::find(colors.states.begin(), colors.states.end(), 3) != colors.states.end());
+
+    for (std::size_t count = orca::describe_presets().selection.filaments.size(); count > 1; --count) {
+        REQUIRE(orca::remove_filament(std::int64_t(count) - 1).status == orca::SceneStatus::success);
+    }
+    REQUIRE(orca::set_filament_color(0, {"#808080"}, false).status == orca::SceneStatus::success);
+}
+
+TEST_CASE("Texture displacement's Adjust placement anchors on the paint and a dragged layer moves in the stack", "[Adapter][TextureDisplacement]")
+{
+    require_engine();
+    const orca::ProfileSelection profiles = k2_plus_profiles();
+    const orca::ModelInspection cube = orca::inspect_model({}, profiles, output_path("texture-place-cube.mesh"), {});
+    REQUIRE(cube.status == orca::SceneStatus::success);
+    std::vector<orca::PlateObject> plate = plate_of({}, matrix_of(cube));
+
+    // Three layers, told apart by their depth.
+    orca::TextureDisplacementState state;
+    for (const double depth : {0.5, 0.6, 0.7}) {
+        orca::TextureLayerEdit add;
+        add.kind = orca::TextureLayerEditKind::add;
+        state = orca::edit_texture_displacement(plate.front(), add, profiles, output_path("texture-place-add"));
+        REQUIRE(state.status == orca::SceneStatus::success);
+        plate.front().painted = state.facets;
+        orca::TextureLayerEdit deeper;
+        deeper.kind = orca::TextureLayerEditKind::set_settings;
+        deeper.settings = state.layers.back().settings;
+        deeper.settings.depth = depth;
+        state = orca::edit_texture_displacement(plate.front(), deeper, profiles, output_path("texture-place-depth"));
+        plate.front().painted = state.facets;
+    }
+    REQUIRE(state.layers.size() == 3);
+    CHECK(state.layers[0].anchor.empty());
+
+    // The first layer painted on the top face, as the bucket fill paints it.
+    orca::PaintPlacement placement;
+    placement.texture_slot = 0;
+    REQUIRE(orca::begin_painting(plate.front(), orca::PaintKind::texture_displacement, profiles, output_path("texture-place-paint"), placement).status ==
+            orca::SceneStatus::success);
+    orca::PaintStroke stroke;
+    const std::vector<double> center = matrix_of(cube);
+    stroke.origin[0] = center[12];
+    stroke.origin[1] = center[13];
+    stroke.origin[2] = 100.0;
+    stroke.direction[2] = -1.0;
+    stroke.state = 1;
+    stroke.tool = orca::PaintTool::bucket;
+    stroke.starts = true;
+    CHECK(orca::paint(stroke, output_path("texture-place-paint")).hit);
+    plate.front().painted = orca::end_painting().facets;
+
+    // update_adjust_anchor(): the top's centre lifted clear of it, its normal up, and the box axes of an
+    // upward face - u along x, v down the image (-y).
+    state = orca::texture_displacement_state(plate.front(), profiles, output_path("texture-place-state"));
+    REQUIRE(state.layers.size() == 3);
+    const std::vector<double>& anchor = state.layers[0].anchor;
+    REQUIRE(anchor.size() == 12);
+    CHECK(anchor[2] > 10.0 + 0.2);
+    CHECK(anchor[9] == Catch::Approx(0.0).margin(1e-5));
+    CHECK(anchor[10] == Catch::Approx(0.0).margin(1e-5));
+    CHECK(anchor[11] == Catch::Approx(1.0));
+    CHECK(anchor[3] == Catch::Approx(1.0));
+    CHECK(anchor[7] == Catch::Approx(-1.0));
+    CHECK(state.layers[0].aspect == Catch::Approx(1.0));
+    CHECK(state.layers[1].anchor.empty());
+    CHECK(state.handle_half > 1.0);
+
+    // on_mouse_adjust_texture(): the offset a drag of the handle by d (in the patch's plane) leaves is
+    // offset - R(d / tiling_scale), v scaled by the aspect - so the texel that was under p is under p + d.
+    Slic3r::TextureDisplacementLayer layer;
+    layer.tiling_scale = 10.f;
+    layer.rotation_deg = 30.f;
+    layer.offset = Slic3r::Vec2f(0.1f, -0.2f);
+    const float aspect = 2.f;
+    const Slic3r::Vec3f normal(0.f, 0.f, 1.f);
+    const Slic3r::Vec3f p(3.f, 4.f, 10.f);
+    const Slic3r::Vec2f d(2.5f, -1.5f);
+    const Slic3r::Vec2f before = Slic3r::apply_uv_transform(Slic3r::project_planar(p, normal), layer, aspect);
+    const float rad = layer.rotation_deg * float(M_PI) / 180.f;
+    Slic3r::Vec2f moved((d.x() * std::cos(rad) - d.y() * std::sin(rad)) / layer.tiling_scale,
+                        (d.x() * std::sin(rad) + d.y() * std::cos(rad)) / layer.tiling_scale * aspect);
+    Slic3r::TextureDisplacementLayer dragged = layer;
+    dragged.offset = layer.offset - moved;
+    Slic3r::Vec3f u_axis;
+    Slic3r::Vec3f v_axis;
+    Slic3r::box_projection_axes(normal, u_axis, v_axis);
+    const Slic3r::Vec2f after = Slic3r::apply_uv_transform(Slic3r::project_planar(p + u_axis * d.x() + v_axis * d.y(), normal), dragged, aspect);
+    CHECK(after.x() == Catch::Approx(before.x()).margin(1e-5));
+    CHECK(after.y() == Catch::Approx(before.y()).margin(1e-5));
+
+    // The offset is the layer's, kept with the object.
+    orca::TextureLayerEdit offset;
+    offset.kind = orca::TextureLayerEditKind::set_settings;
+    offset.settings = state.layers[0].settings;
+    offset.settings.offset_u = 0.25;
+    offset.settings.offset_v = -0.5;
+    state = orca::edit_texture_displacement(plate.front(), offset, profiles, output_path("texture-place-offset"));
+    REQUIRE(state.layers.size() == 3);
+    CHECK(state.layers[0].settings.offset_u == Catch::Approx(0.25));
+    CHECK(state.layers[0].settings.offset_v == Catch::Approx(-0.5));
+    plate.front().painted = state.facets;
+
+    // move_texture_layer(): the first layer dropped below the last takes its place, the others shift up,
+    // and its paint goes with it.
+    orca::TextureLayerEdit move;
+    move.kind = orca::TextureLayerEditKind::move;
+    move.slot = 0;
+    move.other_slot = 3;
+    state = orca::edit_texture_displacement(plate.front(), move, profiles, output_path("texture-place-move"));
+    REQUIRE(state.layers.size() == 3);
+    CHECK(state.layers[0].settings.depth == Catch::Approx(0.6));
+    CHECK(state.layers[1].settings.depth == Catch::Approx(0.7));
+    CHECK(state.layers[2].settings.depth == Catch::Approx(0.5));
+    CHECK_FALSE(state.layers[0].painted);
+    CHECK(state.layers[2].painted);
+    CHECK(state.layers[2].settings.offset_u == Catch::Approx(0.25));
+    plate.front().painted = state.facets;
+
+    // Back up to the top: dropped on the first layer it lands above it.
+    move.slot = 2;
+    move.other_slot = 0;
+    state = orca::edit_texture_displacement(plate.front(), move, profiles, output_path("texture-place-back"));
+    CHECK(state.layers[0].settings.depth == Catch::Approx(0.5));
+    CHECK(state.layers[1].settings.depth == Catch::Approx(0.6));
+    CHECK(state.layers[2].settings.depth == Catch::Approx(0.7));
+    CHECK(state.layers[0].painted);
+}
+
+// The texture view and UV editor files read back, as TextureViewFile and TextureUvFile of :render:scene read them.
+struct TextureFileReader {
+    std::string data;
+    std::size_t at{0};
+
+    template<typename T>
+    T get()
+    {
+        T value{};
+        REQUIRE(at + sizeof(T) <= data.size());
+        std::memcpy(&value, data.data() + at, sizeof(T));
+        at += sizeof(T);
+        return value;
+    }
+
+    template<typename T>
+    std::vector<T> get_all()
+    {
+        const std::uint32_t count = get<std::uint32_t>();
+        std::vector<T> values(count);
+        REQUIRE(at + count * sizeof(T) <= data.size());
+        std::memcpy(values.data(), data.data() + at, count * sizeof(T));
+        at += count * sizeof(T);
+        return values;
+    }
+
+    std::string get_string()
+    {
+        const std::uint32_t count = get<std::uint32_t>();
+        REQUIRE(at + count <= data.size());
+        std::string text = data.substr(at, count);
+        at += count;
+        return text;
+    }
+};
+
+struct TextureUvPane {
+    bool has_layer{false};
+    bool unwrapped{false};
+    bool stale{false};
+    bool has_seams{false};
+    bool has_uv_edits{false};
+    bool connect{false};
+    float seam_angle{0.f};
+    int islands{0};
+    int faces{0};
+    std::int64_t generation{0};
+    int picked{-1};
+    // Per island: centroid, offset, rotation and scale.
+    std::vector<std::array<float, 6>> placement;
+    std::vector<int> groups;
+    bool geometry{false};
+    std::vector<float> uvs;
+    std::vector<float> positions;
+    std::vector<std::int32_t> charts;
+    std::vector<std::int32_t> triangles;
+    std::vector<std::int32_t> edges;
+    std::vector<float> seams;
+    std::vector<float> ring;
+};
+
+TextureUvPane read_uv_pane(const std::string& path)
+{
+    TextureFileReader in{read_file(path)};
+    REQUIRE(in.data.compare(0, 4, "OTDU") == 0);
+    in.at = 4;
+    REQUIRE(in.get<std::uint32_t>() == 1);
+    // Where the part's coordinates lie in the frame the app draws it in: an affine matrix.
+    std::array<float, 16> in_object{};
+    for (float& value : in_object) {
+        value = in.get<float>();
+    }
+    CHECK(in_object[15] == Catch::Approx(1.0));
+    TextureUvPane pane;
+    pane.has_layer = in.get<std::int32_t>() != 0;
+    pane.unwrapped = in.get<std::int32_t>() != 0;
+    pane.stale = in.get<std::int32_t>() != 0;
+    pane.has_seams = in.get<std::int32_t>() != 0;
+    pane.has_uv_edits = in.get<std::int32_t>() != 0;
+    pane.connect = in.get<std::int32_t>() != 0;
+    pane.seam_angle = in.get<float>();
+    pane.islands = in.get<std::int32_t>();
+    pane.faces = in.get<std::int32_t>();
+    pane.generation = in.get<std::int64_t>();
+    pane.picked = in.get<std::int32_t>();
+    for (int i = 0; i < pane.islands; ++i) {
+        std::array<float, 6> placement{};
+        for (float& value : placement) {
+            value = in.get<float>();
+        }
+        pane.placement.push_back(placement);
+        pane.groups.push_back(in.get<std::int32_t>());
+        for (int k = 0; k < 4; ++k) {
+            in.get<float>();
+        }
+    }
+    pane.geometry = in.get<std::int32_t>() != 0;
+    if (pane.geometry) {
+        pane.uvs = in.get_all<float>();
+        pane.positions = in.get_all<float>();
+        pane.charts = in.get_all<std::int32_t>();
+        pane.triangles = in.get_all<std::int32_t>();
+        pane.edges = in.get_all<std::int32_t>();
+    }
+    pane.seams = in.get_all<float>();
+    pane.ring = in.get_all<float>();
+    CHECK(in.at == in.data.size());
+    return pane;
+}
+
+// A cube whose whole surface is painted with one layer mapped with Unwrap (LSCM).
+std::vector<orca::PlateObject> unwrapped_cube(const orca::ProfileSelection& profiles, const std::string& name)
+{
+    const orca::ModelInspection cube = orca::inspect_model({}, profiles, output_path(name + ".mesh"), {});
+    REQUIRE(cube.status == orca::SceneStatus::success);
+    std::vector<orca::PlateObject> plate = plate_of({}, matrix_of(cube));
+    orca::TextureLayerEdit add;
+    add.kind = orca::TextureLayerEditKind::add;
+    const orca::TextureDisplacementState added = orca::edit_texture_displacement(plate.front(), add, profiles, output_path(name + "-add"));
+    REQUIRE(added.layers.size() == 1);
+    plate.front().painted = added.facets;
+    orca::TextureLayerEdit unwrap;
+    unwrap.kind = orca::TextureLayerEditKind::set_settings;
+    unwrap.settings = added.layers.front().settings;
+    unwrap.settings.projection = 3;
+    plate.front().painted = orca::edit_texture_displacement(plate.front(), unwrap, profiles, output_path(name + "-lscm")).facets;
+    orca::TextureLayerEdit whole;
+    whole.kind = orca::TextureLayerEditKind::select_whole_model;
+    whole.slot = 0;
+    const orca::TextureDisplacementState painted = orca::edit_texture_displacement(plate.front(), whole, profiles, output_path(name + "-whole"));
+    REQUIRE(painted.layers.size() == 1);
+    CHECK(painted.layers.front().settings.projection == 3);
+    CHECK(painted.layers.front().painted);
+    plate.front().painted = painted.facets;
+    return plate;
+}
+
+TextureUvPane show_uv_pane(const orca::PlateObject& object, const orca::ProfileSelection& profiles, const std::string& name,
+                           const std::int64_t generation = 0, const std::vector<double>& ray = {}, const int anchor = -1)
+{
+    orca::TextureJob pane;
+    pane.kind = orca::TextureJobKind::uv_editor;
+    pane.slot = 0;
+    pane.uv_pane = true;
+    pane.uv_generation = generation;
+    pane.uv_ray = ray;
+    pane.uv_anchor = anchor;
+    const orca::TextureDisplacementPreview shown = orca::preview_texture_displacement(object, profiles, output_path(name), nullptr, nullptr, pane);
+    INFO(shown.message);
+    REQUIRE(shown.status == orca::SceneStatus::success);
+    REQUIRE(shown.meshes.size() == 1);
+    CHECK(fs::exists(shown.image));
+    return read_uv_pane(shown.meshes.front());
+}
+
+orca::TextureDisplacementState uv_command(orca::PlateObject& object, const orca::ProfileSelection& profiles, const std::string& name,
+                                          const orca::TextureUvEdit& uv)
+{
+    orca::TextureLayerEdit edit;
+    edit.kind = orca::TextureLayerEditKind::uv;
+    edit.slot = 0;
+    edit.uv = uv;
+    const orca::TextureDisplacementState state = orca::edit_texture_displacement(object, edit, profiles, output_path(name));
+    INFO(state.message);
+    REQUIRE(state.status == orca::SceneStatus::success);
+    object.painted = state.facets;
+    return state;
+}
+
+TEST_CASE("Texture displacement's UV editor unwraps the cube into islands and lays them out", "[Adapter][TextureDisplacement]")
+{
+    require_engine();
+    const orca::ProfileSelection profiles = k2_plus_profiles();
+    std::vector<orca::PlateObject> plate = unwrapped_cube(profiles, "texture-uv-islands");
+
+    // update_uv_editor(): the pane opening on the layer unwraps it - a face of the cube to each island, as its
+    // edges are sharper than the seam angle - and sends the islands, which a pane holding them is not sent again.
+    const TextureUvPane shown = show_uv_pane(plate.front(), profiles, "texture-uv-islands-pane");
+    CHECK(shown.has_layer);
+    REQUIRE(shown.unwrapped);
+    CHECK_FALSE(shown.stale);
+    CHECK(shown.connect);
+    CHECK(shown.seam_angle == Catch::Approx(30.0));
+    CHECK(shown.islands == 6);
+    CHECK(shown.faces == 12);
+    REQUIRE(shown.geometry);
+    CHECK(shown.uvs.size() == 24 * 2);
+    CHECK(shown.positions.size() == 24 * 3);
+    CHECK(shown.triangles.size() == 12 * 3);
+    CHECK(shown.edges.size() == 6 * 4 * 2);
+    CHECK_FALSE(show_uv_pane(plate.front(), profiles, "texture-uv-islands-again", shown.generation).geometry);
+
+    // Unwrap lays the cube out as a connected net.
+    orca::TextureUvEdit unwrap;
+    unwrap.command = orca::TextureUvCommand::unwrap;
+    uv_command(plate.front(), profiles, "texture-uv-islands-unwrap", unwrap);
+    TextureUvPane net = show_uv_pane(plate.front(), profiles, "texture-uv-islands-net");
+    REQUIRE(net.islands == 6);
+    CHECK(net.geometry);
+    CHECK(std::any_of(net.placement.begin(), net.placement.end(), [](const auto& p) { return p[2] != 0.f || p[3] != 0.f || p[4] != 0.f; }));
+
+    // on_island_edited(): a move goes to the island alone while nothing is joined to it.
+    orca::TextureUvEdit move;
+    move.command = orca::TextureUvCommand::move_islands;
+    move.island = 0;
+    move.selection = {0};
+    move.offset_u = 1.5;
+    move.offset_v = -2.0;
+    uv_command(plate.front(), profiles, "texture-uv-islands-move", move);
+    TextureUvPane moved = show_uv_pane(plate.front(), profiles, "texture-uv-islands-moved", net.generation);
+    CHECK(moved.placement[0][2] == Catch::Approx(net.placement[0][2] + 1.5));
+    CHECK(moved.placement[0][3] == Catch::Approx(net.placement[0][3] - 2.0));
+    CHECK(moved.placement[1][2] == Catch::Approx(net.placement[1][2]));
+
+    // Join: the island unfolds onto its nearest neighbour, and a move then carries both.
+    orca::TextureUvEdit join;
+    join.command = orca::TextureUvCommand::join;
+    join.island = 0;
+    const orca::TextureDisplacementState joined_state = uv_command(plate.front(), profiles, "texture-uv-islands-join", join);
+    CHECK(joined_state.notices.empty());
+    const TextureUvPane joined = show_uv_pane(plate.front(), profiles, "texture-uv-islands-joined", net.generation);
+    int partner = -1;
+    for (int c = 1; c < joined.islands; ++c) {
+        if (joined.groups[std::size_t(c)] == joined.groups[0]) {
+            partner = c;
+        }
+    }
+    REQUIRE(partner > 0);
+    move.offset_u = 1.0;
+    move.offset_v = 1.0;
+    uv_command(plate.front(), profiles, "texture-uv-islands-move-both", move);
+    const TextureUvPane carried = show_uv_pane(plate.front(), profiles, "texture-uv-islands-carried", net.generation);
+    CHECK(carried.placement[0][2] == Catch::Approx(joined.placement[0][2] + 1.0));
+    CHECK(carried.placement[std::size_t(partner)][2] == Catch::Approx(joined.placement[std::size_t(partner)][2] + 1.0));
+
+    // Unjoin: back to its packed place and a group of its own.
+    orca::TextureUvEdit unjoin;
+    unjoin.command = orca::TextureUvCommand::unjoin;
+    unjoin.island = 0;
+    uv_command(plate.front(), profiles, "texture-uv-islands-unjoin", unjoin);
+    const TextureUvPane unjoined = show_uv_pane(plate.front(), profiles, "texture-uv-islands-unjoined", net.generation);
+    CHECK(unjoined.placement[0][2] == 0.f);
+    CHECK(unjoined.placement[0][4] == 0.f);
+    CHECK(unjoined.placement[0][5] == 1.f);
+    CHECK(unjoined.groups[0] == 0);
+
+    // A scale goes to the island alone; Average scale gives every island the mean.
+    orca::TextureUvEdit scale;
+    scale.command = orca::TextureUvCommand::move_islands;
+    scale.island = 1;
+    scale.selection = {1, 2};
+    scale.scale = 2.0;
+    uv_command(plate.front(), profiles, "texture-uv-islands-scale", scale);
+    const TextureUvPane scaled = show_uv_pane(plate.front(), profiles, "texture-uv-islands-scaled", net.generation);
+    CHECK(scaled.placement[1][5] == Catch::Approx(2.0));
+    CHECK(scaled.placement[2][5] == Catch::Approx(1.0));
+    orca::TextureUvEdit average;
+    average.command = orca::TextureUvCommand::average_scale;
+    uv_command(plate.front(), profiles, "texture-uv-islands-average", average);
+    const TextureUvPane averaged = show_uv_pane(plate.front(), profiles, "texture-uv-islands-averaged", net.generation);
+    for (const auto& placement : averaged.placement) {
+        CHECK(placement[5] == Catch::Approx(7.0 / 6.0));
+    }
+
+    // on_uv_vertex_edited(): a moved vertex re-solves the pane with the edit; Clear UV edits drops it.
+    orca::TextureUvEdit vertex;
+    vertex.command = orca::TextureUvCommand::edit_vertices;
+    vertex.vertices = {0};
+    vertex.vertex_uvs = {double(net.uvs[0]) + 5.0, double(net.uvs[1])};
+    uv_command(plate.front(), profiles, "texture-uv-islands-vertex", vertex);
+    const TextureUvPane edited = show_uv_pane(plate.front(), profiles, "texture-uv-islands-edited", net.generation);
+    CHECK(edited.has_uv_edits);
+    REQUIRE(edited.geometry);
+    CHECK(edited.uvs[0] == Catch::Approx(net.uvs[0] + 5.f));
+    orca::TextureUvEdit clear;
+    clear.command = orca::TextureUvCommand::clear_uv_edits;
+    uv_command(plate.front(), profiles, "texture-uv-islands-clear", clear);
+    const TextureUvPane cleared = show_uv_pane(plate.front(), profiles, "texture-uv-islands-cleared", edited.generation);
+    CHECK_FALSE(cleared.has_uv_edits);
+    REQUIRE(cleared.geometry);
+    CHECK(cleared.uvs[0] == Catch::Approx(net.uvs[0]));
+
+    // Fast: the whole cube painted, a uv per corner from the unwrap, each triangle's island; Checker the same mesh.
+    for (const orca::TextureJobKind kind : {orca::TextureJobKind::fast, orca::TextureJobKind::checker}) {
+        orca::TextureJob view;
+        view.kind = kind;
+        view.slot = 0;
+        const orca::TextureDisplacementPreview viewed = orca::preview_texture_displacement(plate.front(), profiles, output_path("texture-uv-islands-view"), nullptr, nullptr, view);
+        INFO(viewed.message);
+        REQUIRE(viewed.status == orca::SceneStatus::success);
+        REQUIRE(viewed.meshes.size() == 1);
+        CHECK(viewed.volumes.front() == 0);
+        TextureFileReader in{read_file(viewed.meshes.front())};
+        REQUIRE(in.data.compare(0, 4, "OTDV") == 0);
+        in.at = 4;
+        REQUIRE(in.get<std::uint32_t>() == 1);
+        for (int i = 0; i < 16; ++i) {
+            in.get<float>();
+        }
+        CHECK(in.get<std::int32_t>() == (kind == orca::TextureJobKind::fast ? 0 : 1));
+        CHECK(in.get<std::int32_t>() == 1);
+        CHECK(in.get<std::int32_t>() == 0);
+        for (int i = 0; i < 6; ++i) {
+            in.get<float>();
+        }
+        CHECK(in.get<float>() == Catch::Approx(1.0));
+        CHECK(in.get<std::int32_t>() == 0);
+        in.get<std::int32_t>();
+        in.get<float>();
+        const std::string height = in.get_string();
+        CHECK(in.get_string().empty());
+        CHECK(fs::exists(height) == (kind == orca::TextureJobKind::fast));
+        const std::vector<float> vertices = in.get_all<float>();
+        CHECK(vertices.size() == 12 * 3 * 8);
+        const std::vector<std::int32_t> charts = in.get_all<std::int32_t>();
+        if (kind == orca::TextureJobKind::fast) {
+            REQUIRE(charts.size() == 12);
+            CHECK(std::all_of(charts.begin(), charts.end(), [](const std::int32_t c) { return c >= 0 && c < 6; }));
+        } else {
+            CHECK(charts.empty());
+        }
+        CHECK(in.at == in.data.size());
+    }
+}
+
+TEST_CASE("Texture displacement's UV editor marks seams on the model and cuts islands", "[Adapter][TextureDisplacement]")
+{
+    require_engine();
+    const orca::ProfileSelection profiles = k2_plus_profiles();
+    std::vector<orca::PlateObject> plate = unwrapped_cube(profiles, "texture-uv-seams");
+    const TextureUvPane shown = show_uv_pane(plate.front(), profiles, "texture-uv-seams-pane");
+    REQUIRE(shown.islands == 6);
+    CHECK_FALSE(shown.has_seams);
+
+    // toggle_seam_at(): a finger near the top face's centre marks its diagonal, the edge nearest to it - level, and
+    // across the 20 mm face both ways; the pane's unwrap goes out of date.
+    const std::vector<double> center = matrix_of(orca::inspect_model({}, profiles, output_path("texture-uv-seams-center.mesh"), {}));
+    orca::TextureUvEdit toggle;
+    toggle.command = orca::TextureUvCommand::toggle_seam;
+    toggle.ray = {center[12] + 0.3, center[13] + 0.1, 100.0, 0.0, 0.0, -1.0};
+    uv_command(plate.front(), profiles, "texture-uv-seams-toggle", toggle);
+    const TextureUvPane marked = show_uv_pane(plate.front(), profiles, "texture-uv-seams-marked", shown.generation);
+    CHECK(marked.has_seams);
+    REQUIRE(marked.seams.size() == 6);
+    CHECK(marked.seams[2] == Catch::Approx(marked.seams[5]));
+    CHECK(std::abs(marked.seams[3] - marked.seams[0]) == Catch::Approx(20.0).margin(0.01));
+    CHECK(std::abs(marked.seams[4] - marked.seams[1]) == Catch::Approx(20.0).margin(0.01));
+    CHECK(marked.stale);
+    // compute_patch_unwrap(): once a seam is marked by hand, the marked seams alone cut - the seam angle drops to
+    // 180 degrees, so the cube's sharp edges no longer do. Cut only along the diagonal, the cube is one closed chart,
+    // which segment_into_charts() halves (split_chart_sides()) until every piece lies flat: three islands.
+    orca::TextureUvEdit unwrap;
+    unwrap.command = orca::TextureUvCommand::unwrap;
+    uv_command(plate.front(), profiles, "texture-uv-seams-unwrap", unwrap);
+    const TextureUvPane split = show_uv_pane(plate.front(), profiles, "texture-uv-seams-split");
+    CHECK_FALSE(split.stale);
+    CHECK(split.islands == 3);
+    // Toggled again, the seam goes, and the next Unwrap cuts by the seam angle again: a face to each island.
+    uv_command(plate.front(), profiles, "texture-uv-seams-untoggle", toggle);
+    CHECK_FALSE(show_uv_pane(plate.front(), profiles, "texture-uv-seams-unmarked", split.generation).has_seams);
+    uv_command(plate.front(), profiles, "texture-uv-seams-unwrap-again", unwrap);
+    CHECK(show_uv_pane(plate.front(), profiles, "texture-uv-seams-faces").islands == 6);
+
+    // mark_seam_path(): a finger near a top corner picks it (its edges drawn); the shortest path to the opposite
+    // corner becomes seams. Clear seams takes them all off.
+    const TextureUvPane anchored =
+        show_uv_pane(plate.front(), profiles, "texture-uv-seams-anchor", split.generation, {center[12] + 9.9, center[13] + 9.9, 100.0, 0.0, 0.0, -1.0});
+    REQUIRE(anchored.picked >= 0);
+    CHECK_FALSE(anchored.ring.empty());
+    orca::TextureUvEdit path;
+    path.command = orca::TextureUvCommand::seam_path;
+    path.anchor = anchored.picked;
+    path.ray = {center[12] - 9.9, center[13] - 9.9, 100.0, 0.0, 0.0, -1.0};
+    uv_command(plate.front(), profiles, "texture-uv-seams-path", path);
+    CHECK(show_uv_pane(plate.front(), profiles, "texture-uv-seams-pathed", split.generation).has_seams);
+    orca::TextureUvEdit clear;
+    clear.command = orca::TextureUvCommand::clear_seams;
+    uv_command(plate.front(), profiles, "texture-uv-seams-clear", clear);
+    CHECK_FALSE(show_uv_pane(plate.front(), profiles, "texture-uv-seams-cleared", split.generation).has_seams);
+
+    // cut_island(): the selected island's edges across its middle become seams; without one, Cut says why.
+    orca::TextureUvEdit cut;
+    cut.command = orca::TextureUvCommand::cut;
+    cut.island = 0;
+    uv_command(plate.front(), profiles, "texture-uv-seams-cut", cut);
+    CHECK(show_uv_pane(plate.front(), profiles, "texture-uv-seams-cut-pane", split.generation).has_seams);
+    cut.island = -1;
+    CHECK(uv_command(plate.front(), profiles, "texture-uv-seams-no-island", cut).notices.size() == 1);
+
+    // The seam angle and Connect islands are the layer's.
+    orca::TextureUvEdit angle;
+    angle.command = orca::TextureUvCommand::seam_angle;
+    angle.value = 100.0;
+    uv_command(plate.front(), profiles, "texture-uv-seams-angle", angle);
+    orca::TextureUvEdit connect;
+    connect.command = orca::TextureUvCommand::connect_islands;
+    connect.value = 0.0;
+    uv_command(plate.front(), profiles, "texture-uv-seams-connect", connect);
+    const TextureUvPane layer = show_uv_pane(plate.front(), profiles, "texture-uv-seams-set", split.generation);
+    CHECK(layer.seam_angle == Catch::Approx(90.0));
+    CHECK_FALSE(layer.connect);
+}
+
+// An IDEX printer of the Vivedino profiles: the modes its plates take
+// (imex_plate_mode_choices()), the zones a mode lays on the plate
+// (PartPlate::calc_imex_zones()), the placement check that refuses a slice
+// (PartPlate::imex_placement_violation(), Plater's imex_placement_error()) and
+// the warnings before one (collect_imex_warnings()).
+TEST_CASE("An IDEX plate in a parallel mode keeps its objects in the primary zone", "[Adapter][IMEX]")
+{
+    require_engine();
+    REQUIRE(orca::apply_setup({"Creality K2 Plus", "Xplorer IDEX"}, {"Generic PLA @K2 Plus-all", "Generic PLA @System", "Generic PETG @System"}).status
+            == orca::SceneStatus::success);
+    orca::select_plate(0, 1);
+    orca::ProfileSelection xplorer;
+    xplorer.printer = "Xplorer IDEX 0.4 nozzle";
+    xplorer.process = "0.20mm Standard @Xplorer 0.4";
+    xplorer.filament = "Generic PLA @System";
+    // One filament per extruder: update_multi_material_filament_presets() gives the
+    // two tools of the IDEX a slot each.
+    xplorer.filaments = {"Generic PLA @System", "Generic PLA @System"};
+
+    // Primary first, then the table's modes; the table's own "primary" row is left out.
+    const orca::PresetState presets = orca::select_preset(orca::PresetChoice::printer, xplorer.printer);
+    INFO(presets.message);
+    REQUIRE(presets.status == orca::SceneStatus::success);
+    CHECK(presets.imex_modes == std::vector<std::string>{"primary", "copy", "mirror"});
+    CHECK(presets.imex_mode_kinds == std::vector<std::int32_t>{0, 1, 2});
+
+    // The printable area is 10..410 x 0..400 and imex_nozzle_clearance_x 40: a copy mode gives
+    // the second tool the right half; a mirror mode too, with the carriage strip inside the
+    // primary zone's right edge. A copy tool travels with the primary, so it has no strip.
+    const orca::PlateDescription plate = orca::describe_plate(xplorer, (fs::path(device_dir) / "tmp" / "imex").string());
+    INFO(plate.message);
+    REQUIRE(plate.status == orca::SceneStatus::success);
+    REQUIRE(plate.imex_zone_counts.size() == plate.imex_zone_modes.size());
+    std::map<std::pair<std::string, std::int32_t>, std::vector<std::array<double, 4>>> zones;
+    std::size_t corner = 0;
+    for (std::size_t zone = 0; zone < plate.imex_zone_modes.size(); ++zone) {
+        std::array<double, 4> box{1e9, 1e9, -1e9, -1e9};
+        for (std::int32_t at = 0; at < plate.imex_zone_counts[zone]; ++at, ++corner) {
+            const double x = plate.imex_zone_triangles[corner * 2];
+            const double y = plate.imex_zone_triangles[corner * 2 + 1];
+            box = {std::min(box[0], x), std::min(box[1], y), std::max(box[2], x), std::max(box[3], y)};
+        }
+        zones[{plate.imex_zone_modes[zone], plate.imex_zone_kinds[zone]}].push_back(box);
+    }
+    CHECK(corner * 2 == plate.imex_zone_triangles.size());
+    const auto check_box = [](const std::vector<std::array<double, 4>>& boxes, const std::array<double, 4>& expected) {
+        REQUIRE(boxes.size() == 1);
+        for (std::size_t index = 0; index < 4; ++index) {
+            CHECK(boxes.front()[index] == Catch::Approx(expected[index]).margin(0.01));
+        }
+    };
+    check_box(zones[{"copy", std::int32_t(orca::ImexZoneKind::copy)}], {210, 0, 410, 400});
+    CHECK(zones.count({"copy", std::int32_t(orca::ImexZoneKind::collision)}) == 0);
+    check_box(zones[{"mirror", std::int32_t(orca::ImexZoneKind::mirror)}], {210, 0, 410, 400});
+    check_box(zones[{"mirror", std::int32_t(orca::ImexZoneKind::collision)}], {170, 0, 210, 400});
+    CHECK(zones.count({"primary", std::int32_t(orca::ImexZoneKind::copy)}) == 0);
+
+    // The 20 mm calibration cube in the primary zone, in the copy tool's zone, and across the mirror strip.
+    const orca::ModelInspection cube = orca::inspect_model({}, xplorer, output_path("imex-cube.mesh"), {});
+    INFO(cube.message);
+    REQUIRE(cube.status == orca::SceneStatus::success);
+    const auto at = [&cube](const double x) {
+        std::vector<double> placement = matrix_of(cube);
+        placement[12] = x;
+        placement[13] = 200.0;
+        return placement;
+    };
+    const auto mode = [](const std::string& name) {
+        orca::ModelSettings settings;
+        settings.keys = {"imex_parallel_mode"};
+        settings.values = {name};
+        return settings;
+    };
+    const std::string object_error = Slic3r::I18N::translate(
+        "Cannot slice: an object overlaps an area reserved for IDEX/IQEX parallel printing "
+        "(a secondary zone, or a carriage clearance strip inside the primary zone).");
+
+    const orca::PlateValidation accepted = orca::validate_plate(plate_of({}, at(100.0)), xplorer, mode("copy"));
+    REQUIRE(accepted.read);
+    CHECK(accepted.error.text.empty());
+    CHECK_FALSE(accepted.imex_conflict);
+    const orca::PlateValidation refused = orca::validate_plate(plate_of({}, at(300.0)), xplorer, mode("copy"));
+    REQUIRE(refused.read);
+    CHECK(refused.error.text == object_error);
+    // In Primary the whole bed is the primary tool's.
+    CHECK(orca::validate_plate(plate_of({}, at(300.0)), xplorer, {}).error.text.empty());
+    CHECK(orca::validate_plate(plate_of({}, at(195.0)), xplorer, mode("mirror")).error.text == object_error);
+    CHECK(orca::validate_plate(plate_of({}, at(195.0)), xplorer, mode("copy")).error.text.empty());
+
+    // The slice is refused as the validation is.
+    const std::string refused_path = output_path("imex-refused.gcode");
+    const orca::SliceResult sliced = orca::slice("imex-refused", plate_of({}, at(300.0)), refused_path, {}, xplorer, mode("copy"), {});
+    CHECK(sliced.status == orca::SliceStatus::invalid_print);
+    CHECK(sliced.message == object_error);
+    CHECK_FALSE(fs::exists(refused_path));
+
+    // collect_imex_warnings(): the copy tool prints the second filament, of another type.
+    orca::ProfileSelection two_filaments = xplorer;
+    two_filaments.filaments = {"Generic PLA @System", "Generic PETG @System"};
+    const std::vector<std::vector<std::string>> warnings =
+        orca::imex_pre_slice_warnings(plate_of({}, at(100.0)), two_filaments, {mode("copy")}, {0});
+    REQUIRE(warnings.size() == 1);
+    const std::string mismatch = (boost::format(Slic3r::I18N::translate(
+                                      "Filament type mismatch: T%d uses %s and T%d uses %s. "
+                                      "These materials have incompatible requirements and are not designed to print together."))
+                                  % 1 % "PLA" % 2 % "PETG").str();
+    CHECK(std::find(warnings.front().begin(), warnings.front().end(), mismatch) != warnings.front().end());
+    CHECK(orca::imex_pre_slice_warnings(plate_of({}, at(100.0)), two_filaments, {orca::ModelSettings{}}, {0}).front().empty());
+
+    // GCodeViewer::resolve_imex_marker_plan(): the zone centres are 110, 200 and 310, 200. The copy
+    // carriage tracks the primary 200 mm to the right; the mirror one reflects it about x = 210
+    // (term 420) and its box faces the primary. Both boxes face the front, the primary's the right.
+    REQUIRE(plate.imex_marker_modes == std::vector<std::string>{"copy", "mirror"});
+    CHECK(plate.imex_marker_primary_heads == std::vector<std::int32_t>{0, 0});
+    CHECK(plate.imex_marker_counts == std::vector<std::int32_t>{1, 1});
+    CHECK(plate.imex_marker_heads == std::vector<std::int32_t>{1, 1});
+    const std::vector<float> marker_boxes{0.f, -30.f, 40.f, 30.f, 0.f, -30.f, 40.f, 30.f};
+    REQUIRE(plate.imex_marker_boxes.size() == marker_boxes.size());
+    for (std::size_t index = 0; index < marker_boxes.size(); ++index) {
+        CHECK(plate.imex_marker_boxes[index] == Catch::Approx(marker_boxes[index]).margin(0.01));
+    }
+    // mirror_x, mirror_y, x_term, y_term, box_offset_x, box_offset_y of the copy, then of the mirror carriage.
+    const std::vector<float> carriages{0.f, 0.f, 200.f, 0.f, 0.f, -30.f, 1.f, 0.f, 420.f, 0.f, -40.f, -30.f};
+    REQUIRE(plate.imex_marker_carriages.size() == carriages.size());
+    for (std::size_t index = 0; index < carriages.size(); ++index) {
+        CHECK(plate.imex_marker_carriages[index] == Catch::Approx(carriages[index]).margin(0.01));
+    }
+
+    // PartPlate::calc_imex_ghosts(): the copy head's ghost moves the copy 200 mm right; the mirror
+    // head's reflects it about x = 210, so a cube at x = 100 has its mirror ghost at x = 320.
+    REQUIRE(plate.imex_ghost_modes == std::vector<std::string>{"copy", "mirror"});
+    CHECK(plate.imex_ghost_heads == std::vector<std::int32_t>{1, 1});
+    REQUIRE(plate.imex_ghost_transforms.size() == 32);
+    const std::vector<double> copy_ghost{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 200, 0, 0, 1};
+    const std::vector<double> mirror_ghost{-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 420, 0, 0, 1};
+    for (std::size_t index = 0; index < 16; ++index) {
+        CHECK(plate.imex_ghost_transforms[index] == Catch::Approx(copy_ghost[index]).margin(1e-9));
+        CHECK(plate.imex_ghost_transforms[16 + index] == Catch::Approx(mirror_ghost[index]).margin(1e-9));
+    }
+    // The heads' filaments resolve through effective_physical_extruder_map(): one nozzle each.
+    CHECK(presets.imex_physical_extruder_map == std::vector<std::int32_t>{0, 1});
+
+    // TabPrinter's "Modes" line (IMEXModesCtrl): the three tables are the line's options, their
+    // rows the list values, the saved preset's alongside.
+    const auto printer = orca::PresetKind::printer;
+    const std::string multimaterial = "Multimaterial";
+    const orca::PresetSettings modes = orca::describe_settings(printer, multimaterial, {});
+    INFO(modes.message);
+    REQUIRE(modes.status == orca::SceneStatus::success);
+    const auto modes_setting = [](const orca::PresetSettings& settings, const std::string& id) -> const orca::SettingState& {
+        const auto state = std::find_if(settings.settings.begin(), settings.settings.end(), [&id](const orca::SettingState& candidate) { return candidate.id == id; });
+        INFO(id);
+        REQUIRE(state != settings.settings.end());
+        return *state;
+    };
+    const orca::SettingsLine* modes_line = nullptr;
+    for (const orca::SettingsPage& page : modes.pages) {
+        for (const orca::SettingsGroup& group : page.groups) {
+            for (const orca::SettingsLine& line : group.lines) {
+                if (line.widget == orca::SettingWidget::imex_modes) {
+                    modes_line = &line;
+                }
+            }
+        }
+    }
+    REQUIRE(modes_line != nullptr);
+    CHECK(modes_line->label == "Modes");
+    REQUIRE(modes_line->options.size() == 3);
+    CHECK(modes_line->options[0].key == "imex_mode_names");
+    const std::vector<std::string> names{"primary", "copy", "mirror"};
+    CHECK(modes_setting(modes, "imex_mode_names").list_values == names);
+    CHECK(modes_setting(modes, "imex_mode_names").saved_list_values == names);
+    CHECK(modes_setting(modes, "imex_mode_active_tools").list_values == std::vector<std::string>{"0:P", "0:P,1:C", "0:P,1:M"});
+    CHECK(modes_setting(modes, "imex_mode_names").visible);
+
+    // IMEXModesCtrl::on_change of an added row: the table goes into the printer, the saved one stays,
+    // and the plates may take the new mode.
+    const orca::PresetSettings added = orca::set_imex_modes(
+        printer, multimaterial, {"primary", "copy", "mirror", "Mode 2"}, {"0:P", "0:P,1:C", "0:P,1:M", "0:P"},
+        {"SET_PRINT_MODE MODE=PRIMARY", "SET_PRINT_MODE MODE=COPY", "SET_PRINT_MODE MODE=MIRROR", ""}, {});
+    INFO(added.message);
+    REQUIRE(added.status == orca::SceneStatus::success);
+    CHECK(added.dirty);
+    CHECK(modes_setting(added, "imex_mode_names").list_values == std::vector<std::string>{"primary", "copy", "mirror", "Mode 2"});
+    CHECK(modes_setting(added, "imex_mode_names").saved_list_values == names);
+    CHECK(modes_setting(added, "imex_mode_gcodes").list_values.back().empty());
+    const orca::PresetState with_mode = orca::describe_presets();
+    CHECK(with_mode.imex_modes == std::vector<std::string>{"primary", "copy", "mirror", "Mode 2"});
+    // A mode of the printer tab only: the process tab is refused.
+    CHECK(orca::set_imex_modes(orca::PresetKind::print, "Quality", names, {"0:P", "0:P,1:C", "0:P,1:M"}, {"", "", ""}, {}).status
+          != orca::SceneStatus::success);
+    // EditGCodeDialog of a mode's G-code: the placeholders of no setting, which the dialog is given.
+    const orca::GcodePlaceholders mode_gcode = orca::describe_gcode_placeholders(printer, "imex_mode_gcode");
+    CHECK(mode_gcode.status == orca::SceneStatus::success);
+    CHECK(mode_gcode.value.empty());
+    CHECK_FALSE(orca::reset_settings(printer, multimaterial, {}, {}).dirty);
+
+    // Back to the printer the other tests work with.
+    REQUIRE(orca::apply_setup({"Creality K2 Plus"}, {"Generic PLA @K2 Plus-all"}).status == orca::SceneStatus::success);
+    REQUIRE(orca::select_preset(orca::PresetChoice::printer, "Creality K2 Plus 0.4 nozzle").status == orca::SceneStatus::success);
+}
+
+// The toolhead collision volumes of OrcaSlicer 2.5 (bed_exclude_volumes), which no system
+// profile sets, on the K2 Plus: the printer tab's checks of their syntax
+// (Field::get_value_by_opt_type(), Tab::on_value_change()), a volume's preview on the plate
+// (PartPlate::update_exclusion_volume_preview_models()), the copies it meets (their red
+// intersections, the height its prism rises to, check_outside_state()'s Colliding copy), and
+// the arrangement that keeps clear of it (PartPlateList::preprocess_exclude_areas()).
+TEST_CASE("A collision volume shows on the plate, marks the copies in it and keeps the arrangement clear", "[Adapter][Collision]")
+{
+    require_engine();
+    REQUIRE(orca::select_preset(orca::PresetChoice::printer, "Creality K2 Plus 0.4 nozzle").status == orca::SceneStatus::success);
+    orca::select_plate(0, 1);
+    const auto printer = orca::PresetKind::printer;
+    const std::string basic = "Basic information";
+    const auto setting = [](const orca::PresetSettings& settings, const std::string& id) -> const orca::SettingState& {
+        const auto state = std::find_if(settings.settings.begin(), settings.settings.end(), [&id](const orca::SettingState& candidate) { return candidate.id == id; });
+        INFO(id);
+        REQUIRE(state != settings.settings.end());
+        return *state;
+    };
+    const auto told = [](const orca::PresetSettings& settings, const std::string& id) {
+        return std::any_of(settings.notices.begin(), settings.notices.end(), [&id](const orca::SettingsDialog& dialog) { return dialog.id == id; });
+    };
+    const std::string plate_dir = (fs::path(device_dir) / "tmp" / "collision").string();
+
+    // Field::get_value_by_opt_type(): a volume of two corners is refused, and the field keeps its value.
+    const orca::PresetSettings invalid = orca::change_setting(printer, basic, "bed_exclude_volumes", "0..40;0x0,80x0", {});
+    INFO(invalid.message);
+    REQUIRE(invalid.status == orca::SceneStatus::success);
+    CHECK(told(invalid, "bed_exclude_volumes"));
+    CHECK(setting(invalid, "bed_exclude_volumes").value.empty());
+
+    // A volume from the bed up to 40 mm over the plate's front left corner.
+    const std::string volume = "0..40;0x0,80x0,80x80,0x80";
+    const orca::PresetSettings set = orca::change_setting(printer, basic, "bed_exclude_volumes", volume, {});
+    INFO(set.message);
+    REQUIRE(set.status == orca::SceneStatus::success);
+    CHECK(setting(set, "bed_exclude_volumes").value == volume);
+    const orca::ProfileSelection profiles = orca::describe_presets().selection;
+
+    // The preview of the single extruder's volume: its outline and its floor, no ribbon, no nozzle border.
+    const orca::PlateDescription plate = orca::describe_plate(profiles, plate_dir);
+    INFO(plate.message);
+    REQUIRE(plate.status == orca::SceneStatus::success);
+    REQUIRE(plate.exclusion_volume_extruders == std::vector<std::int32_t>{0});
+    REQUIRE(plate.exclusion_volume_ranges.size() == 2);
+    CHECK(plate.exclusion_volume_ranges[0] == Catch::Approx(0.0));
+    CHECK(plate.exclusion_volume_ranges[1] == Catch::Approx(40.0));
+    REQUIRE(plate.exclusion_volume_counts == std::vector<std::int32_t>{4, 6, 0, 0});
+    REQUIRE(plate.exclusion_volume_points.size() == 20);
+    for (std::size_t corner = 0; corner < 10; ++corner) {
+        CHECK(plate.exclusion_volume_points[corner * 2] >= -0.01f);
+        CHECK(plate.exclusion_volume_points[corner * 2] <= 80.01f);
+        CHECK(plate.exclusion_volume_points[corner * 2 + 1] >= -0.01f);
+        CHECK(plate.exclusion_volume_points[corner * 2 + 1] <= 80.01f);
+    }
+    CHECK(plate.exclusion_extruder_colors.empty());
+
+    // The 20 mm calibration cube in the volume, and in the plate's centre.
+    const orca::ModelInspection cube = orca::inspect_model({}, profiles, output_path("collision-cube.mesh"), {});
+    INFO(cube.message);
+    REQUIRE(cube.status == orca::SceneStatus::success);
+    const auto at = [&cube](const double x, const double y) {
+        std::vector<double> placement = matrix_of(cube);
+        placement[12] = x;
+        placement[13] = y;
+        return placement;
+    };
+
+    const orca::PlateValidation inside = orca::validate_plate(plate_of({}, at(40.0, 40.0)), profiles, {});
+    REQUIRE(inside.read);
+    REQUIRE(inside.exclusion_heights.size() == 1);
+    CHECK(inside.exclusion_heights[0] == Catch::Approx(20.0).margin(0.01));
+    REQUIRE_FALSE(inside.exclusion_intersections.empty());
+    CHECK(inside.exclusion_intersections.size() % 9 == 0);
+    for (std::size_t corner = 0; corner * 3 < inside.exclusion_intersections.size(); ++corner) {
+        CHECK(inside.exclusion_intersections[corner * 3] >= 30.0f - 0.01f);
+        CHECK(inside.exclusion_intersections[corner * 3] <= 50.0f + 0.01f);
+        CHECK(inside.exclusion_intersections[corner * 3 + 2] <= 20.0f + 0.01f);
+    }
+    // One nozzle: the copy is Colliding, and Print::validate() refuses it.
+    CHECK(inside.exclusion_colliding_objects == std::vector<std::int32_t>{0});
+    CHECK(inside.exclusion_colliding_instances == std::vector<std::int32_t>{0});
+    CHECK_FALSE(inside.error.text.empty());
+
+    const orca::PlateValidation clear = orca::validate_plate(plate_of({}, at(175.0, 175.0)), profiles, {});
+    REQUIRE(clear.read);
+    REQUIRE(clear.exclusion_heights.size() == 1);
+    CHECK(clear.exclusion_heights[0] == Catch::Approx(0.0));
+    CHECK(clear.exclusion_intersections.empty());
+    CHECK(clear.exclusion_colliding_objects.empty());
+    CHECK(clear.error.text.empty());
+
+    // A volume above the bed shows its ribbon; the cube under it meets its footprint, which raises
+    // the prism to the cube's top, but not the volume itself.
+    REQUIRE(orca::change_setting(printer, basic, "bed_exclude_volumes", "50..100;0x0,80x0,80x80,0x80", {}).status == orca::SceneStatus::success);
+    const orca::PlateDescription raised = orca::describe_plate(profiles, plate_dir);
+    REQUIRE(raised.status == orca::SceneStatus::success);
+    REQUIRE(raised.exclusion_volume_counts.size() == 4);
+    CHECK(raised.exclusion_volume_counts[2] > 0);
+    REQUIRE(raised.exclusion_volume_ranges.size() == 2);
+    CHECK(raised.exclusion_volume_ranges[0] == Catch::Approx(50.0));
+    const orca::PlateValidation under = orca::validate_plate(plate_of({}, at(40.0, 40.0)), profiles, {});
+    REQUIRE(under.read);
+    CHECK(under.exclusion_heights[0] == Catch::Approx(20.0).margin(0.01));
+    CHECK(under.exclusion_intersections.empty());
+    CHECK(under.exclusion_colliding_objects.empty());
+
+    // A volume over the whole height of the plate's centre: the arrangement leaves the cube beside it.
+    REQUIRE(orca::change_setting(printer, basic, "bed_exclude_volumes", "100x100,250x100,250x250,100x250", {}).status == orca::SceneStatus::success);
+    const orca::PlateInspection arranged = orca::place_objects(plate_of({}, at(175.0, 175.0)), {}, profiles, orca::PlateManipulation::arrange_plate, {});
+    INFO(arranged.message);
+    REQUIRE(arranged.status == orca::SceneStatus::success);
+    REQUIRE(arranged.objects.size() == 1);
+    REQUIRE(arranged.objects[0].instances.size() == 1);
+    const double x = arranged.objects[0].instances[0].instance_matrix[12];
+    const double y = arranged.objects[0].instances[0].instance_matrix[13];
+    INFO("arranged at " << x << ", " << y);
+    CHECK((x + 10.0 <= 100.0 || x - 10.0 >= 250.0 || y + 10.0 <= 100.0 || y - 10.0 >= 250.0));
+    CHECK(arranged.objects[0].instances[0].volume_state == orca::VolumeState::inside);
+
+    // Tab::on_value_change(): the switch to per-extruder volumes gives every extruder the shared ones.
+    REQUIRE(orca::change_setting(printer, basic, "bed_exclude_volumes", volume, {}).status == orca::SceneStatus::success);
+    REQUIRE(orca::change_setting(printer, basic, "bed_exclude_volume_mode", "per_extruder", {}).status == orca::SceneStatus::success);
+    CHECK(orca::describe_plate(profiles, plate_dir).exclusion_volume_extruders == std::vector<std::int32_t>{0});
+    CHECK_FALSE(orca::reset_settings(printer, basic, {}, {}).dirty);
+
+    // Volume syntax typed into the excluded bed area asks to go to the collision volumes, and the
+    // area stays as it was.
+    const std::string area = setting(orca::describe_settings(printer, basic, {}), "bed_exclude_area").value;
+    const orca::PresetSettings asked = orca::change_setting(printer, basic, "bed_exclude_area", volume, {});
+    REQUIRE(asked.has_question);
+    CHECK(asked.question.id == "bed_exclude_area_volumes");
+    CHECK(setting(orca::describe_settings(printer, basic, {}), "bed_exclude_volumes").value.empty());
+    const orca::PresetSettings added = orca::change_setting(printer, basic, "bed_exclude_area", volume, {{"bed_exclude_area_volumes", true}});
+    INFO(added.message);
+    CHECK_FALSE(added.has_question);
+    CHECK(setting(added, "bed_exclude_volumes").value == volume);
+    CHECK(setting(added, "bed_exclude_area").value == area);
+    // ... and an invalid one is refused there too.
+    const orca::PresetSettings refused = orca::change_setting(printer, basic, "bed_exclude_area", "0..40;0x0,80x0", {});
+    CHECK(told(refused, "invalid_bed_exclude_volumes"));
+    CHECK(setting(refused, "bed_exclude_area").value == area);
+    CHECK_FALSE(orca::reset_settings(printer, basic, {}, {}).dirty);
+
+    // The field's undo button (OptionsGroup::back_to_initial_value()) and the preset's
+    // (Tab::on_roll_back_value()) take the volumes back to the saved preset's, which for this
+    // system printer are the system preset's: none.
+    REQUIRE(setting(orca::change_setting(printer, basic, "bed_exclude_volumes", volume, {}), "bed_exclude_volumes").value == volume);
+    const orca::PresetSettings undone = orca::reset_settings(printer, basic, {"bed_exclude_volumes"}, {});
+    INFO(undone.message);
+    REQUIRE(undone.status == orca::SceneStatus::success);
+    CHECK(setting(undone, "bed_exclude_volumes").value.empty());
+    CHECK_FALSE(setting(undone, "bed_exclude_volumes").modified);
+    CHECK_FALSE(undone.dirty);
+    CHECK(orca::describe_plate(profiles, plate_dir).exclusion_volume_extruders.empty());
+    REQUIRE(orca::change_setting(printer, basic, "bed_exclude_volumes", volume, {}).dirty);
+    const orca::PresetSettings rolled_back = orca::reset_settings(printer, basic, {}, {});
+    REQUIRE(rolled_back.status == orca::SceneStatus::success);
+    CHECK(setting(rolled_back, "bed_exclude_volumes").value.empty());
+    CHECK_FALSE(rolled_back.dirty);
+    // ... as the excluded bed area's undo button takes it back.
+    REQUIRE(orca::change_setting(printer, basic, "bed_exclude_area", "0x0,20x0,20x20,0x20", {}).dirty);
+    const orca::PresetSettings area_undone = orca::reset_settings(printer, basic, {"bed_exclude_area"}, {});
+    CHECK(setting(area_undone, "bed_exclude_area").value == area);
+    CHECK_FALSE(area_undone.dirty);
+}
+
+// GLVolumeCollection::check_outside_state() on a printer of several nozzles: a copy that meets a
+// collision volume is Limited, not Colliding, so it stays inside (no red overlay, as GLCanvas3D's
+// EWarning::ObjectLimited is left out), and Print::validate() refuses it when the nozzle its
+// filament prints with has the volume.
+TEST_CASE("A collision volume limits a copy on a printer of two nozzles", "[Adapter][Collision]")
+{
+    require_engine();
+    REQUIRE(orca::apply_setup({"Creality K2 Plus", "Xplorer IDEX"}, {"Generic PLA @K2 Plus-all", "Generic PLA @System", "Generic PETG @System"}).status
+            == orca::SceneStatus::success);
+    orca::select_plate(0, 1);
+    const orca::PresetState presets = orca::select_preset(orca::PresetChoice::printer, "Xplorer IDEX 0.4 nozzle");
+    INFO(presets.message);
+    REQUIRE(presets.status == orca::SceneStatus::success);
+    const auto printer = orca::PresetKind::printer;
+    const std::string basic = "Basic information";
+    // Shared volumes: every nozzle has the one from the bed up to 40 mm at the bed's front left.
+    REQUIRE(orca::change_setting(printer, basic, "bed_exclude_volumes", "0..40;10x0,90x0,90x80,10x80", {}).status == orca::SceneStatus::success);
+    const orca::ProfileSelection profiles = orca::describe_presets().selection;
+
+    const orca::ModelInspection cube = orca::inspect_model({}, profiles, output_path("limited-cube.mesh"), {});
+    REQUIRE(cube.status == orca::SceneStatus::success);
+    std::vector<double> placement = matrix_of(cube);
+    placement[12] = 50.0;
+    placement[13] = 40.0;
+    const orca::PlateValidation inside = orca::validate_plate(plate_of({}, placement), profiles, {});
+    REQUIRE(inside.read);
+    REQUIRE_FALSE(inside.exclusion_intersections.empty());
+    CHECK(inside.exclusion_colliding_objects.empty());
+    CHECK_FALSE(inside.error.text.empty());
+
+    CHECK_FALSE(orca::reset_settings(printer, basic, {}, {}).dirty);
+}
+
+// The belt printers of OrcaSlicer 2.5 on the Custom vendor's MyBeltPrinter (rotation about X
+// by 45 degrees, G-code axes remapped): a slice raises none of the out-of-bed and over-height
+// errors the machine-frame moves would (GCodeViewer::load_as_gcode(),
+// GLCanvas3D::_set_warning_notification_if_needed()), its toolpaths carry the designed view
+// that lays them back onto the model, the purge prism, an object of its own, replaces the
+// wipe tower (ensure_belt_purge_tower()), and the infinite Y axis (belt_printer_infinite_y,
+// on by default and left so by the profile) opens the plate along Y (PartPlate::belt_open_y()).
+TEST_CASE("A belt printer slices without false errors, shows its designed view and makes its purge prism", "[Adapter][Belt]")
+{
+    require_engine();
+    REQUIRE(orca::apply_setup({"Creality K2 Plus", "Generic Belt Printer"}, {"Generic PLA @K2 Plus-all", "Generic PLA @System", "Generic PETG @System"}).status
+            == orca::SceneStatus::success);
+    orca::select_plate(0, 1);
+    const orca::PresetState selected = orca::select_preset(orca::PresetChoice::printer, "MyBeltPrinter 0.4 nozzle");
+    INFO(selected.message);
+    REQUIRE(selected.status == orca::SceneStatus::success);
+    orca::ProfileSelection belt = orca::describe_presets().selection;
+    REQUIRE(belt.printer == "MyBeltPrinter 0.4 nozzle");
+    const std::string plate_dir = (fs::path(device_dir) / "tmp" / "belt").string();
+
+    // The bed's gravity arrow leans with build_plate_tilt_x = 45; the plate is open along Y.
+    const orca::PlateDescription plate = orca::describe_plate(belt, plate_dir);
+    INFO(plate.message);
+    REQUIRE(plate.status == orca::SceneStatus::success);
+    CHECK(plate.belt_open_y);
+    REQUIRE(plate.gravity_up.size() == 3);
+    CHECK(plate.gravity_up[0] == Catch::Approx(0.0).margin(1e-6));
+    CHECK(plate.gravity_up[1] == Catch::Approx(std::sqrt(0.5)));
+    CHECK(plate.gravity_up[2] == Catch::Approx(std::sqrt(0.5)));
+
+    // The 20 mm calibration cube in the middle of the 350 x 350 bed.
+    const orca::ModelInspection cube = orca::inspect_model({}, belt, output_path("belt-cube.mesh"), {});
+    INFO(cube.message);
+    REQUIRE(cube.status == orca::SceneStatus::success);
+    const auto at = [&cube](const double x, const double y) {
+        std::vector<double> placement = matrix_of(cube);
+        placement[12] = x;
+        placement[13] = y;
+        return placement;
+    };
+    const std::string output = output_path("belt-cube.gcode");
+    const std::string toolpaths = output_path("belt-cube.toolpaths");
+    const orca::SliceResult sliced = orca::slice("belt-cube", plate_of({}, at(175.0, 175.0)), output, toolpaths, belt, {}, nullptr);
+    INFO(sliced.message);
+    REQUIRE(sliced.status == orca::SliceStatus::success);
+    for (const orca::SliceNotice& notice : sliced.notices) {
+        for (const orca::UiText& text : notice.text) {
+            INFO(text.msgid);
+            CHECK(text.msgid != "A G-code path goes beyond the max print height.");
+            CHECK(text.msgid != "A G-code path goes beyond the plate boundaries.");
+        }
+    }
+
+    // The toolpaths keep the machine-frame moves and carry the belt view: the designed view's
+    // back-transform lays the cube's walls back onto the cube, and the layers are told by their print Z.
+    REQUIRE(sliced.toolpaths_written);
+    libvgcode::GCodeInputData data;
+    orcinus::toolpaths::Statistics statistics;
+    orcinus::toolpaths::Belt view;
+    REQUIRE(orcinus::toolpaths::read_file(toolpaths, data, statistics, view));
+    CHECK(view.enabled);
+    CHECK(view.angle == Catch::Approx(45.0f));
+    REQUIRE(view.designed);
+    REQUIRE_FALSE(view.layer_zs.empty());
+    const std::array<double, 16>& m = view.transform;
+    std::array<double, 3> low{1e9, 1e9, 1e9};
+    std::array<double, 3> high{-1e9, -1e9, -1e9};
+    for (const libvgcode::PathVertex& vertex : data.vertices) {
+        if (vertex.type != libvgcode::EMoveType::Extrude || vertex.layer_id < 1 ||
+            (vertex.role != libvgcode::EGCodeExtrusionRole::ExternalPerimeter && vertex.role != libvgcode::EGCodeExtrusionRole::Perimeter)) {
+            continue;
+        }
+        for (std::size_t row = 0; row < 3; ++row) {
+            const double value = m[row] * vertex.position[0] + m[4 + row] * vertex.position[1] + m[8 + row] * vertex.position[2] + m[12 + row];
+            low[row] = std::min(low[row], value);
+            high[row] = std::max(high[row], value);
+        }
+    }
+    INFO("designed walls " << low[0] << ", " << low[1] << ", " << low[2] << " .. " << high[0] << ", " << high[1] << ", " << high[2]);
+    CHECK(low[0] == Catch::Approx(165.0).margin(1.5));
+    CHECK(low[1] == Catch::Approx(165.0).margin(1.5));
+    CHECK(high[0] == Catch::Approx(185.0).margin(1.5));
+    CHECK(high[1] == Catch::Approx(185.0).margin(1.5));
+    CHECK(high[2] == Catch::Approx(20.0).margin(1.5));
+
+    // Two cubes of two filaments with the belt purge tower on: no classic wipe tower, but a prism
+    // object flush with the bed's far X edge, and the print no longer misses its purge tower object.
+    // The second filament joins the plate first (Sidebar::add_custom_filament()): a selection
+    // of other filaments is selected anew, which would drop the printer's unsaved change.
+    // Catch runs the cases in random order: start from the one PLA filament, whatever the others left.
+    for (std::size_t count = orca::describe_presets().selection.filaments.size(); count > 1; --count) {
+        REQUIRE(orca::remove_filament(std::int64_t(count) - 1).status == orca::SceneStatus::success);
+    }
+    REQUIRE(orca::select_preset(orca::PresetChoice::filament, "Generic PLA @System").status == orca::SceneStatus::success);
+    const orca::PresetState added = orca::add_filament({}, "Generic PETG @System");
+    INFO(added.message);
+    REQUIRE(added.status == orca::SceneStatus::success);
+    const std::string multimaterial = "Multimaterial";
+    const orca::PresetSettings purge = orca::change_setting(orca::PresetKind::printer, multimaterial, "enable_belt_purge_tower", "1", {});
+    INFO(purge.message);
+    REQUIRE(purge.status == orca::SceneStatus::success);
+    REQUIRE(purge.dirty);
+    belt = orca::describe_presets().selection;
+    REQUIRE(belt.filaments == std::vector<std::string>{"Generic PLA @System", "Generic PETG @System"});
+    std::vector<orca::PlateObject> two = plate_of({}, at(150.0, 175.0));
+    std::vector<orca::PlateObject> second = plate_of({}, at(200.0, 175.0));
+    second.front().settings.keys = {"extruder"};
+    second.front().settings.values = {"2"};
+    two.push_back(second.front());
+    const orca::WipeTowerState tower = orca::describe_wipe_tower(two, belt, {});
+    INFO(tower.message);
+    REQUIRE(tower.status == orca::SceneStatus::success);
+    CHECK_FALSE(tower.shown);
+    const orca::BeltPurgeTowers prism = orca::ensure_belt_purge_tower(two, belt, {}, {}, import_prefix("belt-prism"));
+    INFO(prism.message);
+    REQUIRE(prism.status == orca::SceneStatus::success);
+    CHECK(prism.removed.empty());
+    REQUIRE(prism.added.objects.size() == 1);
+    CHECK(prism.signatures.size() == 16);
+    const orca::ImportedObject& made = prism.added.objects.front();
+    CHECK(setting_of(made.settings, "belt_purge_tower_object") == "1");
+    CHECK(setting_of(made.settings, "flush_into_objects") == "1");
+    REQUIRE(made.instances.size() == 1);
+    const orca::ModelInspection& bar = made.instances.front();
+    CHECK(bar.box_center[0] + 0.5 * bar.size_x == Catch::Approx(349.0).margin(0.01));
+    CHECK(bar.box_center[2] - 0.5 * bar.size_z == Catch::Approx(0.0).margin(0.01));
+    CHECK(bar.size_z >= 8.0 - 0.01);
+    CHECK(bar.box_center[1] - 0.5 * bar.size_y >= -0.01);
+    CHECK(bar.box_center[1] + 0.5 * bar.size_y <= 349.0 + 0.01);
+    // The print no longer misses its purge tower object.
+    std::vector<orca::PlateObject> with_prism = two;
+    with_prism.push_back(plate_object_of(made));
+    const orca::PlateValidation validated = orca::validate_plate(with_prism, belt, {});
+    REQUIRE(validated.read);
+    for (const orca::ValidationMessage& warning : validated.warnings) {
+        CHECK(warning.option != "enable_belt_purge_tower");
+    }
+    // The same inputs leave the prism where it stands; without the inputs it was made from
+    // (a project just opened) it is made anew.
+    const orca::BeltPurgeTowers kept = orca::ensure_belt_purge_tower(with_prism, belt, {}, prism.signatures, import_prefix("belt-prism-kept"));
+    REQUIRE(kept.status == orca::SceneStatus::success);
+    CHECK(kept.removed.empty());
+    CHECK(kept.added.objects.empty());
+    CHECK(kept.signatures == prism.signatures);
+    const orca::BeltPurgeTowers remade = orca::ensure_belt_purge_tower(with_prism, belt, {}, {}, import_prefix("belt-prism-remade"));
+    REQUIRE(remade.status == orca::SceneStatus::success);
+    CHECK(remade.removed == std::vector<std::int32_t>{2});
+    CHECK(remade.added.objects.size() == 1);
+    // A plate of one filament needs none: its prism leaves.
+    const orca::BeltPurgeTowers single = orca::ensure_belt_purge_tower({with_prism[0], with_prism[2]}, belt, {}, prism.signatures, import_prefix("belt-prism-single"));
+    REQUIRE(single.status == orca::SceneStatus::success);
+    CHECK(single.removed == std::vector<std::int32_t>{1});
+    CHECK(single.added.objects.empty());
+
+    // The second cube past the plate's far Y edge stands on the plate open along Y, so it
+    // counts for the prism; with the infinite Y axis off it lies across the plate's edge, no
+    // longer wholly on the plate, which leaves one filament and no prism.
+    std::vector<orca::PlateObject> beyond = plate_of({}, at(150.0, 175.0));
+    std::vector<orca::PlateObject> far = plate_of({}, at(200.0, 345.0));
+    far.front().settings = second.front().settings;
+    beyond.push_back(far.front());
+    CHECK(orca::ensure_belt_purge_tower(beyond, belt, {}, {}, import_prefix("belt-prism-beyond")).added.objects.size() == 1);
+    const orca::PresetSettings closed = orca::change_setting(orca::PresetKind::printer, "Basic information", "belt_printer_infinite_y", "0", {});
+    INFO(closed.message);
+    REQUIRE(closed.status == orca::SceneStatus::success);
+    belt = orca::describe_presets().selection;
+    CHECK_FALSE(orca::describe_plate(belt, plate_dir).belt_open_y);
+    CHECK(orca::ensure_belt_purge_tower(beyond, belt, {}, {}, import_prefix("belt-prism-closed")).added.objects.empty());
+
+    CHECK_FALSE(orca::reset_settings(orca::PresetKind::printer, "Basic information", {}, {}).dirty);
+    CHECK_FALSE(orca::reset_settings(orca::PresetKind::printer, multimaterial, {}, {}).dirty);
+    REQUIRE(orca::remove_filament(1).status == orca::SceneStatus::success);
+}
+
+// The belt purge prism is a real object (ensure_belt_purge_tower() of BeltPurgeTower.cpp): it is
+// saved in a 3MF file with its marker (belt_purge_tower_object), reads back as an object of the
+// plate, is made anew once the project is open, and the plate slices with it as one of its objects.
+TEST_CASE("The belt purge prism is an object a project keeps and a slice prints", "[Adapter][Belt]")
+{
+    require_engine();
+    REQUIRE(orca::apply_setup({"Creality K2 Plus", "Generic Belt Printer"}, {"Generic PLA @K2 Plus-all", "Generic PLA @System", "Generic PETG @System"}).status
+            == orca::SceneStatus::success);
+    orca::select_plate(0, 1);
+    const orca::PresetState selected = orca::select_preset(orca::PresetChoice::printer, "MyBeltPrinter 0.4 nozzle");
+    INFO(selected.message);
+    REQUIRE(selected.status == orca::SceneStatus::success);
+    // Catch runs the cases in random order: start from the one PLA filament, whatever the others left.
+    for (std::size_t count = orca::describe_presets().selection.filaments.size(); count > 1; --count) {
+        REQUIRE(orca::remove_filament(std::int64_t(count) - 1).status == orca::SceneStatus::success);
+    }
+    REQUIRE(orca::select_preset(orca::PresetChoice::filament, "Generic PLA @System").status == orca::SceneStatus::success);
+    // A second PLA: PLA and PETG together fail the mixed nozzle temperature check of the slice.
+    const orca::PresetState added = orca::add_filament({}, "Generic PLA @System");
+    INFO(added.message);
+    REQUIRE(added.status == orca::SceneStatus::success);
+    const std::string multimaterial = "Multimaterial";
+    REQUIRE(orca::change_setting(orca::PresetKind::printer, multimaterial, "enable_belt_purge_tower", "1", {}).status == orca::SceneStatus::success);
+    const orca::ProfileSelection belt = orca::describe_presets().selection;
+    REQUIRE(belt.filaments.size() == 2);
+
+    // Two cubes of two filaments in the middle of the bed, and the prism ensure_belt_purge_tower() gives them.
+    const orca::ModelInspection cube = orca::inspect_model({}, belt, output_path("belt-prism-cube.mesh"), {});
+    REQUIRE(cube.status == orca::SceneStatus::success);
+    std::vector<double> left = matrix_of(cube);
+    left[12] = 150.0;
+    left[13] = 175.0;
+    std::vector<double> right = left;
+    right[12] = 200.0;
+    std::vector<orca::PlateObject> plate = plate_of({}, left);
+    plate.push_back(plate_of({}, right).front());
+    plate[1].settings.keys = {"extruder"};
+    plate[1].settings.values = {"2"};
+    const orca::BeltPurgeTowers prism = orca::ensure_belt_purge_tower(plate, belt, {}, {}, import_prefix("belt-prism-project"));
+    INFO(prism.message);
+    REQUIRE(prism.status == orca::SceneStatus::success);
+    REQUIRE(prism.added.objects.size() == 1);
+    const orca::ImportedObject& made = prism.added.objects.front();
+    plate.push_back(plate_object_of(made));
+
+    SECTION("a project keeps it as an object of its own, which an open project makes anew")
+    {
+        const std::string project = output_path("belt-prism.3mf");
+        const orca::ProjectSave saved = orca::save_project(project, plate, belt, {orca::ProjectPlate()});
+        INFO(saved.message);
+        REQUIRE(saved.status == orca::SceneStatus::success);
+        const orca::ImportedModels opened = orca::import_model(project, belt, {}, import_prefix("belt-prism-opened"), {});
+        INFO(opened.message);
+        REQUIRE(opened.status == orca::SceneStatus::success);
+        REQUIRE(opened.objects.size() == 3);
+        const orca::ImportedObject& read = opened.objects[2];
+        CHECK(read.name == made.name);
+        CHECK(setting_of(read.settings, "belt_purge_tower_object") == "1");
+        CHECK(setting_of(read.settings, "flush_into_objects") == "1");
+        CHECK(setting_of(read.settings, "wall_loops") == "1");
+        REQUIRE(read.instances.size() == 1);
+        CHECK(read.instances.front().size_x == Catch::Approx(made.instances.front().size_x).margin(0.01));
+        CHECK(read.instances.front().size_y == Catch::Approx(made.instances.front().size_y).margin(0.01));
+        CHECK(read.instances.front().size_z == Catch::Approx(made.instances.front().size_z).margin(0.01));
+        // m_belt_purge_sigs starts empty: the first update after the load makes the prism anew.
+        std::vector<orca::PlateObject> reopened;
+        for (const orca::ImportedObject& object : opened.objects) {
+            reopened.push_back(plate_object_of(object));
+        }
+        const orca::BeltPurgeTowers remade = orca::ensure_belt_purge_tower(reopened, belt, {}, {}, import_prefix("belt-prism-reopened"));
+        INFO(remade.message);
+        REQUIRE(remade.status == orca::SceneStatus::success);
+        CHECK(remade.removed == std::vector<std::int32_t>{2});
+        CHECK(remade.added.objects.size() == 1);
+    }
+    SECTION("the plate slices with it")
+    {
+        const orca::PlateValidation validated = orca::validate_plate(plate, belt, {});
+        REQUIRE(validated.read);
+        for (const orca::ValidationMessage& message : validated.warnings) {
+            CHECK(message.option != "enable_belt_purge_tower");
+        }
+        const std::string output = output_path("belt-prism.gcode");
+        const orca::SliceResult sliced = orca::slice("belt-prism", plate, output, output_path("belt-prism.toolpaths"), belt, {}, nullptr);
+        INFO(sliced.message);
+        REQUIRE(sliced.status == orca::SliceStatus::success);
+        CHECK_FALSE(read_file(output).empty());
+    }
+
+    CHECK_FALSE(orca::reset_settings(orca::PresetKind::printer, multimaterial, {}, {}).dirty);
+    REQUIRE(orca::remove_filament(1).status == orca::SceneStatus::success);
+}
+
+// The calibrations on a belt printer (ORCA-Belt of Plater.cpp and calib_dlg.cpp): the printer
+// the dialogs read is a tilted belt printer, a test model is counter-rotated by the belt's tilt
+// and gets its support wedge (_calib_apply_belt_mode()), PA Line is refused (calib_pa()), and
+// the temperature tower is cut into blocks spaced along the belt (_calib_temp_belt_sectioned())
+// or, as the "Overhang" model, laid as provini with an M104 on the plate's layers.
+TEST_CASE("The calibrations of a belt printer stand as the belt prints them", "[Adapter][Belt]")
+{
+    require_engine();
+    REQUIRE(orca::apply_setup({"Creality K2 Plus", "Generic Belt Printer"}, {"Generic PLA @K2 Plus-all", "Generic PLA @System"}).status
+            == orca::SceneStatus::success);
+    orca::select_plate(0, 1);
+    const orca::PresetState selected = orca::select_preset(orca::PresetChoice::printer, "MyBeltPrinter 0.4 nozzle");
+    INFO(selected.message);
+    REQUIRE(selected.status == orca::SceneStatus::success);
+    const orca::ProfileSelection belt = orca::describe_presets().selection;
+
+    const orca::CalibrationPrinter printer = orca::describe_calibration_printer(belt);
+    REQUIRE(printer.status == orca::SceneStatus::success);
+    CHECK(printer.belt_printer);
+    CHECK(printer.belt_tilted);
+    CHECK(printer.belt_temp_towers.size() % 2 == 0);
+
+    // The PA tower stands turned back by the belt's 45 degrees about X, with tree supports of its own.
+    orca::CalibrationParams pa;
+    pa.mode = orca::CalibrationMode::pa_tower;
+    pa.start = 0.0;
+    pa.end = 0.1;
+    pa.step = 0.002;
+    const orca::ImportedModels tower = orca::prepare_calibration(pa, belt, import_prefix("belt-pa-tower"));
+    INFO(tower.message);
+    REQUIRE(tower.status == orca::SceneStatus::success);
+    REQUIRE(tower.objects.size() == 1);
+    CHECK(setting_of(tower.objects.front().settings, "enable_support") == "1");
+    CHECK(setting_of(tower.objects.front().settings, "support_type") == "tree(manual)");
+    REQUIRE(tower.objects.front().instances.size() == 1);
+    CHECK(std::abs(tower.objects.front().instances.front().rotation_degrees[0]) == Catch::Approx(45.0).margin(0.1));
+    REQUIRE(orca::discard_preset_changes().status == orca::SceneStatus::success);
+
+    // PA Line is not enabled on belts yet.
+    orca::CalibrationParams line = pa;
+    line.mode = orca::CalibrationMode::pa_line;
+    const orca::ImportedModels refused = orca::prepare_calibration(line, belt, import_prefix("belt-pa-line"));
+    CHECK(refused.status != orca::SceneStatus::success);
+    CHECK(refused.objects.empty());
+    REQUIRE(orca::discard_preset_changes().status == orca::SceneStatus::success);
+
+    // The Standard temperature tower: a block for every 5 degrees, named after its temperature, one after another along the belt.
+    orca::CalibrationParams temp;
+    temp.mode = orca::CalibrationMode::temp_tower;
+    temp.start = 230;
+    temp.end = 220;
+    const orca::ImportedModels blocks = orca::prepare_calibration(temp, belt, import_prefix("belt-temp-blocks"));
+    INFO(blocks.message);
+    REQUIRE(blocks.status == orca::SceneStatus::success);
+    REQUIRE(blocks.objects.size() == 3);
+    CHECK(blocks.objects[0].name == "temp_230");
+    CHECK(blocks.objects[2].name == "temp_220");
+    CHECK(blocks.objects[1].instances.front().box_center[1] > blocks.objects[0].instances.front().box_center[1]);
+    CHECK(blocks.layer_gcodes.empty());
+    REQUIRE(orca::discard_preset_changes().status == orca::SceneStatus::success);
+
+    // The Overhang model, where its range has a model: one row of provini, the temperature
+    // stepping down by an M104 on the plate's layers, and the print told no calibration.
+    temp.end = 190;
+    temp.test_model = 1;
+    const auto& ranges = printer.belt_temp_towers;
+    bool has_range = false;
+    for (std::size_t index = 0; index + 1 < ranges.size(); index += 2) {
+        has_range = has_range || (ranges[index] == 230 && ranges[index + 1] == 190);
+    }
+    if (has_range) {
+        const orca::ImportedModels provini = orca::prepare_calibration(temp, belt, import_prefix("belt-temp-provini"));
+        INFO(provini.message);
+        REQUIRE(provini.status == orca::SceneStatus::success);
+        CHECK(provini.objects.size() == 1);
+        REQUIRE(provini.layer_gcodes.size() == 8);
+        CHECK(provini.layer_gcodes.front().extra.rfind("M104 S225", 0) == 0);
+        CHECK(provini.layer_gcodes.back().extra.rfind("M104 S190", 0) == 0);
+        CHECK(provini.calibration.mode == orca::CalibrationMode::none);
+        REQUIRE(orca::discard_preset_changes().status == orca::SceneStatus::success);
+    } else {
+        WARN("The belt temperature tower of 230 to 190 is not among the resources");
+    }
+}
+
+TEST_CASE("Precise Seam modifiers join a cube, keep their types in a project and place the seam", "[Adapter][PreciseSeam]")
+{
+    require_engine();
+    orca::select_plate(0, 1);
+    const orca::ModelInspection cube = orca::inspect_model({}, k2_plus_profiles(), output_path("precise-seam.mesh"), {});
+    REQUIRE(cube.status == orca::SceneStatus::success);
+    const std::vector<double> center = matrix_of(cube);
+    const double cx = center[12];
+    const double cy = center[13];
+    const std::vector<orca::PlateObject> alone = plate_of({}, center);
+
+    // ObjectList::load_generic_subobject() of "Add Precise Seam": a 4 x 4 x 20 mm
+    // cube stands beside the object, at the right front corner of its box.
+    const orca::ModelInspection added = orca::add_object_part(alone.front(), "Cube", orca::VolumeType::precise_seam_center, k2_plus_profiles(),
+                                                              output_path("precise-seam-part.mesh"), {4.0, 4.0, 20.0});
+    INFO(added.message);
+    REQUIRE(added.status == orca::SceneStatus::success);
+    CHECK(added.facet_count == 12);
+    CHECK(added.size_x == Catch::Approx(4.0).margin(0.01));
+    REQUIRE(added.instance_matrix.size() == 16);
+    const std::vector<double> beside(added.instance_matrix.begin(), added.instance_matrix.end());
+    const auto seam_part = [&](const orca::VolumeType type, const double dx, const double dy) {
+        orca::ObjectPart part;
+        part.shape = "Cube";
+        part.size = {4.0, 4.0, 20.0};
+        part.type = type;
+        part.name = "Generic-Cube";
+        part.matrix = beside;
+        part.matrix[12] += dx;
+        part.matrix[13] += dy;
+        return part;
+    };
+    const std::vector<orca::VolumeType> types = {orca::VolumeType::precise_seam_center,   orca::VolumeType::precise_seam_left,
+                                                 orca::VolumeType::precise_seam_right,    orca::VolumeType::precise_seam_enforced,
+                                                 orca::VolumeType::precise_seam_blocked,  orca::VolumeType::precise_seam_neutral};
+
+    SECTION("a project keeps every subtype, in its order, with the settings a modifier had")
+    {
+        std::vector<orca::PlateObject> plate = alone;
+        for (std::size_t index = 0; index < types.size(); ++index) {
+            plate.front().parts.push_back(seam_part(types[index], 0.0, 5.0 * double(index)));
+        }
+        // Seam settings are inactive but must survive changing the helper back into a part/modifier.
+        plate.front().parts[1].settings.keys = {"wall_loops"};
+        plate.front().parts[1].settings.values = {"3"};
+        const std::string project = output_path("precise-seam.3mf");
+        const orca::ProjectSave saved = orca::save_project(project, plate, k2_plus_profiles(), {orca::ProjectPlate{}});
+        INFO(saved.message);
+        REQUIRE(saved.status == orca::SceneStatus::success);
+
+        // _BBS_3MF_Exporter: a modifier subtype older slicers read, the seam
+        // mode as precise_seam_type, the settings under precise_seam_config:.
+        std::string model_settings;
+        mz_zip_archive zip_archive;
+        mz_zip_zero_struct(&zip_archive);
+        REQUIRE(mz_zip_reader_init_file(&zip_archive, project.c_str(), 0) == MZ_TRUE);
+        std::size_t size = 0;
+        if (void* data = mz_zip_reader_extract_file_to_heap(&zip_archive, "Metadata/model_settings.config", &size, 0)) {
+            model_settings.assign(static_cast<const char*>(data), size);
+            mz_free(data);
+        }
+        mz_zip_reader_end(&zip_archive);
+        INFO(model_settings);
+        CHECK(model_settings.find("key=\"precise_seam_type\" value=\"precise_seam_left\"") != std::string::npos);
+        CHECK(model_settings.find("key=\"precise_seam_type\" value=\"precise_seam_neutral\"") != std::string::npos);
+        CHECK(model_settings.find("key=\"precise_seam_config:wall_loops\" value=\"3\"") != std::string::npos);
+        CHECK(model_settings.find("subtype=\"precise_seam") == std::string::npos);
+
+        const orca::ImportedModels opened =
+            orca::import_model(project, k2_plus_profiles(), {}, import_prefix("precise-seam-project"), {}, orca::ModelLoad::project);
+        INFO(opened.message);
+        REQUIRE(opened.status == orca::SceneStatus::success);
+        REQUIRE(opened.objects.size() == 1);
+        const std::vector<orca::ImportedPart>& parts = opened.objects.front().parts;
+        REQUIRE(parts.size() == types.size());
+        for (std::size_t index = 0; index < types.size(); ++index) {
+            CHECK(parts[index].type == types[index]);
+        }
+        REQUIRE(parts[1].settings.keys == std::vector<std::string>{"wall_loops"});
+        CHECK(parts[1].settings.values == std::vector<std::string>{"3"});
+
+        // Saved again from the plate the project opened as, the types stay.
+        const std::string again = output_path("precise-seam-again.3mf");
+        REQUIRE(orca::save_project(again, {plate_object_of(opened.objects.front())}, k2_plus_profiles(), {orca::ProjectPlate{}}).status ==
+                orca::SceneStatus::success);
+        const orca::ImportedModels reopened =
+            orca::import_model(again, k2_plus_profiles(), {}, import_prefix("precise-seam-again"), {}, orca::ModelLoad::project);
+        REQUIRE(reopened.status == orca::SceneStatus::success);
+        REQUIRE(reopened.objects.size() == 1);
+        REQUIRE(reopened.objects.front().parts.size() == types.size());
+        for (std::size_t index = 0; index < types.size(); ++index) {
+            CHECK(reopened.objects.front().parts[index].type == types[index]);
+        }
+    }
+    SECTION("a part made a Seam Center goes to the end of the strong group")
+    {
+        std::vector<orca::PlateObject> plate = alone;
+        orca::ObjectPart part = seam_part(orca::VolumeType::part, 0.0, 0.0);
+        plate.front().parts.push_back(part);
+        plate.front().parts.push_back(seam_part(orca::VolumeType::precise_seam_left, 0.0, 5.0));
+        plate.front().parts.push_back(seam_part(orca::VolumeType::precise_seam_enforced, 0.0, 10.0));
+
+        // precise_seam_group_changed(): move_volume_to_end() before the sort.
+        const orca::ImportedModels changed =
+            orca::set_volume_type(plate, 0, 1, orca::VolumeType::precise_seam_center, k2_plus_profiles(), import_prefix("precise-seam-type"));
+        INFO(changed.message);
+        REQUIRE(changed.status == orca::SceneStatus::success);
+        REQUIRE(changed.objects.size() == 1);
+        const std::vector<orca::ImportedPart>& parts = changed.objects.front().parts;
+        REQUIRE(parts.size() == 3);
+        CHECK(parts[0].type == orca::VolumeType::precise_seam_left);
+        CHECK(parts[1].type == orca::VolumeType::precise_seam_center);
+        CHECK(parts[2].type == orca::VolumeType::precise_seam_enforced);
+        CHECK(changed.selected_volume == 2);
+    }
+    SECTION("a Seam Center across the +X face starts the outer walls in its middle, and does not print")
+    {
+        // Where the outer walls start: the point the extruder stands at when
+        // the first extrusion of an outer wall begins.
+        const auto seam_points = [&](const std::string& name, const std::vector<orca::PlateObject>& plate) {
+            const std::string output = output_path(name + ".gcode");
+            const orca::SliceResult sliced = orca::slice(name, plate, output, {}, k2_plus_profiles(), {}, {});
+            INFO(sliced.message);
+            REQUIRE(sliced.status == orca::SliceStatus::success);
+            std::istringstream gcode(read_file(output));
+            std::vector<std::pair<double, double>> starts;
+            double x = 0.0;
+            double y = 0.0;
+            bool outer = false;
+            bool started = false;
+            for (std::string line; std::getline(gcode, line);) {
+                if (line.rfind(";TYPE:", 0) == 0) {
+                    outer = line == ";TYPE:Outer wall";
+                    started = false;
+                    continue;
+                }
+                if (line.rfind("G1 ", 0) != 0 && line.rfind("G0 ", 0) != 0) {
+                    continue;
+                }
+                double next_x = x;
+                double next_y = y;
+                bool extrudes = false;
+                std::istringstream words(line);
+                for (std::string word; words >> word;) {
+                    if (word[0] == ';') break;
+                    if (word[0] == 'X') next_x = std::stod(word.substr(1));
+                    if (word[0] == 'Y') next_y = std::stod(word.substr(1));
+                    if (word[0] == 'E' && std::stod(word.substr(1)) > 0.0) extrudes = true;
+                }
+                if (outer && extrudes && !started) {
+                    starts.emplace_back(x, y);
+                    started = true;
+                }
+                x = next_x;
+                y = next_y;
+            }
+            return starts;
+        };
+        // The seam on the middle of the +X face.
+        const auto on_face = [&](const std::vector<std::pair<double, double>>& starts) {
+            return std::count_if(starts.begin(), starts.end(), [&](const std::pair<double, double>& p) {
+                return std::abs(p.first - (cx + 10.0)) < 0.6 && std::abs(p.second - cy) < 1.5;
+            });
+        };
+        CHECK(on_face(seam_points("precise-seam-default", alone)) == 0);
+
+        // The modifier's box from the corner of the object's box onto the
+        // middle of its +X face: 2 mm in, 2 mm out, the whole height.
+        std::vector<orca::PlateObject> plate = alone;
+        plate.front().parts.push_back(seam_part(orca::VolumeType::precise_seam_center, -2.0, 8.0));
+        CHECK(on_face(seam_points("precise-seam-center", plate)) > 50);
+        // The modifier prints nothing: the walls end at the face.
+        CHECK(extrusion_bounds((fs::path(device_dir) / "tmp" / "precise-seam-center.gcode").string()).max_x < cx + 10.5);
+    }
+}
+
+TEST_CASE("The center of mass markers weigh a cube, and an object of two parts body by body", "[Adapter][CenterOfMass]")
+{
+    require_engine();
+    orca::select_plate(0, 1);
+    const orca::ModelInspection cube = orca::inspect_model({}, k2_plus_profiles(), output_path("center-of-mass.mesh"), {});
+    REQUIRE(cube.status == orca::SceneStatus::success);
+    const std::vector<double> placement = matrix_of(cube);
+    const std::vector<orca::PlateObject> alone = plate_of({}, placement);
+    // The instance's transformation, column-major, carries a point of the object to the plate.
+    const auto placed = [&placement](const double x, const double y, const double z) {
+        return std::array<double, 3>{placement[0] * x + placement[4] * y + placement[8] * z + placement[12],
+                                     placement[1] * x + placement[5] * y + placement[9] * z + placement[13],
+                                     placement[2] * x + placement[6] * y + placement[10] * z + placement[14]};
+    };
+
+    SECTION("the 20 mm cube weighs its volume times its filament's density, about its box's center")
+    {
+        const orca::ObjectMasses masses = orca::describe_object_masses(alone, k2_plus_profiles());
+        REQUIRE(masses.read);
+        REQUIRE(masses.assembly == std::vector<std::int32_t>{0});
+        REQUIRE(masses.solid_counts == std::vector<std::int32_t>{1});
+        REQUIRE(masses.solids.size() == 14);
+        CHECK(masses.hull_counts == std::vector<std::int32_t>{0});
+        const double volume = masses.solids[1];
+        CHECK(volume == Catch::Approx(8000.0).epsilon(0.001));
+        // filament_density of the filament preset, or DEFAULT_FILAMENT_DENSITY.
+        const double density = masses.solids[0] / volume;
+        CHECK(density > 0.5);
+        CHECK(density < 3.0);
+        const std::array<double, 3> center = placed(masses.solids[2], masses.solids[3], masses.solids[4]);
+        CHECK(center[0] == Catch::Approx(cube.box_center[0]).margin(0.01));
+        CHECK(center[1] == Catch::Approx(cube.box_center[1]).margin(0.01));
+        CHECK(center[2] == Catch::Approx(cube.box_center[2]).margin(0.01));
+        // A cube's mass spreads a^2 / 12 along each axis, and not across them.
+        for (int row = 0; row < 3; ++row) {
+            for (int column = 0; column < 3; ++column) {
+                CHECK(masses.solids[5 + row * 3 + column] == Catch::Approx(row == column ? 400.0 / 12.0 : 0.0).margin(0.01));
+            }
+        }
+    }
+
+    SECTION("a part beside the cube makes an assembly of two bodies, which together weigh what the parts do")
+    {
+        std::vector<orca::PlateObject> plate = alone;
+        orca::ObjectPart part;
+        part.shape = "Cube";
+        part.size = {4.0, 4.0, 20.0};
+        part.type = orca::VolumeType::part;
+        part.name = "Generic-Cube";
+        // 30 mm right of the cube's center, clear of it, standing as high as the cube.
+        part.matrix = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 30, 0, 0, 1};
+        plate.front().parts.push_back(part);
+        const orca::ObjectMasses masses = orca::describe_object_masses(plate, k2_plus_profiles());
+        REQUIRE(masses.read);
+        REQUIRE(masses.assembly == std::vector<std::int32_t>{1});
+        REQUIRE(masses.solid_counts == std::vector<std::int32_t>{2});
+        REQUIRE(masses.z_ranges.size() == 4);
+        std::vector<double> volumes = {masses.solids[1], masses.solids[14 + 1]};
+        std::sort(volumes.begin(), volumes.end());
+        CHECK(volumes[0] == Catch::Approx(320.0).epsilon(0.02));
+        CHECK(volumes[1] == Catch::Approx(8000.0).epsilon(0.02));
+        for (std::size_t body = 0; body < 2; ++body) {
+            const double* solid = masses.solids.data() + body * 14;
+            CHECK(masses.hull_counts[body] >= 4);
+            // The part's body stands about x = 30, the cube's about the object's origin.
+            CHECK(solid[2] == Catch::Approx(solid[1] < 1000.0 ? 30.0 : 0.0).margin(0.1));
+            CHECK(solid[3] == Catch::Approx(0.0).margin(0.1));
+        }
+
+        // A negative volume makes an assembly of the cube alone, which then weighs less.
+        orca::ObjectPart hole = part;
+        hole.type = orca::VolumeType::negative;
+        hole.matrix[12] = 0.0;
+        std::vector<orca::PlateObject> hollow = alone;
+        hollow.front().parts.push_back(hole);
+        const orca::ObjectMasses cut = orca::describe_object_masses(hollow, k2_plus_profiles());
+        REQUIRE(cut.read);
+        CHECK(cut.assembly == std::vector<std::int32_t>{1});
+        REQUIRE(cut.solid_counts == std::vector<std::int32_t>{1});
+        CHECK(cut.solids[1] == Catch::Approx(8000.0 - 320.0).epsilon(0.02));
+    }
+
+    SECTION("the toolpaths carry the G-code's masses, the plate's and the cube's, about the cube's center")
+    {
+        const std::string toolpaths = output_path("center-of-mass.toolpaths");
+        const orca::SliceResult result =
+            orca::slice("center-of-mass", alone, output_path("center-of-mass.gcode"), toolpaths, k2_plus_profiles(), {}, [](int, const std::string&) {});
+        INFO(result.message);
+        REQUIRE(result.status == orca::SliceStatus::success);
+        REQUIRE(result.toolpaths_written);
+        libvgcode::GCodeInputData data;
+        orcinus::toolpaths::Statistics statistics;
+        orcinus::toolpaths::Belt belt;
+        std::vector<orcinus::toolpaths::Mass> masses;
+        REQUIRE(orcinus::toolpaths::read_file(toolpaths, data, statistics, belt, masses));
+        REQUIRE(!masses.empty());
+        CHECK(masses.front().kind == 0);
+        const auto object = std::find_if(masses.begin(), masses.end(), [](const orcinus::toolpaths::Mass& mass) { return mass.kind == 1; });
+        REQUIRE(object != masses.end());
+        // Everything printed up to each layer, the last the finished print, about the cube's center.
+        REQUIRE(object->printed_up_to_layer.size() > 1);
+        CHECK(object->printed_up_to_layer.size() == std::size_t(result.layer_count));
+        const std::array<double, 11>& total = object->printed_up_to_layer.back();
+        REQUIRE(total[0] > 0.0);
+        CHECK(object->printed_up_to_layer.front()[0] < total[0]);
+        CHECK(total[2] / total[0] == Catch::Approx(cube.box_center[0]).margin(0.5));
+        CHECK(total[3] / total[0] == Catch::Approx(cube.box_center[1]).margin(0.5));
+        CHECK(total[4] / total[0] == Catch::Approx(cube.box_center[2]).margin(1.0));
+        CHECK(object->box_defined);
+        // The plate's also holds the brim and the supports, so it never weighs less than the cube.
+        CHECK(masses.front().printed_up_to_layer.back()[0] >= total[0]);
+    }
+}
+
+TEST_CASE("A dual Bambu Lab printer's extruder cards set its nozzles apart, select the variant of equal ones and choose each nozzle's flow", "[Adapter][Nozzles]")
+{
+    require_engine();
+    REQUIRE(orca::apply_setup({"Creality K2 Plus", "Bambu Lab H2D"}, {"Generic PLA @K2 Plus-all", "Generic PLA @BBL H2D"}).status == orca::SceneStatus::success);
+    orca::select_plate(0, 1);
+    const orca::PresetState selected = orca::select_preset(orca::PresetChoice::printer, "Bambu Lab H2D 0.4 nozzle");
+    INFO(selected.message);
+    REQUIRE(selected.status == orca::SceneStatus::success);
+    REQUIRE(selected.selection.printer == "Bambu Lab H2D 0.4 nozzle");
+
+    // Sidebar::update_presets(): the left card is extruder 0, titled after the
+    // deputy extruder, with the H2D's variants and the left nozzle's flows.
+    REQUIRE(selected.extruder_cards.size() == 2);
+    const orca::ExtruderCard& left = selected.extruder_cards[0];
+    const orca::ExtruderCard& right = selected.extruder_cards[1];
+    CHECK(left.extruder == 0);
+    CHECK(right.extruder == 1);
+    CHECK(left.title == "Left Nozzle");
+    CHECK(right.title == "Right Nozzle");
+    CHECK(left.diameters == std::vector<std::string>{"0.2", "0.4", "0.6", "0.8"});
+    CHECK(left.diameter == "0.4");
+    CHECK(right.diameter == "0.4");
+    CHECK(left.flow_shown);
+    CHECK(left.flow_labels == std::vector<std::string>{"Standard", "High Flow", "E3D High Flow"});
+    CHECK(right.flow_labels == std::vector<std::string>{"Standard", "High Flow", "TPU High Flow", "E3D High Flow"});
+    CHECK(right.flow_types == std::vector<int>{int(Slic3r::nvtStandard), int(Slic3r::nvtHighFlow), int(Slic3r::nvtTPUHighFlow), int(Slic3r::nvtE3DHighFlow)});
+
+    // switch_diameter(false) of different diameters: the printer keeps its
+    // preset and has nozzle_diameter [0.4, 0.6] as an unsaved change.
+    const orca::PresetState apart = orca::select_preset(orca::PresetChoice::extruder_diameters, "0.4,0.6");
+    INFO(apart.message);
+    REQUIRE(apart.status == orca::SceneStatus::success);
+    CHECK_FALSE(apart.asks_unsaved_changes);
+    CHECK(apart.selection.printer == "Bambu Lab H2D 0.4 nozzle");
+    REQUIRE(apart.extruder_cards.size() == 2);
+    CHECK(apart.extruder_cards[0].diameter == "0.4");
+    CHECK(apart.extruder_cards[1].diameter == "0.6");
+    const orca::DirtyPresets dirty = orca::dirty_presets();
+    const auto printer = std::find_if(dirty.presets.begin(), dirty.presets.end(), [](const orca::DirtyPreset& preset) { return preset.kind == orca::PresetKind::printer; });
+    REQUIRE(printer != dirty.presets.end());
+    CHECK(printer->name == "Bambu Lab H2D 0.4 nozzle");
+    CHECK(std::any_of(printer->changes.begin(), printer->changes.end(), [](const orca::PresetChange& change) { return change.id.rfind("nozzle_diameter", 0) == 0; }));
+
+    // The plate slices with the nozzles apart.
+    const std::string output = output_path("nozzles-apart.gcode");
+    const orca::SliceResult sliced = orca::slice("nozzles-apart", plate_of({}), output, {}, apart.selection, {}, [](int, const std::string&) {});
+    INFO(sliced.message);
+    REQUIRE(sliced.status == orca::SliceStatus::success);
+    CHECK(read_file(output).find("; nozzle_diameter = 0.4,0.6") != std::string::npos);
+
+    // combo_flow of the right card: set_extruder_volume_type(1, High Flow).
+    const orca::PresetState high_flow = orca::select_nozzle_volume_type(1, int(Slic3r::nvtHighFlow));
+    INFO(high_flow.message);
+    REQUIRE(high_flow.status == orca::SceneStatus::success);
+    REQUIRE(high_flow.extruder_cards.size() == 2);
+    CHECK(high_flow.extruder_cards[1].flow_type == int(Slic3r::nvtHighFlow));
+    CHECK(high_flow.extruder_cards[0].flow_type == left.flow_type);
+
+    // AMSCountPopupWindow::SetAMSCount() of the left nozzle.
+    const orca::PresetState ams = orca::set_extruder_ams_count(0, 1, 2);
+    REQUIRE(ams.status == orca::SceneStatus::success);
+    CHECK(ams.extruder_cards[0].ams4 == 1);
+    CHECK(ams.extruder_cards[0].ams1 == 2);
+    CHECK(ams.extruder_cards[1].ams4 == 0);
+
+    // switch_diameter_to() of equal diameters: the printer of that variant,
+    // once the unsaved nozzles of the 0.4 printer are discarded.
+    const orca::PresetState asked = orca::select_preset(orca::PresetChoice::extruder_diameters, "0.6,0.6");
+    INFO(asked.message);
+    REQUIRE(asked.status == orca::SceneStatus::success);
+    REQUIRE(asked.asks_unsaved_changes);
+    CHECK(asked.changed_kind == orca::PresetKind::printer);
+    const orca::PresetState similar = orca::select_preset(orca::PresetChoice::extruder_diameters, "0.6,0.6", orca::PresetChangeAction::discard);
+    INFO(similar.message);
+    REQUIRE(similar.status == orca::SceneStatus::success);
+    CHECK(similar.selection.printer == "Bambu Lab H2D 0.6 nozzle");
+    REQUIRE(similar.extruder_cards.size() == 2);
+    CHECK(similar.extruder_cards[0].diameter == "0.6");
+    CHECK(similar.extruder_cards[1].diameter == "0.6");
+    // The 0.6 printer's variant has no E3D High Flow left out: it is offered for 0.4 and 0.6.
+    CHECK(similar.extruder_cards[0].flow_labels == std::vector<std::string>{"Standard", "High Flow", "E3D High Flow"});
+
+    // Back to the standard flow, no AMS and the printer the other tests work with.
+    REQUIRE(orca::select_nozzle_volume_type(1, int(Slic3r::nvtStandard)).status == orca::SceneStatus::success);
+    REQUIRE(orca::set_extruder_ams_count(0, 0, 0).status == orca::SceneStatus::success);
+    REQUIRE(orca::apply_setup({"Creality K2 Plus"}, {"Generic PLA @K2 Plus-all"}).status == orca::SceneStatus::success);
+    const orca::PresetState k2 = orca::select_preset(orca::PresetChoice::printer, "Creality K2 Plus 0.4 nozzle");
+    REQUIRE(k2.status == orca::SceneStatus::success);
+    // A printer of one extruder without flow variants shows no card.
+    CHECK(k2.extruder_cards.empty());
+}
+
+TEST_CASE("The unsaved-changes dialog saves and transfers only the changes whose box is ticked", "[Adapter][UnsavedSelection]")
+{
+    require_engine();
+    const std::string standard = "0.20mm Standard @Creality K2 Plus 0.4 nozzle";
+    const std::string strength = "0.20mm Strength @Creality K2 Plus 0.4 nozzle";
+    REQUIRE(orca::select_preset(orca::PresetChoice::printer, "Creality K2 Plus 0.4 nozzle").status == orca::SceneStatus::success);
+    REQUIRE(orca::select_preset(orca::PresetChoice::process, standard, orca::PresetChangeAction::discard).status == orca::SceneStatus::success);
+    const auto print = orca::PresetKind::print;
+    const std::string quality = "Quality";
+    const auto value_of = [](const orca::PresetSettings& settings, const std::string& id) {
+        const auto state = std::find_if(settings.settings.begin(), settings.settings.end(), [&id](const orca::SettingState& candidate) { return candidate.id == id; });
+        INFO(id);
+        REQUIRE(state != settings.settings.end());
+        return state->value;
+    };
+
+    const std::string first_layer = value_of(orca::describe_settings(print, quality, {}), "initial_layer_print_height");
+    REQUIRE(orca::change_setting(print, quality, "layer_height", "0.16", {}).dirty);
+    const orca::PresetSettings changed = orca::change_setting(print, quality, "initial_layer_print_height", "0.28", {});
+    REQUIRE(changed.dirty);
+    REQUIRE(value_of(changed, "initial_layer_print_height") != first_layer);
+
+    // UnsavedChangesDialog lists both changes, each with its own box.
+    const orca::PresetState asked = orca::select_preset(orca::PresetChoice::process, strength);
+    REQUIRE(asked.asks_unsaved_changes);
+    const auto listed = [&asked](const std::string& id) {
+        return std::any_of(asked.unsaved_changes.begin(), asked.unsaved_changes.end(), [&id](const orca::PresetChange& change) { return change.id == id; });
+    };
+    CHECK(listed("layer_height"));
+    CHECK(listed("initial_layer_print_height"));
+
+    SECTION("Save with a change unticked leaves that value as the preset had it")
+    {
+        const std::string name = "Orcinus selection process";
+        // get_unselected_options(): the unticked change goes back to the saved value before the save.
+        const orca::PresetSettings saved = orca::save_preset(print, name, false, false, {"initial_layer_print_height"});
+        INFO(saved.message);
+        REQUIRE(saved.status == orca::SceneStatus::success);
+        CHECK(saved.preset == name);
+        CHECK_FALSE(saved.dirty);
+        CHECK(value_of(saved, "layer_height") == "0.16");
+        CHECK(value_of(saved, "initial_layer_print_height") == first_layer);
+        // The saved preset has nothing left to ask about.
+        const orca::PresetState selected = orca::select_preset(orca::PresetChoice::process, strength);
+        CHECK_FALSE(selected.asks_unsaved_changes);
+        CHECK(selected.selection.process == strength);
+
+        REQUIRE(orca::select_preset(orca::PresetChoice::process, name).status == orca::SceneStatus::success);
+        REQUIRE(orca::delete_preset(print, {{"delete_preset", true}}).status == orca::SceneStatus::success);
+    }
+
+    SECTION("Transfer with a change unticked moves only the ticked one")
+    {
+        // cache_config_diff(get_selected_options()).
+        const std::vector<orca::PresetChangeAnswer> answers = {{orca::PresetChangeAction::transfer, {"initial_layer_print_height"}}};
+        const orca::PresetState selected = orca::select_preset(orca::PresetChoice::process, strength, answers);
+        INFO(selected.message);
+        REQUIRE(selected.status == orca::SceneStatus::success);
+        CHECK_FALSE(selected.asks_unsaved_changes);
+        CHECK(selected.selection.process == strength);
+        const orca::PresetSettings moved = orca::describe_settings(print, quality, {});
+        CHECK(moved.dirty);
+        CHECK(value_of(moved, "layer_height") == "0.16");
+        CHECK(value_of(moved, "initial_layer_print_height") != "0.28");
+        REQUIRE(orca::select_preset(orca::PresetChoice::process, standard, orca::PresetChangeAction::discard).status == orca::SceneStatus::success);
+    }
+
+    // The tests that follow work with the unchanged preset.
+    REQUIRE(orca::select_preset(orca::PresetChoice::process, standard, orca::PresetChangeAction::discard).status == orca::SceneStatus::success);
+    CHECK_FALSE(orca::describe_settings(print, quality, {}).dirty);
+}
+
+TEST_CASE("The copy button gives the other tools of a toolchanger the values changed for one", "[Adapter][ToolSync]")
+{
+    require_engine();
+    const std::string u1 = "Snapmaker U1 (0.4 nozzle)";
+    REQUIRE(orca::apply_setup({"Creality K2 Plus", "Snapmaker U1"}, {"Generic PLA @K2 Plus-all", "Generic PLA @U1 0.4 nozzle"}).status ==
+            orca::SceneStatus::success);
+    const orca::PresetState selected = orca::select_preset(orca::PresetChoice::printer, u1);
+    INFO(selected.message);
+    REQUIRE(selected.status == orca::SceneStatus::success);
+    REQUIRE_FALSE(selected.asks_unsaved_changes);
+    REQUIRE(selected.selection.printer == u1);
+    const auto printer = orca::PresetKind::printer;
+    const std::string extruder = "Extruder";
+    const auto value_of = [](const orca::PresetSettings& settings, const std::string& id) {
+        const auto state = std::find_if(settings.settings.begin(), settings.settings.end(), [&id](const orca::SettingState& candidate) { return candidate.id == id; });
+        INFO(id);
+        REQUIRE(state != settings.settings.end());
+        return state->value;
+    };
+    const auto row_of = [](const orca::ExtruderSync& sync, const std::string& key) -> const orca::ExtruderSyncRow* {
+        const auto row = std::find_if(sync.rows.begin(), sync.rows.end(), [&key](const orca::ExtruderSyncRow& candidate) { return candidate.key == key; });
+        return row == sync.rows.end() ? nullptr : &*row;
+    };
+
+    // The Extruder page of tool 1: the printer's Extruder page copies between any extruders (extruder_sync_enabled()).
+    const orca::PresetSettings tool1 = orca::set_settings_variant(printer, extruder, 0, {});
+    INFO(tool1.message);
+    REQUIRE(tool1.status == orca::SceneStatus::success);
+    REQUIRE(tool1.variants.size() == 4);
+    CHECK(tool1.extruder_sync);
+    const std::string layer_height_limit = value_of(tool1, "max_layer_height#0");
+    REQUIRE(layer_height_limit != "0.28");
+    REQUIRE(orca::change_setting(printer, extruder, "retraction_length#0", "2.5", {}).dirty);
+    REQUIRE(orca::change_setting(printer, extruder, "max_layer_height#0", "0.28", {}).dirty);
+
+    // Tab::sync_excluder(): a column per tool, tool 1 the source; a box for each tool whose value differs.
+    const orca::ExtruderSync sync = orca::extruder_sync(printer, extruder);
+    INFO(sync.message);
+    REQUIRE(sync.status == orca::SceneStatus::success);
+    REQUIRE(sync.columns.size() == 4);
+    CHECK(sync.columns == tool1.variants);
+    CHECK(sync.source == 0);
+    REQUIRE(sync.header.size() == 1);
+    CHECK(sync.header.front().msgid == "Do you want to copy the following parameters of %1% to %2%?");
+    REQUIRE(sync.title.size() == 1);
+    CHECK(sync.title.front().msgid == "Modify parameters of %s");
+    const orca::ExtruderSyncRow* retraction = row_of(sync, "retraction_length");
+    const orca::ExtruderSyncRow* limit = row_of(sync, "max_layer_height");
+    REQUIRE(retraction != nullptr);
+    REQUIRE(limit != nullptr);
+    REQUIRE(retraction->cells.size() == 4);
+    REQUIRE(limit->cells.size() == 4);
+    CHECK_FALSE(retraction->cells[0].copies);
+    CHECK_FALSE(limit->cells[0].copies);
+    std::set<int> variant_columns;
+    for (int tool = 1; tool < 4; ++tool) {
+        INFO("tool " << tool + 1);
+        CHECK(retraction->cells[tool].copies);
+        CHECK(limit->cells[tool].copies);
+        // A per-variant option keeps the column of the tool's nozzle variant, a per-extruder one the tool's.
+        CHECK(retraction->cells[tool].index >= 0);
+        variant_columns.insert(retraction->cells[tool].index);
+        CHECK(limit->cells[tool].index == tool);
+    }
+    CHECK(variant_columns.size() == 3);
+
+    // Yes, with tool 3 and 4's layer height left unticked.
+    const std::vector<orca::ExtruderCopy> copies = {{"retraction_length", retraction->cells[1].index},
+                                                    {"retraction_length", retraction->cells[2].index},
+                                                    {"retraction_length", retraction->cells[3].index},
+                                                    {"max_layer_height", 1}};
+    const orca::PresetSettings copied = orca::sync_extruders(printer, extruder, copies, {});
+    INFO(copied.message);
+    REQUIRE(copied.status == orca::SceneStatus::success);
+    CHECK(copied.dirty);
+    const orca::PresetSettings tool2 = orca::set_settings_variant(printer, extruder, 1, {});
+    CHECK(value_of(tool2, "retraction_length#0") == "2.5");
+    CHECK(value_of(tool2, "max_layer_height#0") == "0.28");
+    const orca::PresetSettings tool3 = orca::set_settings_variant(printer, extruder, 2, {});
+    CHECK(value_of(tool3, "retraction_length#0") == "2.5");
+    CHECK(value_of(tool3, "max_layer_height#0") == layer_height_limit);
+
+    // What is left to copy from tool 1: the layer height of tools 3 and 4.
+    REQUIRE(orca::set_settings_variant(printer, extruder, 0, {}).status == orca::SceneStatus::success);
+    const orca::ExtruderSync left = orca::extruder_sync(printer, extruder);
+    CHECK(row_of(left, "retraction_length") == nullptr);
+    const orca::ExtruderSyncRow* left_limit = row_of(left, "max_layer_height");
+    REQUIRE(left_limit != nullptr);
+    REQUIRE(left_limit->cells.size() == 4);
+    CHECK_FALSE(left_limit->cells[1].copies);
+    CHECK(left_limit->cells[2].copies);
+    CHECK(left_limit->cells[3].copies);
+
+    // Without changes there is nothing to copy ("No modifications need to be copied.").
+    REQUIRE_FALSE(orca::reset_settings(printer, extruder, {}, {}).dirty);
+    const orca::ExtruderSync none = orca::extruder_sync(printer, extruder);
+    REQUIRE(none.status == orca::SceneStatus::success);
+    CHECK(none.columns.size() == 4);
+    CHECK(none.rows.empty());
+
+    // Back to the printer the other tests work with.
+    REQUIRE(orca::apply_setup({"Creality K2 Plus"}, {"Generic PLA @K2 Plus-all"}).status == orca::SceneStatus::success);
+    REQUIRE(orca::select_preset(orca::PresetChoice::printer, "Creality K2 Plus 0.4 nozzle").status == orca::SceneStatus::success);
 }

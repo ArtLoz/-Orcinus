@@ -5,7 +5,10 @@
 #include <boost/algorithm/string/predicate.hpp>
 
 #include "config_manipulation.hpp"
+#include "libslic3r/BeltTransform.hpp"
 #include "libslic3r/GCode/Thumbnails.hpp"
+#include "libslic3r/ParameterUtils.hpp"
+#include "libslic3r/PublishSettings.hpp"
 #include "settings_fields.hpp"
 
 // TabPrinter of the desktop app (Tab.cpp): the pages of the printer tab, the
@@ -87,11 +90,15 @@ void TabPrinter::build_fff()
         Option option = optgroup->get_option("bed_exclude_area");
         option.opt.full_width = true;
         optgroup->append_single_option_line(option, "printer_basic_information_printable_space#excluded-bed-area");
-        // optgroup->append_single_option_line("printable_area");
+
+        option = optgroup->get_option("bed_exclude_volumes");
+        option.opt.full_width = true;
+        optgroup->append_single_option_line(option, "printer_basic_information_printable_space#toolhead-collision-volumes");
+        optgroup->append_single_option_line("bed_exclude_volume_mode", "printer_basic_information_printable_space#toolhead-collision-volumes");
+
         optgroup->append_single_option_line("printable_height", "printer_basic_information_printable_space#printable-height");
-        optgroup->append_single_option_line("support_multi_bed_types","printer_basic_information_printable_space#support-multi-bed-types");
+        optgroup->append_single_option_line("support_multi_bed_types", "printer_basic_information_printable_space#support-multi-bed-types");
         optgroup->append_single_option_line("best_object_pos", "printer_basic_information_printable_space#best-object-position");
-        // todo: for multi_extruder test
         optgroup->append_single_option_line("z_offset", "printer_basic_information_printable_space#z-offset");
         optgroup->append_single_option_line("preferred_orientation", "printer_basic_information_printable_space#preferred-orientation");
 
@@ -99,12 +106,46 @@ void TabPrinter::build_fff()
 
         optgroup->append_single_option_line("printer_structure", "printer_basic_information_advanced#printer-structure");
         optgroup->append_single_option_line("gcode_flavor", "printer_basic_information_advanced#g-code-flavor");
+        optgroup->append_single_option_line("gcode_skip_config_block", "printer_basic_information_advanced#skip-g-code-config-block");
         optgroup->append_single_option_line("pellet_modded_printer", "printer_basic_information_advanced#pellet-modded-printer");
         optgroup->append_single_option_line("bbl_use_printhost", "printer_basic_information_advanced#use-3rd-party-print-host");
+
+        // The "Printer Agent" dropdown is left out: the app has none of OrcaSlicer's network
+        // agents (NetworkAgentFactory), which its rows come from.
+
         optgroup->append_single_option_line("use_3mf");
         optgroup->append_single_option_line("scan_first_layer" , "printer_basic_information_advanced#scan-first-layer");
         optgroup->append_single_option_line("enable_power_loss_recovery", "printer_basic_information_advanced#power-loss-recovery");
         optgroup->append_single_option_line("disable_m73", "printer_basic_information_advanced#disable-set-remaining-print-time");
+
+        // Belt printer: dedicated section. Everything except the "Enable belt printing"
+        // checkbox is hidden when belt_printer is off (see TabPrinter::toggle_options).
+        auto belt_og = page->new_optgroup("Belt printer", "param_advanced");
+        belt_og->append_single_option_line("belt_printer", "printer_basic_information_belt_printer#enable-belt-printing");
+        belt_og->append_single_option_line("belt_printer_infinite_y", "printer_basic_information_belt_printer#infinite-y-axis");
+        // Belt tilt: the sole mesh-side transform and the single source of truth for
+        // the physical tilt (drives bed rendering and support gravity tilt too).
+        // Isometric rotation, no distortion; the back-transform inverts it before the
+        // machine-frame remap.  The angle is what a user checks against the machine;
+        // the axis is a profile-level kinematics choice, so it is Develop-only.  They
+        // are separate rows because a shared line is shown by its first option's mode.
+        belt_og->append_single_option_line("belt_slice_rotation_angle", "printer_basic_information_belt_printer#tilt-angle");
+        belt_og->append_single_option_line("belt_slice_rotation", "printer_basic_information_belt_printer#tilt-axis");
+        belt_og->append_single_option_line("belt_support_floor_offset", "printer_basic_information_belt_printer#support-floor-z-offset");
+
+        // Machine-frame transform: the shear (cot) + scale (1/sin) that map
+        // Cartesian G-code into the printer's physical machine frame are derived
+        // from the belt tilt angle.  Only the post-slice axis remap and the expert
+        // decouple override are exposed here, one option per row.
+        {
+            auto mf = page->new_optgroup("Machine frame transforms", "param_advanced");
+            mf->append_single_option_line("gcode_remap_x", "printer_basic_information_machine_frame_transforms#g-code-axis-remap");
+            mf->append_single_option_line("gcode_remap_y", "printer_basic_information_machine_frame_transforms#g-code-axis-remap");
+            mf->append_single_option_line("gcode_remap_z", "printer_basic_information_machine_frame_transforms#g-code-axis-remap");
+            mf->append_single_option_line("belt_frame_tilt_decouple", "printer_basic_information_machine_frame_transforms#machine-frame-tilt");
+            mf->append_single_option_line("belt_frame_tilt_angle", "printer_basic_information_machine_frame_transforms#machine-frame-tilt");
+        }
+
         option = optgroup->get_option("thumbnails");
         option.opt.full_width = true;
         optgroup->append_single_option_line(option, "printer_basic_information_advanced#g-code-thumbnails");
@@ -148,6 +189,10 @@ void TabPrinter::build_fff()
         optgroup->append_single_option_line("use_firmware_retraction", "printer_basic_information_advanced#use-firmware-retraction");
         // optgroup->append_single_option_line("spaghetti_detector");
         optgroup->append_single_option_line("time_cost", "printer_basic_information_advanced#time-cost");
+        optgroup->append_single_option_line("build_plate_tilt_x", "printer_basic_information_advanced#build-plate-tilt");
+        optgroup->append_single_option_line("build_plate_tilt_y", "printer_basic_information_advanced#build-plate-tilt");
+
+        // The "Plugin Configuration" group is left out: the app runs no Python plugins.
 
         optgroup  = page->new_optgroup("Cooling Fan", "param_cooling_fan");
         Line line = Line{ "Fan speed-up time", optgroup->get_option("fan_speedup_time").opt.tooltip };
@@ -161,6 +206,7 @@ void TabPrinter::build_fff()
 
         optgroup = page->new_optgroup("Extruder Clearance", "param_extruder_clearance");
         optgroup->append_single_option_line("extruder_clearance_radius", "printer_basic_information_extruder_clearance#radius");
+        optgroup->append_single_option_line("extruder_clearance_dist_to_rod", "printer_basic_information_extruder_clearance#distance-to-rod");
         optgroup->append_single_option_line("extruder_clearance_height_to_rod", "printer_basic_information_extruder_clearance#height-to-rod");
         optgroup->append_single_option_line("extruder_clearance_height_to_lid", "printer_basic_information_extruder_clearance#height-to-lid");
 
@@ -171,11 +217,12 @@ void TabPrinter::build_fff()
         optgroup->append_single_option_line("adaptive_bed_mesh_margin", "printer_basic_information_adaptive_bed_mesh#mesh-margin");
 
         optgroup = page->new_optgroup("Accessory", "param_accessory");
-        optgroup->append_single_option_line("nozzle_type", "printer_basic_information_accessory#nozzle-type");
         optgroup->append_single_option_line("nozzle_hrc", "printer_basic_information_accessory#nozzle-hrc");
         optgroup->append_single_option_line("auxiliary_fan", "printer_basic_information_accessory#auxiliary-part-cooling-fan");
+        optgroup->append_single_option_line("fan_direction");
         optgroup->append_single_option_line("support_chamber_temp_control", "printer_basic_information_accessory#support-controlling-chamber-temperature");
         optgroup->append_single_option_line("support_air_filtration", "printer_basic_information_accessory#support-air-filtration");
+        optgroup->append_single_option_line("cooling_filter_enabled");
 
     const int gcode_field_height = 15; // 150
     const int notes_field_height = 25; // 250
@@ -319,6 +366,25 @@ void TabPrinter::build_fff()
 
     build_unregular_pages(true);
 }
+namespace {
+
+// add_selected_process_columns_for_new_tools() of Tab.cpp. Orca: gives the process columns for tools its profile
+// lacks, e.g. after the extruder count was raised. Every copy the edited process is compared with gets the same
+// columns, so they do not show as changes.
+void add_selected_process_columns_for_new_tools(PresetBundle& bundle)
+{
+    PresetCollection& prints = bundle.prints;
+    const DynamicPrintConfig& printer = bundle.printers.get_edited_preset().config;
+    const bool saved = !prints.saved_is_dirty();
+    add_process_columns_for_new_tools(prints.get_selected_preset().config, printer);
+    if (const Preset* parent = prints.get_selected_preset_parent())
+        if (Preset* preset = prints.find_preset(parent->name))
+            add_process_columns_for_new_tools(preset->config, printer);
+    if (add_process_columns_for_new_tools(prints.get_edited_preset().config, printer) && saved)
+        prints.update_saved_preset_from_current_preset();
+}
+
+}  // namespace
 
 void TabPrinter::extruders_count_changed(const std::size_t extruders_count)
 {
@@ -326,6 +392,7 @@ void TabPrinter::extruders_count_changed(const std::size_t extruders_count)
     if (m_extruders_count != extruders_count) {
         m_extruders_count = extruders_count;
         m_preset_bundle->on_extruders_count_changed(int(extruders_count));
+        add_selected_process_columns_for_new_tools(*m_preset_bundle);
         is_count_changed = true;
     }
     // Orca: support multi tool
@@ -348,8 +415,6 @@ void TabPrinter::append_option_line(const ConfigOptionsGroupShp& optgroup, const
     auto line = Line{option.opt.full_label, ""};
     line.label_path = label_path;
     line.append_option(option);
-    if (m_state.use_silent_mode)
-        line.append_option(optgroup->get_option(opt_key, 1));
     optgroup->append_line(line);
 }
 
@@ -357,28 +422,6 @@ PageShp TabPrinter::build_kinematics_page()
 {
     auto page = add_options_page("Motion ability", "custom-gcode_motion", true); // ORCA: icon only visible on placeholders
 
-    if (m_state.use_silent_mode) {
-        // Legend for OptionsGroups
-        auto optgroup = page->new_optgroup("");
-        auto line = Line{ "", "" };
-
-        ConfigOptionDef def;
-        def.type = coString;
-        def.gui_type = ConfigOptionDef::GUIType::legend;
-        def.mode = comDevelop;
-        //def.tooltip = L("Values in this column are for Normal mode");
-        def.set_default_value(new ConfigOptionString{"Normal"});
-
-        auto option = Option(def, "full_power_legend");
-        line.append_option(option);
-
-        //def.tooltip = L("Values in this column are for Stealth mode");
-        def.set_default_value(new ConfigOptionString{"Silent"});
-        option = Option(def, "silent_legend");
-        line.append_option(option);
-
-        optgroup->append_line(line);
-    }
     auto optgroup = page->new_optgroup("Advanced", "param_advanced");
     optgroup->append_single_option_line("emit_machine_limits_to_gcode", "printer_motion_ability#emit-limits-to-g-code");
 
@@ -457,10 +500,7 @@ void TabPrinter::build_unregular_pages(const bool from_initial_build)
     std::size_t existed_page = 0;
     for (std::size_t i = n_before_extruders; i < m_pages.size(); ++i) // first make sure it's not there already
         if (m_pages[i]->title().find("Motion ability") != std::string::npos) {
-            if (m_rebuild_kinematics_page)
-                m_pages.erase(m_pages.begin() + i);
-            else
-                existed_page = i;
+            existed_page = i;
             break;
         }
 
@@ -494,15 +534,20 @@ if (is_marlin_flavor)
         optgroup->m_on_change = [this](const std::string& opt_key, const boost::any& value) {
             if (opt_key == "extruders_count" || opt_key == "single_extruder_multi_material") {
                 const std::size_t extruders_count = opt_key == "extruders_count" ? std::size_t(boost::any_cast<int>(value)) : m_extruders_count;
+                const std::size_t old_extruders_count = m_extruders_count;
                 extruders_count_changed(extruders_count);
                 init_options_list(); // m_options_list should be updated before UI updating
                 update_dirty();
+                // Orca: the variant switches (here, Process in the sidebar, ...) list one option per extruder.
+                if (m_extruders_count != old_extruders_count)
+                    update_all_extruder_variants();
                 if (opt_key == "single_extruder_multi_material") { // the single_extruder_multimaterial was added to force pages
                     on_value_change(opt_key, value);               // rebuild - let's make sure the on_value_change is not skipped
 
                     if (boost::any_cast<bool>(value) && m_extruders_count > 1) {
                         // Orca: we use a different logic here. If SEMM is enabled, we set extruder count to 1.
                         extruders_count_changed(1);
+                        update_all_extruder_variants();
                     }
 
                     m_preset_bundle->update_compatible(PresetSelectCompatibleType::Never);
@@ -521,6 +566,13 @@ if (is_marlin_flavor)
         optgroup->append_single_option_line("purge_in_prime_tower", "printer_multimaterial_wipe_tower#purge-in-prime-tower");
         optgroup->append_single_option_line("enable_filament_ramming", "printer_multimaterial_wipe_tower#enable-filament-ramming");
         optgroup->append_single_option_line("tool_change_on_wipe_tower", "printer_multimaterial_wipe_tower#tool-change-on-wipe-tower");
+        optgroup->append_single_option_line("wait_for_temp_on_wipe_tower", "printer_multimaterial_wipe_tower#wait-for-temperature-on-wipe-tower");
+
+        // Orca-Belt: belt printers replace the classic wipe tower with an
+        // auto-generated purge prism; this is its enable (gated to belt printers
+        // in toggle_options()).
+        optgroup = page->new_optgroup("Belt purge tower", "param_tower");
+        optgroup->append_single_option_line("enable_belt_purge_tower", "printer_multimaterial_wipe_tower#belt-purge-tower");
 
 
         optgroup = page->new_optgroup("Single extruder multi-material parameters", "param_settings");
@@ -534,30 +586,76 @@ if (is_marlin_flavor)
         optgroup->append_single_option_line("machine_load_filament_time", "printer_multimaterial_advanced#filament-load-time");
         optgroup->append_single_option_line("machine_unload_filament_time", "printer_multimaterial_advanced#filament-unload-time");
         optgroup->append_single_option_line("machine_tool_change_time", "printer_multimaterial_advanced#tool-change-time");
+
+        // IDEX/IQEX (IMEX) parallel printing configuration
+        optgroup = page->new_optgroup("IDEX/IQEX Configuration", "param_advanced");
+        optgroup->append_single_option_line("is_imex", "printer_multimaterial_idex_iqex#idexiqex-printer");
+        optgroup->append_single_option_line("imex_firmware_managed_zones", "printer_multimaterial_idex_iqex#firmware-managed-zones");
+        optgroup->append_single_option_line("imex_gantry_count", "printer_multimaterial_idex_iqex#gantry-count");
+        optgroup->append_single_option_line("imex_tools_per_gantry", "printer_multimaterial_idex_iqex#tools-per-gantry");
+        optgroup->append_single_option_line("imex_tool_layout", "printer_multimaterial_idex_iqex#tool-1-position");
+        optgroup->append_single_option_line("imex_nozzle_clearance_x", "printer_multimaterial_idex_iqex#nozzle-clearance-x");
+        optgroup->append_single_option_line("imex_nozzle_clearance_y", "printer_multimaterial_idex_iqex#nozzle-clearance-y");
+        optgroup->append_single_option_line("imex_carriage_margin", "printer_multimaterial_idex_iqex#safety-margin");
+        {
+            // Toggle for pre-slice IMEX safety warnings (stored in app_config, not printer profile):
+            // a line of no option whose widget is the check box, which the app draws.
+            Line line = Line{ "Pre-slice warnings",
+                              "Show a warning dialog before slicing if IDEX/IQEX parallel mode "
+                              "concerns are detected (bed temperature conflicts, filament type "
+                              "mismatches, multi-material conflicts). Can be suppressed from the "
+                              "dialog itself. Re-enable here if suppressed accidentally." };
+            line.label_path = "printer_multimaterial_idex_iqex#pre-slice-warnings";
+            line.widget = SettingWidget::imex_pre_slice_warnings;
+            optgroup->append_line(line);
+        }
+        optgroup->append_single_option_line("imex_viz_theme", "printer_multimaterial_idex_iqex#visualization-theme");
+        {
+            // In the configuration group rather than a group of its own: a full-width widget line
+            // records no mode, so a group holding only this line would show in every mode.
+            // The widget is IMEXModesCtrl, which the app draws from the line's options: the
+            // three vectors it loads from the config (load_from_config()) and writes back
+            // (on_change, set_imex_modes()).
+            Line line = Line{ "Modes", "" };
+            line.full_width = 1;
+            line.widget = SettingWidget::imex_modes;
+            for (const char* key : {"imex_mode_names", "imex_mode_active_tools", "imex_mode_gcodes"})
+                line.append_option(optgroup->get_option(key));
+            optgroup->append_line(line);
+        }
+
         m_pages.insert(m_pages.end() - n_after_single_extruder_MM, page);
     }
 
-    // Orca: build missed extruder pages
-    for (std::size_t extruder_idx = m_extruders_count_old; extruder_idx < m_extruders_count; ++extruder_idx) {
-        const std::string page_name = (m_extruders_count > 1) ? "Extruder " + std::to_string(extruder_idx + 1) : std::string("Extruder");
-
-        //# build page
-        auto page = add_options_page(page_name, "custom-gcode_extruder", true); // ORCA: icon only visible on placeholders
-        m_pages.insert(m_pages.begin() + n_before_extruders + extruder_idx, page);
+    // Orca: a single "Extruder" page serves all extruders. Its controls are created once for extruder 0;
+    // switch_excluder() re-targets them to the extruder selected on the variant switch (m_extruder_switch),
+    // which the printer tab shows on this page too.
+    if (extruder_page() == nullptr && m_extruders_count > 0) {
+        const int extruder_idx = 0;
+        auto page = add_options_page("Extruder", "custom-gcode_extruder", true); // ORCA: icon only visible on placeholders
+        m_pages.insert(m_pages.begin() + n_before_extruders, page);
 
         auto optgroup = page->new_optgroup("Basic information", "param_information", -1, true);
-            optgroup->append_single_option_line("nozzle_diameter", "printer_extruder_basic_information#nozzle-diameter", int(extruder_idx));
+            optgroup->append_single_option_line("nozzle_diameter", "printer_extruder_basic_information#nozzle-diameter", extruder_idx);
+            optgroup->append_single_option_line("nozzle_type", "printer_basic_information_accessory#nozzle-type", extruder_idx);
 
-            optgroup->append_single_option_line("nozzle_volume", "printer_extruder_basic_information#nozzle-volume", int(extruder_idx));
-            optgroup->append_single_option_line("extruder_printable_height", "printer_extruder_basic_information#extruder-layer-height-limits", int(extruder_idx));
-            Option option         = optgroup->get_option("extruder_printable_area", int(extruder_idx));
+            optgroup->append_single_option_line("nozzle_volume", "printer_extruder_basic_information#nozzle-volume", extruder_idx);
+            optgroup->append_single_option_line("extruder_printable_height", "printer_extruder_basic_information#extruder-layer-height-limits", extruder_idx);
+            Option option         = optgroup->get_option("extruder_printable_area", extruder_idx);
             option.opt.full_width = true;
-            optgroup->append_single_option_line(option, "printer_extruder_basic_information#extruder-offset-position");
+            optgroup->append_single_option_line(option, "printer_extruder_basic_information#extruder-printable-area");
 
-            optgroup->m_on_change = [this, extruder_idx](const std::string& opt_key, const boost::any& value)
+            Option exclusion_option = optgroup->get_option("extruder_bed_exclude_volumes", extruder_idx);
+            exclusion_option.opt.full_width = true;
+            optgroup->append_single_option_line(exclusion_option, "printer_basic_information_printable_space#toolhead-collision-volumes");
+
+            optgroup->m_on_change = [this](const std::string& opt_key, const boost::any& value)
             {
+                // The page edits the extruder selected on the variant switch.
+                const std::size_t extruder_idx = std::size_t(get_current_active_extruder());
                 const bool is_SEMM = m_config->opt_bool("single_extruder_multi_material");
-                if (is_SEMM && m_extruders_count > 1 && opt_key.find_first_of("nozzle_diameter") != std::string::npos)
+                const bool independent_nozzles = m_preset_bundle && m_preset_bundle->is_bbl_vendor() && m_extruders_count > 1;
+                if (is_SEMM && m_extruders_count > 1 && !independent_nozzles && boost::starts_with(opt_key, "nozzle_diameter"))
                 {
                     const double new_nd = boost::any_cast<double>(value);
                     std::vector<double> nozzle_diameters = static_cast<const ConfigOptionFloats*>(m_config->option("nozzle_diameter"))->values;
@@ -590,47 +688,30 @@ if (is_marlin_flavor)
             };
 
             optgroup = page->new_optgroup("Layer height limits", "param_layer_height");
-            optgroup->append_single_option_line("min_layer_height", "printer_extruder_basic_information#extruder-layer-height-limits", int(extruder_idx));
-            optgroup->append_single_option_line("max_layer_height", "printer_extruder_basic_information#extruder-layer-height-limits", int(extruder_idx));
+            optgroup->append_single_option_line("min_layer_height", "printer_extruder_basic_information#extruder-layer-height-limits", extruder_idx);
+            optgroup->append_single_option_line("max_layer_height", "printer_extruder_basic_information#extruder-layer-height-limits", extruder_idx);
 
             optgroup = page->new_optgroup("Position", "param_position");
-            optgroup->append_single_option_line("extruder_offset", "printer_extruder_basic_information#extruder-offset-position", int(extruder_idx));
+            optgroup->append_single_option_line("extruder_offset", "printer_extruder_basic_information#extruder-offset-position", extruder_idx);
 
             //BBS: don't show retract related config menu in machine page
+            // These optgroups are built from publishable_printer_retraction/z_hop_options() so the
+            // published-3MF printer allowlist (their union in libslic3r/PublishSettings.hpp) can
+            // never drift from what the machine page actually shows.
             optgroup = page->new_optgroup("Retraction", "param_retraction");
-            optgroup->append_single_option_line("retraction_length", "printer_extruder_retraction#length", int(extruder_idx));
-            optgroup->append_single_option_line("retract_restart_extra", "printer_extruder_retraction#extra-length-on-restart", int(extruder_idx));
-            optgroup->append_single_option_line("retraction_speed", "printer_extruder_retraction#retraction-speed", int(extruder_idx));
-            optgroup->append_single_option_line("deretraction_speed", "printer_extruder_retraction#deretraction-speed", int(extruder_idx));
-            optgroup->append_single_option_line("retraction_minimum_travel", "printer_extruder_retraction#travel-distance-threshold", int(extruder_idx));
-            optgroup->append_single_option_line("retract_when_changing_layer", "printer_extruder_retraction#retract-on-layer-change", int(extruder_idx));
-            optgroup->append_single_option_line("wipe", "printer_extruder_retraction#wipe-while-retracting", int(extruder_idx));
-            optgroup->append_single_option_line("wipe_distance", "printer_extruder_retraction#wipe-distance", int(extruder_idx));
-            optgroup->append_single_option_line("retract_before_wipe", "printer_extruder_retraction#retract-amount-before-wipe", int(extruder_idx));
+            for (const PublishablePrinterOption& opt : publishable_printer_retraction_options())
+                optgroup->append_single_option_line(opt.key, opt.icon, extruder_idx);
 
             optgroup = page->new_optgroup("Z-Hop", "param_extruder_lift_enforcement");
-            optgroup->append_single_option_line("retract_lift_enforce", "printer_extruder_z_hop#on-surfaces", int(extruder_idx));
-            optgroup->append_single_option_line("z_hop_types", "printer_extruder_z_hop#z-hop-type", int(extruder_idx));
-            optgroup->append_single_option_line("z_hop", "printer_extruder_z_hop#z-hop-height", int(extruder_idx));
-            optgroup->append_single_option_line("travel_slope", "printer_extruder_z_hop#traveling-angle", int(extruder_idx));
-            optgroup->append_single_option_line("retract_lift_above", "printer_extruder_z_hop#only-lift-z-above", int(extruder_idx));
-            optgroup->append_single_option_line("retract_lift_below", "printer_extruder_z_hop#only-lift-z-below", int(extruder_idx));
+            for (const PublishablePrinterOption& opt : publishable_printer_z_hop_options())
+                optgroup->append_single_option_line(opt.key, opt.icon, extruder_idx);
 
             optgroup = page->new_optgroup("Retraction when switching material", "param_retraction_material_change");
-            optgroup->append_single_option_line("retract_length_toolchange", "printer_extruder_retraction#retraction-when-switching-materials", int(extruder_idx));
-            optgroup->append_single_option_line("retract_restart_extra_toolchange", "printer_extruder_retraction#retraction-when-switching-materials", int(extruder_idx));
+            optgroup->append_single_option_line("retract_length_toolchange", "printer_extruder_retraction#retraction-when-switching-materials", extruder_idx);
+            optgroup->append_single_option_line("retract_restart_extra_toolchange", "printer_extruder_retraction#retraction-when-switching-materials", extruder_idx);
             // do not display this params now
-            optgroup->append_single_option_line("long_retractions_when_cut", "printer_extruder_retraction#long-retraction-when-cut-beta", int(extruder_idx));
-            optgroup->append_single_option_line("retraction_distances_when_cut", "printer_extruder_retraction#long-retraction-when-cut-beta", int(extruder_idx));
-    }
-    // BBS. No extra extruder page for single physical extruder machine
-    // # remove extra pages
-    if (m_extruders_count < m_extruders_count_old) {
-        m_pages.erase(m_pages.begin() + n_before_extruders + m_extruders_count, m_pages.begin() + n_before_extruders + m_extruders_count_old);
-        if (m_extruders_count == 1)
-            m_pages[n_before_extruders]->set_title("Extruder");
-    } else if (m_extruders_count_old == 1 && m_extruders_count > 1) {
-        m_pages[n_before_extruders]->set_title("Extruder 1");
+            optgroup->append_single_option_line("long_retractions_when_cut", "printer_extruder_retraction#long-retraction-when-cut-beta", extruder_idx);
+            optgroup->append_single_option_line("retraction_distances_when_cut", "printer_extruder_retraction#long-retraction-when-cut-beta", extruder_idx);
     }
 
     m_extruders_count_old = m_extruders_count;
@@ -642,6 +723,16 @@ if (is_marlin_flavor)
 // this gets executed after preset is loaded and before GUI fields are updated
 void TabPrinter::on_preset_loaded()
 {
+    // R8: reset the belt-tilt transition tracking to reflect the freshly loaded preset WITHOUT
+    // running update_fff()'s reset logic: a preset switch (belt preset -> non-belt preset)
+    // enters update_fff() with was_belt_printer false, so the belt->off clear branch is skipped and
+    // the newly loaded preset's manual tilt is preserved. An in-place belt toggle does NOT go through
+    // here (only through on_value_change->update), so was_belt_printer stays true there and the clear
+    // still fires. Seed belt_synced_tilt from the loaded tilt as a safeguard.
+    m_state.was_belt_printer = m_config->opt_bool("belt_printer");
+    m_state.belt_synced_tilt_x = m_config->opt_float("build_plate_tilt_x");
+    m_state.belt_synced_tilt_y = m_config->opt_float("build_plate_tilt_y");
+
     // Orca
     //update nozzle_volume_type
     const Preset& current_printer = m_preset_bundle->printers.get_selected_preset();
@@ -672,6 +763,34 @@ void TabPrinter::on_preset_loaded()
             m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values =
                 current_printer.config.option<ConfigOptionEnumsGeneric>("default_nozzle_volume_type")->values;
         }
+
+        // Changing printer model drops any Filament Track Switch context from the previous
+        // printer; clear both device-derived flags so a switch-less printer never inherits a
+        // stale installed/active state (re-derived by device sync when a printer is connected).
+        if (auto* has_switcher = m_preset_bundle->project_config.opt<ConfigOptionBool>("has_filament_switcher"))
+            has_switcher->value = false;
+        if (auto* dynamic_map = m_preset_bundle->project_config.opt<ConfigOptionBool>("enable_filament_dynamic_map"))
+            dynamic_map->value = false;
+    }
+
+    // Purge mode selection is only meaningful for printers with multiple sub-nozzles per
+    // extruder (prime saving) or fast-purge support; reset stale project values that the
+    // current printer cannot honor. (The sidebar's purge mode button and its nozzle-count
+    // badges, which the desktop app updates here, are not in the app yet.)
+    auto extruder_max_nozzle_count = current_printer.config.option<ConfigOptionIntsNullable>("extruder_max_nozzle_count");
+    bool has_multiple_nozzle = extruder_max_nozzle_count &&
+        std::any_of(extruder_max_nozzle_count->values.begin(), extruder_max_nozzle_count->values.end(),
+                    [](int v) { return v > 1 && v != ConfigOptionIntsNullable::nil_value(); });
+    auto support_fast_purge_opt = current_printer.config.option<ConfigOptionBool>("support_fast_purge_mode");
+    bool support_fast_purge     = support_fast_purge_opt ? support_fast_purge_opt->value : false;
+    bool show_purge_mode        = has_multiple_nozzle || support_fast_purge;
+    if (auto *prime_volume_mode = m_preset_bundle->project_config.option<ConfigOptionEnum<PrimeVolumeMode>>("prime_volume_mode")) {
+        if (!show_purge_mode)
+            prime_volume_mode->value = PrimeVolumeMode::pvmDefault;
+        else if (!has_multiple_nozzle && prime_volume_mode->value == PrimeVolumeMode::pvmSaving)
+            prime_volume_mode->value = PrimeVolumeMode::pvmDefault;
+        else if (!support_fast_purge && prime_volume_mode->value == PrimeVolumeMode::pvmFast)
+            prime_volume_mode->value = PrimeVolumeMode::pvmDefault;
     }
 }
 
@@ -739,13 +858,6 @@ void TabPrinter::toggle_options()
     if (m_active_page == nullptr || m_presets->get_edited_preset().printer_technology() == ptSLA)
         return;
 
-    auto nozzle_volumes = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
-    auto extruders      = m_config->option<ConfigOptionEnumsGeneric>("extruder_type");
-    auto get_index_for_extruder = [this, &extruders, &nozzle_volumes](const int extruder_id, const int stride = 1) {
-        return m_config->get_index_for_extruder(extruder_id + 1, "printer_extruder_id", ExtruderType(extruders->values[extruder_id]),
-                                                NozzleVolumeType(nozzle_volumes->values[extruder_id]), "printer_extruder_variant", stride);
-    };
-
     //BBS: whether the preset is Bambu Lab printer
     bool is_BBL_printer = false;
     if (m_preset_bundle != nullptr) {
@@ -758,27 +870,95 @@ void TabPrinter::toggle_options()
 
         // SoftFever: hide BBL specific settings
         for (auto el : {"scan_first_layer", "bbl_calib_mark_logo", "bbl_use_printhost"})
-            toggle_line(el, is_BBL_printer);
+            toggle_line(el, is_BBL_printer, -1, ui_text("This setting requires a Bambu Lab printer."));
 
         // SoftFever: hide non-BBL settings
         for (auto el : {"use_firmware_retraction", "use_relative_e_distances", "support_multi_bed_types", "pellet_modded_printer", "bed_mesh_max", "bed_mesh_min", "bed_mesh_probe_distance", "adaptive_bed_mesh_margin", "thumbnails"})
-          toggle_line(el, !is_BBL_printer);
+          toggle_line(el, !is_BBL_printer, -1, ui_text("This setting is unavailable for Bambu Lab printers."));
 
         const bool gcf_is_marlin_firmware = m_config->option<ConfigOptionEnum<GCodeFlavor>>("gcode_flavor")->value == GCodeFlavor::gcfMarlinFirmware;
-        toggle_line("enable_power_loss_recovery", is_BBL_printer || gcf_is_marlin_firmware);
+        toggle_line("enable_power_loss_recovery", is_BBL_printer || gcf_is_marlin_firmware, -1,
+            ui_text("Power loss recovery requires a Bambu Lab printer or the Marlin firmware G-code flavor."));
 
+        // Belt printer: show belt-specific settings only when belt_printer is enabled.
+        const bool is_belt = m_config->opt_bool("belt_printer");
+        const UiText belt_plate_tilt_reason = ui_text("Build plate tilt is derived from the belt tilt on belt printers.");
+        // update_fff() derives build_plate_tilt_{x,y} from the belt tilt on a belt
+        // printer, so an edit here would be overwritten; keep them read-only there.
+        toggle_option("build_plate_tilt_x", !is_belt, -1, belt_plate_tilt_reason);
+        toggle_option("build_plate_tilt_y", !is_belt, -1, belt_plate_tilt_reason);
+        const bool expert_or_above = (m_mode >= comExpert);
+        const UiText belt_printer_reason = ui_text("Enable belt printer mode to use this setting.");
+        toggle_line("belt_printer_infinite_y", is_belt, -1, belt_printer_reason);
+        // Belt tilt: the sole mesh-side belt transform (visible by default in belt mode).
+        toggle_line("belt_slice_rotation_angle", is_belt, -1, belt_printer_reason);
+        toggle_line("belt_slice_rotation", is_belt, -1, belt_printer_reason);
+
+        // Remap, back-transform, and global mesh-transforms toggles are gated by belt
+        // mode here; finer mode-based visibility is handled by each option's
+        // ConfigOptionMode in PrintConfig.cpp. The axis remap is Develop-only: a
+        // printer profile sets it once for its kinematics, and a wrong value sends
+        // the gantry outside the machine.
+        for (auto el : {"gcode_remap_x", "gcode_remap_y", "gcode_remap_z"})
+            toggle_line(el, is_belt, -1, belt_printer_reason);
+
+        // Rotation is the only mesh-side belt transform.  Gray out its angle when no
+        // rotation axis is selected.
+        const auto rot_axis = m_config->option<ConfigOptionEnum<BeltRotationAxis>>("belt_slice_rotation")->value;
+        toggle_option("belt_slice_rotation_angle",  is_belt && rot_axis != BeltRotationAxis::None, -1,
+            ui_text("Enable belt printer mode and select a belt rotation axis to edit its angle."));
+
+        // Machine-frame transform: derived from the belt tilt.  Only the expert
+        // decouple override is exposed; its angle is shown only when decoupled.
+        toggle_line("belt_frame_tilt_decouple", is_belt && expert_or_above, -1,
+            ui_text("Enable belt printer mode and select Expert or Developer settings visibility to use this setting."));
+        toggle_line("belt_frame_tilt_angle",
+                    is_belt && expert_or_above && m_config->opt_bool("belt_frame_tilt_decouple"), -1,
+            ui_text("Enable belt printer mode, select Expert or Developer settings visibility, and decouple the machine frame tilt to edit its angle."));
+
+
+        toggle_line("belt_support_floor_offset", is_belt, -1, belt_printer_reason);
         const bool support_parallel_printheads = printer_cfg.opt_bool("support_parallel_printheads");
-        toggle_line("parallel_printheads_count", support_parallel_printheads);
+        toggle_line("parallel_printheads_count", support_parallel_printheads, -1, ui_text("Enable support for parallel printheads to edit their count."));
+
+        const std::size_t exclusion_extruder_count = m_preset_bundle->get_printer_extruder_count();
+        // UI visibility follows the selected mode even before any volumes are
+        // entered. The runtime resolver still ignores empty configurations.
+        const BedExcludeVolumeMode exclusion_mode = m_config->opt_enum<BedExcludeVolumeMode>("bed_exclude_volume_mode");
+        // Legacy areas and collision volumes are additive. Keep the established
+        // material keep-out editable while the opt-in motion constraints exist.
+        toggle_option("bed_exclude_area", true);
+        toggle_line("bed_exclude_volume_mode", exclusion_extruder_count > 1, -1,
+            ui_text("Collision volume mode selection requires multiple extruders."));
+        toggle_line("bed_exclude_volumes", exclusion_extruder_count <= 1 || exclusion_mode != BedExcludeVolumeMode::PerExtruder, -1,
+            ui_text("Select a shared collision volume mode or use a single-extruder printer to edit this setting."));
+
+        toggle_line("fan_direction", m_config->opt_bool("auxiliary_fan"), -1, ui_text("Enable the auxiliary fan to edit its direction."));
+
+        // The cooling filter and air filtration are alternative accessories: show only the one the printer supports.
+        toggle_line("support_air_filtration", !m_config->opt_bool("support_cooling_filter"), -1,
+            ui_text("Air filtration and the cooling filter are alternative accessories; disable cooling filter support to use air filtration."));
+        toggle_line("cooling_filter_enabled", m_config->opt_bool("support_cooling_filter"), -1,
+            ui_text("Enable cooling filter support in the printer profile to use this setting."));
     }
+
 
     if (m_active_page->title() == "Machine G-code") {
         const std::string printer_type = m_preset_bundle->printers.get_edited_preset().get_printer_type(m_preset_bundle);
-        toggle_line("wrapping_detection_gcode", support_wrapping_detection(printer_type));
+        toggle_line("wrapping_detection_gcode", support_wrapping_detection(printer_type), -1,
+            ui_text("The selected printer does not support wrapping detection."));
     }
 
     if (m_active_page->title() == "Multimaterial") {
+        // Orca-Belt: belt printers use the belt purge tower instead of the classic
+        // wipe tower — show its enable only on belt printers, and hide the classic
+        // wipe-tower fields there (the classic tower's G-code bypasses the belt transform).
+        const bool is_belt_printer = m_config->opt_bool("belt_printer");
+        toggle_line("enable_belt_purge_tower", is_belt_printer, -1, ui_text("Enable belt printer mode to use the belt purge tower."));
+
         const bool supports_wipe_tower_2 = !is_BBL_printer && m_config->opt_enum<WipeTowerType>("wipe_tower_type") == WipeTowerType::Type2;
-        toggle_line("wipe_tower_type", !is_BBL_printer);
+        toggle_line("wipe_tower_type", !is_BBL_printer && !is_belt_printer, -1,
+            ui_text("Wipe tower type selection is unavailable for Bambu Lab printers and belt printers."));
         // SoftFever: hide specific settings for BBL printer
         for (auto el : {
                  "enable_filament_ramming",
@@ -788,7 +968,7 @@ void TabPrinter::toggle_options()
                  "extra_loading_move",
                  "high_current_on_filament_swap",
              })
-            toggle_option(el, supports_wipe_tower_2);
+            toggle_option(el, supports_wipe_tower_2, -1, ui_text("Select wipe tower Type 2 on a non-Bambu printer to use this setting."));
 
         const auto bSEMM = m_config->opt_bool("single_extruder_multi_material");
         if (!bSEMM && m_config->opt_bool("manual_filament_change")) {
@@ -796,63 +976,132 @@ void TabPrinter::toggle_options()
             new_conf.set_key_value("manual_filament_change", new ConfigOptionBool(false));
             load_config(new_conf);
         }
-        toggle_option("extruders_count", !bSEMM);
-        toggle_option("manual_filament_change", bSEMM);
-        toggle_option("purge_in_prime_tower", bSEMM && supports_wipe_tower_2);
+        toggle_option("extruders_count", !bSEMM, -1, ui_text("Extruder count cannot be edited in single extruder multimaterial mode."));
+        toggle_option("manual_filament_change", bSEMM, -1, ui_text("Enable single extruder multimaterial mode to use manual filament changes."));
+        toggle_option("purge_in_prime_tower", bSEMM && supports_wipe_tower_2, -1,
+            ui_text("Enable single extruder multimaterial mode with wipe tower Type 2 on a non-Bambu printer to use this setting."));
+
+        // IDEX/IQEX: show carriage config options only when is_imex is enabled
+        const bool is_imex = m_config->opt_bool("is_imex");
+        const UiText imex_reason = ui_text("Enable IDEX/IQEX printer mode to use this setting.");
+        for (auto el : {"imex_gantry_count", "imex_tools_per_gantry",
+                        "imex_nozzle_clearance_x", "imex_nozzle_clearance_y",
+                        "imex_carriage_margin"})
+            toggle_option(el, is_imex, -1, imex_reason);
+        toggle_option("imex_tool_layout", is_imex, -1, imex_reason);
+        toggle_option("imex_viz_theme",   is_imex, -1, imex_reason);
+        toggle_option("imex_firmware_managed_zones", is_imex, -1, imex_reason);
+        // m_imex_modes_ctrl->set_applicable(is_imex): the modes table hides on another printer.
+        toggle_line("imex_mode_names", is_imex, -1, imex_reason);
+
+        // IDEX/IQEX: the tool_layout dropdown carries 4 corner values
+        // (front-left / front-right / rear-left / rear-right) in storage, but front/rear
+        // is meaningless on single-gantry setups. Collapse the dropdown to just two
+        // items ("Left" / "Right") when imex_gantry_count == 1 — mapped to front-left
+        // and front-right internally — and normalize any stored rear-* selection to its
+        // front-* equivalent so the displayed selection always matches the stored value.
+        if (is_imex) {
+            if (const std::string layout_field = m_active_page->get_field("imex_tool_layout"); !layout_field.empty()) {
+                const int gantry_count = std::max(1, m_config->opt_int("imex_gantry_count"));
+                const int current_val = static_cast<int>(m_config->opt_enum<ImexToolLayout>("imex_tool_layout"));
+
+                // Normalize rear-* → front-* when collapsing to 1 gantry.
+                if (gantry_count == 1 && (current_val == static_cast<int>(ImexToolLayout::RearLeft)
+                                       || current_val == static_cast<int>(ImexToolLayout::RearRight))) {
+                    const ImexToolLayout normalized = (current_val == static_cast<int>(ImexToolLayout::RearLeft))
+                                                    ? ImexToolLayout::FrontLeft
+                                                    : ImexToolLayout::FrontRight;
+                    DynamicPrintConfig new_conf = *m_config;
+                    new_conf.set_key_value("imex_tool_layout", new ConfigOptionEnum<ImexToolLayout>(normalized));
+                    load_config(new_conf);
+                }
+
+                const ConfigOptionDef* def = print_config_def.get("imex_tool_layout");
+                SettingChoices choices;
+                if (gantry_count >= 2) {
+                    choices.values = {def->enum_values[0], def->enum_values[1], def->enum_values[2], def->enum_values[3]};
+                    choices.labels = {"Front-left", "Front-right", "Rear-left", "Rear-right"};
+                } else {
+                    choices.values = {def->enum_values[0], def->enum_values[1]};
+                    choices.labels = {"Left", "Right"};
+                }
+                m_choices[layout_field] = std::move(choices);
+            }
+        }
 
         // Orca: "Tool change on wipe tower" only makes sense for multi-extruder (multi-toolhead) printers
         // using a Type 2 wipe tower. SEMM already always travels to the tower as part of the purge,
         // so the option is irrelevant there.
         const std::size_t extruders_count = m_config->option<ConfigOptionFloats>("nozzle_diameter")->size();
-        toggle_option("tool_change_on_wipe_tower", !bSEMM && supports_wipe_tower_2 && extruders_count > 1);
+        const UiText tool_change_tower_reason = ui_text("Use multiple extruders with wipe tower Type 2 on a non-Bambu printer and disable single extruder multimaterial mode.");
+        toggle_option("tool_change_on_wipe_tower", !bSEMM && supports_wipe_tower_2 && extruders_count > 1, -1, tool_change_tower_reason);
+        toggle_option("wait_for_temp_on_wipe_tower", !bSEMM && supports_wipe_tower_2 && extruders_count > 1, -1, tool_change_tower_reason);
     }
-    long val = 1;
-    if (m_active_page->title() == "Extruder"
-        || (boost::starts_with(m_active_page->title(), "Extruder ") && (val = std::atol(m_active_page->title().substr(9).c_str())) > 0
-            && std::size_t(val) <= m_extruders_count))
+    if (m_active_page->title() == "Extruder" && m_extruders_count > 0)
     {
-        const std::size_t i = std::size_t(val - 1);
-        const int variant_index = get_index_for_extruder(int(i));
+        // Orca: the single Extruder page edits the extruder selected on the variant switch; its
+        // controls carry field index 0 (i), the values are read for `extruder`.
+        const int i = 0;
+        const std::size_t extruder = std::min<std::size_t>(std::size_t(get_current_active_extruder()), m_extruders_count - 1);
+        const int variant_index = extruder_variant_index(int(extruder));
         const bool have_retract_length = m_config->opt_float("retraction_length", variant_index) > 0;
+        const UiText retraction_reason = ui_text("Set retraction length above zero or enable firmware retraction to use this setting.");
 
-        toggle_option("extruder_printable_area", false, int(i));          // disable
-        toggle_line("extruder_printable_area", m_preset_bundle->get_printer_extruder_count() == 2, int(i));  //hide
-        toggle_option("extruder_printable_height", false, int(i));
-        toggle_line("extruder_printable_height", m_preset_bundle->get_printer_extruder_count() == 2, int(i));
+        const UiText extruder_geometry_reason = ui_text("The extruder printable area and height are fixed by the printer profile.");
+        toggle_option("extruder_printable_area", false, i, extruder_geometry_reason);          // disable
+        const UiText dual_extruder_reason = ui_text("This setting is shown for printers with exactly two extruders.");
+        toggle_line("extruder_printable_area", m_preset_bundle->get_printer_extruder_count() == 2, i,
+            dual_extruder_reason);  //hide
+        const bool per_extruder_exclusions =
+            m_config->opt_enum<BedExcludeVolumeMode>("bed_exclude_volume_mode") == BedExcludeVolumeMode::PerExtruder;
+        toggle_line("extruder_bed_exclude_volumes", m_preset_bundle->get_printer_extruder_count() > 1 && per_extruder_exclusions, i,
+            ui_text("Select per-extruder collision volumes on a printer with multiple extruders to edit this setting."));
+        toggle_option("extruder_printable_height", false, i, extruder_geometry_reason);
+        toggle_line("extruder_printable_height", m_preset_bundle->get_printer_extruder_count() == 2, i, dual_extruder_reason);
 
         // when using firmware retraction, firmware decides retraction length
         const bool use_firmware_retraction = m_config->opt_bool("use_firmware_retraction");
-        toggle_option("retract_length", !use_firmware_retraction, int(i));
+        toggle_option("retract_length", !use_firmware_retraction, i, ui_text("Retraction length is controlled by the firmware while firmware retraction is enabled."));
 
         // user can customize travel length if we have retraction length or we"re using
         // firmware retraction
-        toggle_option("retraction_minimum_travel", have_retract_length || use_firmware_retraction, int(i));
+        toggle_option("retraction_minimum_travel", have_retract_length || use_firmware_retraction, i, retraction_reason);
 
         // user can customize other retraction options if retraction is enabled
         //BBS
         const bool retraction = have_retract_length || use_firmware_retraction;
         std::vector<std::string> vec = {"z_hop", "retract_when_changing_layer"};
         for (auto el : vec)
-            toggle_option(el, retraction, int(i));
+            toggle_option(el, retraction, i, retraction_reason);
 
         // retract lift above / below + enforce only applies if using retract lift
         vec.resize(0);
         vec = {"retract_lift_above", "retract_lift_below", "retract_lift_enforce"};
         for (auto el : vec)
-          toggle_option(el, retraction && (m_config->opt_float("z_hop", i) > 0), int(i));
+          toggle_option(el, retraction && (m_config->opt_float("z_hop", variant_index) > 0), i,
+              ui_text("Enable retraction and set Z hop above zero to use this setting."));
 
         // some options only apply when not using firmware retraction
         vec.resize(0);
-        vec = {"retraction_speed", "deretraction_speed",    "retract_before_wipe",
-               "retract_length",   "retract_restart_extra",
-               "wipe_distance"};
+        vec = {"retraction_speed", "deretraction_speed", "retract_before_wipe", "retract_after_wipe",
+               "retract_length", "retract_restart_extra", "wipe_distance"};
         for (auto el : vec)
             //BBS
-            toggle_option(el, retraction && !use_firmware_retraction, int(i));
+            toggle_option(el, retraction && !use_firmware_retraction, i,
+                ui_text("Set retraction length above zero and disable firmware retraction to edit this setting."));
 
         const bool wipe = retraction && m_config->opt_bool("wipe", variant_index);
-        toggle_option("retract_before_wipe", wipe, int(i));
-        const float retract_before_wipe = static_cast<const ConfigOptionPercents*>(m_config->option("retract_before_wipe"))->values[variant_index];
+
+        // Orca:
+        const double retract_before_wipe = m_config->option<ConfigOptionPercents>("retract_before_wipe")->get_at(variant_index);
+        const double retract_after_wipe  = m_config->option<ConfigOptionPercents>("retract_after_wipe")->get_at(variant_index);
+
+        toggle_option("retract_before_wipe", wipe && !is_approx(retract_after_wipe, 100.), i,
+            // xgettext:no-c-format, no-boost-format
+            ui_text("Enable retraction and wiping, and set retract after wipe below 100% to edit retract before wipe."));
+        toggle_option("retract_after_wipe", wipe && !is_approx(retract_before_wipe, 100.), i,
+            // xgettext:no-c-format, no-boost-format
+            ui_text("Enable retraction and wiping, and set retract before wipe below 100% to edit retract after wipe."));
 
         if (use_firmware_retraction && wipe && retract_before_wipe < 100.0) {
             DynamicPrintConfig new_conf = *m_config;
@@ -875,17 +1124,21 @@ void TabPrinter::toggle_options()
             load_config(new_conf);
         }
         // BBS
-        toggle_option("wipe_distance", wipe, int(i));
+        toggle_option("wipe_distance", wipe, i, ui_text("Enable retraction and wiping to edit wipe distance."));
 
-        toggle_option("retract_length_toolchange", have_multiple_extruders, int(i));
+        toggle_option("retract_length_toolchange", have_multiple_extruders, i, ui_text("This setting requires multiple extruders."));
 
         const bool toolchange_retraction = m_config->opt_float("retract_length_toolchange", variant_index) > 0;
-        toggle_option("retract_restart_extra_toolchange", have_multiple_extruders && toolchange_retraction, int(i));
+        toggle_option("retract_restart_extra_toolchange", have_multiple_extruders && toolchange_retraction, i,
+            ui_text("Use multiple extruders and set tool change retraction length above zero to edit this setting."));
 
-        toggle_option("long_retractions_when_cut", !use_firmware_retraction && m_config->opt_int("enable_long_retraction_when_cut"), int(i));
-        toggle_line("retraction_distances_when_cut", m_config->opt_bool("long_retractions_when_cut", variant_index), int(i));
+        toggle_option("long_retractions_when_cut", !use_firmware_retraction && m_config->opt_int("enable_long_retraction_when_cut"), i,
+            ui_text("Disable firmware retraction and allow long retraction when cutting to use this setting."));
+        toggle_line("retraction_distances_when_cut", m_config->opt_bool("long_retractions_when_cut", variant_index), i,
+            ui_text("Enable long retraction when cutting to edit the retraction distance."));
 
-        toggle_option("travel_slope", ZHopType(m_config->opt_enum("z_hop_types", (unsigned int) i)) != ZHopType::zhtNormal, int(i));
+        toggle_option("travel_slope", ZHopType(m_config->opt_enum("z_hop_types", (unsigned int) variant_index)) != ZHopType::zhtNormal, i,
+            ui_text("Select a Z hop type other than Normal to edit travel slope."));
     }
 
     if (m_active_page->title() == "Motion ability") {
@@ -895,20 +1148,18 @@ void TabPrinter::toggle_options()
         // Orca: use booleans to avoid repeated comparisons with enum values
         const bool gcf_is_marlin_legacy = gcf == GCodeFlavor::gcfMarlinLegacy;
         const bool gcf_is_marlin_firmware = gcf == GCodeFlavor::gcfMarlinFirmware;
+        const UiText marlin_firmware_reason = ui_text("This setting requires the Marlin firmware G-code flavor.");
         const bool gcf_is_klipper = gcf == GCodeFlavor::gcfKlipper;
         const bool gcf_is_reprap_firmware = gcf == GCodeFlavor::gcfRepRapFirmware;
 
-        const bool silent_mode = m_config->opt_bool("silent_mode");
-        const int max_field = silent_mode ? 2 : 1;
-        for (int i = 0; i < max_field; ++i)
-            toggle_option("machine_max_acceleration_travel", !gcf_is_marlin_legacy && !gcf_is_klipper, i);
-        toggle_line("machine_max_acceleration_travel", !gcf_is_marlin_legacy && !gcf_is_klipper);
-        for (int i = 0; i < max_field; ++i)
-            toggle_option("machine_max_junction_deviation", gcf_is_marlin_firmware, i);
-        toggle_line("machine_max_junction_deviation", gcf_is_marlin_firmware);
+        const UiText travel_acceleration_reason = ui_text("Travel acceleration limits are unavailable for the Marlin legacy and Klipper G-code flavors.");
+        // Keep unsupported motion limits visible so their disabled tooltips explain the firmware requirement.
+        toggle_option("machine_max_acceleration_travel", !gcf_is_marlin_legacy && !gcf_is_klipper, 0, travel_acceleration_reason);
+        toggle_option("machine_max_junction_deviation", gcf_is_marlin_firmware, 0, marlin_firmware_reason);
 
         // Check if junction deviation value is non-zero and firmware is Marlin
         bool enable_jerk = !gcf_is_marlin_firmware;
+        const UiText junction_deviation_jerk_reason = ui_text("Jerk limits are unavailable while Marlin uses nonzero junction deviation.");
         if (gcf_is_marlin_firmware) {
             const auto* junction_deviation = m_config->option<ConfigOptionFloats>("machine_max_junction_deviation");
             if (junction_deviation != nullptr) {
@@ -918,35 +1169,37 @@ void TabPrinter::toggle_options()
                 enable_jerk = true;
             }
         }
-        for (int i = 0; i < max_field; ++i) {
-            toggle_option("machine_max_jerk_x", enable_jerk, i);
-            toggle_option("machine_max_jerk_y", enable_jerk, i);
-            toggle_option("machine_max_jerk_z", enable_jerk, i);
-            toggle_option("machine_max_jerk_e", enable_jerk, i);
-        }
+        toggle_option("machine_max_jerk_x", enable_jerk, 0, junction_deviation_jerk_reason);
+        toggle_option("machine_max_jerk_y", enable_jerk, 0, junction_deviation_jerk_reason);
+        toggle_option("machine_max_jerk_z", enable_jerk, 0, junction_deviation_jerk_reason);
+        toggle_option("machine_max_jerk_e", enable_jerk, 0, junction_deviation_jerk_reason);
 
         const bool emittable_limits = gcf_is_marlin_legacy || gcf_is_marlin_firmware || gcf_is_reprap_firmware;
-        toggle_option("emit_machine_limits_to_gcode", emittable_limits);
+        toggle_option("emit_machine_limits_to_gcode", emittable_limits, -1,
+            ui_text("Emitting machine limits requires the Marlin legacy, Marlin or RepRapFirmware G-code flavor."));
 
         const bool resonance_avoidance = m_config->opt_bool("resonance_avoidance");
-        toggle_option("min_resonance_avoidance_speed", resonance_avoidance);
-        toggle_option("max_resonance_avoidance_speed", resonance_avoidance);
+        const UiText resonance_avoidance_reason = ui_text("Enable resonance avoidance to edit its speed range.");
+        toggle_option("min_resonance_avoidance_speed", resonance_avoidance, -1, resonance_avoidance_reason);
+        toggle_option("max_resonance_avoidance_speed", resonance_avoidance, -1, resonance_avoidance_reason);
 
         const bool input_shaping_compatible = gcf_is_marlin_firmware || gcf_is_reprap_firmware;
 
         for (auto is : {"input_shaping_emit", "input_shaping_type", "input_shaping_freq_x", "input_shaping_freq_y",
                             "input_shaping_damp_x", "input_shaping_damp_y"})
-                toggle_line(is, input_shaping_compatible);
+                toggle_line(is, input_shaping_compatible, -1, ui_text("This input shaping setting requires the Marlin or RepRapFirmware G-code flavor."));
 
         if (input_shaping_compatible) {
             const bool emit_machine_limits_to_gcode = m_config->opt_bool("emit_machine_limits_to_gcode");
-            toggle_option("input_shaping_emit", emit_machine_limits_to_gcode);
+            toggle_option("input_shaping_emit", emit_machine_limits_to_gcode, -1, ui_text("Enable emitting machine limits to G-code to emit input shaping settings."));
             const bool input_shaping_emit = emit_machine_limits_to_gcode && m_config->opt_bool("input_shaping_emit");
-            toggle_option("input_shaping_type", input_shaping_emit);
-            toggle_option("input_shaping_freq_x", input_shaping_emit);
-            toggle_option("input_shaping_freq_y", input_shaping_emit && !gcf_is_reprap_firmware);
-            toggle_option("input_shaping_damp_x", input_shaping_emit);
-            toggle_option("input_shaping_damp_y", input_shaping_emit && !gcf_is_reprap_firmware);
+            const UiText input_shaping_reason = ui_text("Enable emitting machine limits and input shaping to G-code to edit this setting.");
+            toggle_option("input_shaping_type", input_shaping_emit, -1, input_shaping_reason);
+            toggle_option("input_shaping_freq_x", input_shaping_emit, -1, input_shaping_reason);
+            const UiText input_shaping_y_reason = ui_text("Enable emitting machine limits and input shaping to G-code with the Marlin firmware G-code flavor to edit separate Y-axis values.");
+            toggle_option("input_shaping_freq_y", input_shaping_emit && !gcf_is_reprap_firmware, -1, input_shaping_y_reason);
+            toggle_option("input_shaping_damp_x", input_shaping_emit, -1, input_shaping_reason);
+            toggle_option("input_shaping_damp_y", input_shaping_emit && !gcf_is_reprap_firmware, -1, input_shaping_y_reason);
         }
     }
 }
@@ -966,13 +1219,38 @@ void TabPrinter::update()
 
 void TabPrinter::update_fff()
 {
-    if (m_state.use_silent_mode != m_config->opt_bool("silent_mode")) {
-        m_rebuild_kinematics_page = true;
-        m_state.use_silent_mode = m_config->opt_bool("silent_mode");
-        // The pages the app shows are built again with the second column.
-        build_unregular_pages();
-        m_rebuild_kinematics_page = false;
+    // Belt printer: auto-sync build_plate_tilt_{x,y} (which drives support gravity tilt)
+    // from the belt slicing rotation, the single source of truth for the physical tilt.
+    // Tilt about X drives tilt_x, tilt about Y drives tilt_y.
+    //
+    // R8: value-guessing (zeroing any tilt matching the dormant belt-derived tilt) wiped a
+    // legitimate manual build_plate_tilt on a non-belt tilted-bed printer, because the belt
+    // defaults (rotation=X, angle=45) make a manual tilt of 45 look belt-derived. Instead we
+    // track the belt->non-belt transition and the exact values belt-sync wrote, and clear the
+    // tilt only on a genuine in-place belt-off toggle, and only if the value is still what
+    // belt-sync last wrote. Preset switches reset the tracking in on_preset_loaded(), so they
+    // never trip the reset.
+    if (m_config->opt_bool("belt_printer")) {
+        const auto rot_axis = m_config->option<ConfigOptionEnum<BeltRotationAxis>>("belt_slice_rotation")->value;
+        const auto tilt = BeltTransformPipeline::physical_tilt(rot_axis, m_config->opt_float("belt_slice_rotation_angle"));
+        if (m_config->opt_float("build_plate_tilt_x") != tilt.tilt_x_deg)
+            m_config->set_key_value("build_plate_tilt_x", new ConfigOptionFloat(tilt.tilt_x_deg));
+        if (m_config->opt_float("build_plate_tilt_y") != tilt.tilt_y_deg)
+            m_config->set_key_value("build_plate_tilt_y", new ConfigOptionFloat(tilt.tilt_y_deg));
+        // Remember exactly what belt-sync wrote, so an in-place belt-off toggle can distinguish
+        // a still-belt-derived tilt (safe to clear) from a since-edited manual one (keep).
+        m_state.belt_synced_tilt_x = tilt.tilt_x_deg;
+        m_state.belt_synced_tilt_y = tilt.tilt_y_deg;
+    } else if (m_state.was_belt_printer) {
+        // Genuine in-place belt->off toggle on the same preset (on_preset_loaded() was not called
+        // since the last update, so was_belt_printer still reflects belt mode). Clear each axis
+        // only if it still holds the value belt-sync last wrote; a manual override is preserved.
+        if (m_config->opt_float("build_plate_tilt_x") == m_state.belt_synced_tilt_x)
+            m_config->set_key_value("build_plate_tilt_x", new ConfigOptionFloat(0.));
+        if (m_config->opt_float("build_plate_tilt_y") == m_state.belt_synced_tilt_y)
+            m_config->set_key_value("build_plate_tilt_y", new ConfigOptionFloat(0.));
     }
+    m_state.was_belt_printer = m_config->opt_bool("belt_printer");
 
     toggle_options();
 }
@@ -982,18 +1260,6 @@ void TabPrinter::init_options_list()
     Tab::init_options_list();
     if (m_presets->get_edited_preset().printer_technology() == ptFFF)
         m_options_list.emplace("extruders_count", m_opt_status_value);
-    for (std::size_t i = 1; i < m_extruders_count; ++i) {
-        const std::string target_title = "Extruder " + std::to_string(i + 1);
-        for (const PageShp& page : m_pages) {
-            if (page->title() == target_title) {
-                for (const ConfigOptionsGroupShp& group : page->m_optgroups) {
-                    for (const auto& opt : group->opt_map())
-                        m_options_list.emplace(opt.first, m_opt_status_value);
-                }
-                break;
-            }
-        }
-    }
 }
 
 void TabPrinter::cache_extruder_cnt(const DynamicPrintConfig* config)
@@ -1018,6 +1284,56 @@ bool TabPrinter::apply_extruder_cnt_from_cache()
         return true;
     }
     return false;
+}
+
+void TabPrinter::set_extruder_volume_type(int extruder_id, NozzleVolumeType type)
+{
+    // -1 means single extruder, so we should default use extruder id 0
+    if (extruder_id == -1)
+        extruder_id = 0;
+    auto nozzle_volumes = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
+    if (nozzle_volumes == nullptr || nozzle_volumes->values.size() <= std::size_t(extruder_id))
+        return;
+    nozzle_volumes->values[extruder_id] = type;
+
+    // onNozzleVolumeTypeSwitch() and updateNozzleCountDisplay() carry the
+    // extruder's nozzle count over to the new flow type and refresh the
+    // sidebar's nozzle-count badge. The extruder_nozzle_stats they edit
+    // (MultiNozzleSync.cpp, seeded in on_preset_loaded()) and the badge are not
+    // in the app yet.
+
+    on_value_change("nozzle_volume_type#" + std::to_string(extruder_id), int(type));
+
+    //save to app config
+    if (!m_state.base_preset_name.empty()) {
+        // do not save hybrid flow status to config: it depends on the nozzles currently installed
+        // on the connected printer, so it must not be restored in a later session
+        ConfigOptionEnumsGeneric nozzle_volume_type_option = *m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
+        for (size_t i = 0; i < nozzle_volume_type_option.values.size(); i++) {
+            if (nozzle_volume_type_option.values[i] == (int) nvtHybrid)
+                nozzle_volume_type_option.values[i] = (int) nvtStandard;
+        }
+        std::string nozzle_volume_type_str = nozzle_volume_type_option.serialize();
+        m_app_config.save_nozzle_volume_types_to_config(m_state.base_preset_name, nozzle_volume_type_str);
+    }
+}
+
+Page* TabPrinter::extruder_page() const
+{
+    for (const PageShp& page : m_pages)
+        if (page->title() == "Extruder")
+            return page.get();
+    return nullptr;
+}
+
+int TabPrinter::extruder_variant_index(int extruder)
+{
+    const auto* extruders = m_config->option<ConfigOptionEnumsGeneric>("extruder_type");
+    const int index = extruder < int(extruders->size()) ?
+                          m_config->get_index_for_extruder(extruder + 1, "printer_extruder_id", ExtruderType(extruders->values[extruder]),
+                                                           get_actual_nozzle_volume_type(extruder), "printer_extruder_variant") :
+                          -1;
+    return index < 0 ? extruder : index;
 }
 
 }  // namespace orcinus::orca::detail

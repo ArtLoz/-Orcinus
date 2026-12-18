@@ -31,6 +31,59 @@ enum class VolumeType {
 
     SUPPORT_BLOCKER,
     SUPPORT_ENFORCER,
+
+    // Precise Seam modifiers (PreciseSeam.cpp), which decide where the seam goes
+    // on the outer walls they intersect, in ModelVolumeType's order, which the
+    // range checks below depend on: the strong ones first, then the weak ones.
+
+    /** PRECISE_SEAM_CENTER: the seam at the midpoint, by arc length, of the outer wall inside the volume. */
+    PRECISE_SEAM_CENTER,
+
+    /** PRECISE_SEAM_LEFT: the seam at the first point of the outer wall inside the volume. */
+    PRECISE_SEAM_LEFT,
+
+    /** PRECISE_SEAM_RIGHT: the seam at the last point of the outer wall inside the volume. */
+    PRECISE_SEAM_RIGHT,
+
+    /** PRECISE_SEAM_ENFORCED: the outer wall inside the volume is marked as enforced. */
+    PRECISE_SEAM_ENFORCED,
+
+    /** PRECISE_SEAM_BLOCKED: the outer wall inside the volume is marked as blocked. */
+    PRECISE_SEAM_BLOCKED,
+
+    /** PRECISE_SEAM_NEUTRAL: the outer wall inside the volume is reset to neutral. */
+    PRECISE_SEAM_NEUTRAL,
+}
+
+/** is_precise_seam() of Model.hpp: one of the Precise Seam modifiers. */
+val VolumeType.isPreciseSeam: Boolean get() = this in VolumeType.PRECISE_SEAM_CENTER..VolumeType.PRECISE_SEAM_NEUTRAL
+
+/** is_precise_seam_strong(): Center, Left or Right, which place the seam themselves. */
+val VolumeType.isPreciseSeamStrong: Boolean get() = this in VolumeType.PRECISE_SEAM_CENTER..VolumeType.PRECISE_SEAM_RIGHT
+
+/**
+ * The place ModelObject::sort_volumes(true) gives a volume of this type: a
+ * stable sort by type, except that the Precise Seam modifiers keep their own
+ * order within the strong group and within the weak one, the strong first.
+ */
+val VolumeType.sortRank: Int
+    get() = when {
+        isPreciseSeamStrong -> VolumeType.PRECISE_SEAM_CENTER.ordinal
+        isPreciseSeam -> VolumeType.PRECISE_SEAM_ENFORCED.ordinal
+        else -> ordinal
+    }
+
+/**
+ * precise_seam_group_changed() of GUI_ObjectList.cpp: a change of type that
+ * crosses into or out of the Precise Seam modifiers, or between their strong
+ * and weak groups, after which ObjectList::set_volume_type() moves the volume
+ * to the end of the object's volumes so that the sort puts it at the end of
+ * its new group.
+ */
+fun preciseSeamGroupChanged(old: VolumeType, new: VolumeType): Boolean = when {
+    old.isPreciseSeam != new.isPreciseSeam -> true
+    !old.isPreciseSeam -> false
+    else -> old.isPreciseSeamStrong != new.isPreciseSeamStrong
 }
 
 /**
@@ -71,6 +124,11 @@ data class ObjectPart(
     val origin: VolumeOrigin = VolumeOrigin(),
     /** What the mesh's stats say of its errors, which the object list reports. */
     val meshErrors: MeshErrors = MeshErrors(),
+    /**
+     * The dimensions of the generated [shape] in primitive_size_fields() order
+     * (PrimitiveSizeDialog); empty for its default size.
+     */
+    val shapeSize: List<Double> = emptyList(),
 )
 
 /**
@@ -269,6 +327,12 @@ data class PaintedMesh(
      * view places as it places the part.
      */
     val volume: Int = 0,
+    /**
+     * The colour drawn, "#RRGGBB", when it is no filament's: the texture
+     * tool's preview of a mix the plate has no slot for yet; null for the
+     * state's own.
+     */
+    val color: String? = null,
 )
 
 /**
@@ -908,8 +972,8 @@ data class ImportBatch(
     val chosen: Boolean = false,
     /** StepMeshDialog's answers for the STEP files the batch loads now, by their place among its files. */
     val stepMeshes: Map<Int, StepMeshOptions> = emptyMap(),
-    /** ObjColorDialog's answers for the OBJ files with colours the batch loads now, by their place among its files. */
-    val objColors: Map<Int, ObjColorChoice> = emptyMap(),
+    /** TextureImportDialog's answers for the files with textures the batch loads now, by their place among its files. */
+    val textures: Map<Int, TextureImportChoice> = emptyMap(),
     /**
      * The document the user picked and the name it goes by: a project opened
      * from it is saved into it again, and a plate without a name takes the
@@ -987,21 +1051,22 @@ sealed interface ProjectPrompt {
     /** "The current project has unsaved changes, save it before continue?" */
     data object SaveChanges : ProjectPrompt
 
-    /** EVT_RESTORE_PROJECT: "Previous unsaved project detected, do you want to restore it?" */
+    /** EVT_RESTORE_PROJECT: "Previously unsaved items have been detected. Do you want to restore them?" */
     data object RestoreBackup : ProjectPrompt
 
     /** Save Project asks for a document, as its file dialog does. */
     data object SaveAs : ProjectPrompt
 
     /**
-     * The presets with unsaved changes, under [caption] and [header]. The
-     * changes can move to a new project ([transfer]), be saved ([save]),
-     * discarded, or the project stays as it is. [remember] offers "Remember
-     * my choice." (REMEMBER_CHOISE).
+     * The presets with unsaved changes, under [caption] (UnsavedChangesDialog's
+     * title, "caption: unsaved changes"; OrcaSlicer 2.5 shows none of the
+     * header its callers pass). The changes can move to a new project
+     * ([transfer], ActionButtons::KEEP), be saved ([save]), discarded, or the
+     * project stays as it is. [remember] offers "Remember my choice."
+     * (REMEMBER_CHOISE).
      */
     data class PresetChanges(
         val caption: OrcaText,
-        val header: List<OrcaText>,
         val presets: List<DirtyPreset>,
         val transfer: Boolean,
         val save: Boolean,
@@ -1017,19 +1082,27 @@ sealed interface ReloadPrompt {
     /** "Please select a file": the app can no longer read the file [name], and the user picks one. */
     data class PickFile(val name: String) : ReloadPrompt
 
-    /** "Do you want to replace it ?": the file picked for [name] has another name. */
+    /** "Do you want to replace it?": the file picked for [name] has another name. */
     data class Replace(val name: String) : ReloadPrompt
 }
 
-/** What the user answered to [ProjectPrompt.PresetChanges]. */
+/**
+ * What the user answered to [ProjectPrompt.PresetChanges], with the changes
+ * whose box was left unticked (m_option_checks) by the kind of their preset
+ * and the ids of [PresetChange].
+ */
 sealed interface PresetChangesAnswer {
-    /** Keep: the changes stay with the presets of the new project. */
-    data object Transfer : PresetChangesAnswer
+    /** Transfer: the ticked changes stay with the presets that come next (get_selected_options(type)). */
+    data class Transfer(val unticked: Map<PresetKind, List<String>> = emptyMap()) : PresetChangesAnswer
 
     data object Discard : PresetChangesAnswer
 
-    /** Save: the presets that cannot be overwritten under the names given, the others under their own. */
-    data class Save(val names: Map<PresetKind, PresetSave>) : PresetChangesAnswer
+    /**
+     * Save: the presets that cannot be overwritten under the names given, the
+     * others under their own; the unticked changes go back to the saved values
+     * first (get_unselected_options(type)).
+     */
+    data class Save(val names: Map<PresetKind, PresetSave>, val unticked: Map<PresetKind, List<String>> = emptyMap()) : PresetChangesAnswer
 }
 
 /**
@@ -1301,8 +1374,10 @@ data class PlateState(
     val gizmoRestores: Int = 0,
     /** StepMeshDialog, which a load or a replacement of a STEP file waits for. */
     val stepMesh: StepMeshQuestion? = null,
-    /** ObjColorDialog, which a load of an OBJ file with colours waits for. */
-    val objColor: ObjColorDialogState? = null,
+    /** TextureImportDialog, which a load of a file with a texture or colours waits for. */
+    val textureImport: TextureImportDialogState? = null,
+    /** The folder an OBJ file's MTL files and textures are in, which a load waits for the user to grant. */
+    val objFolder: ObjFolderQuestion? = null,
     /** The project the plate is: its name and the document it is saved into. */
     val project: PlateProject = PlateProject(),
     /** A question of New Project or Open Project that waits for the user. */
@@ -1392,6 +1467,12 @@ data class PlateState(
      * null until the engine worked it out from the edited presets.
      */
     val overhangNormalZ: Float? = null,
+    /**
+     * GLCanvas3D::CenterOfMass::model_markers() of every object, by its mesh,
+     * in its own coordinates: what the canvas's center of mass markers weigh,
+     * worked out while "Center of mass" is on; empty otherwise.
+     */
+    val objectMasses: Map<ScenePath, ObjectMass> = emptyMap(),
     /**
      * The plate applied to its print and validated after its last change
      * (Plater::priv::update_background_process()); null while there is

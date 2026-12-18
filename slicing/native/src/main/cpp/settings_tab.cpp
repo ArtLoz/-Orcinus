@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 
 #include <boost/algorithm/string/predicate.hpp>
@@ -50,10 +51,16 @@ std::vector<UiText> translate_category(const std::string& title, const Preset::T
     return {ui_text(title)};
 }
 
+// The rows of TabPrinter's IDEX/IQEX modes table (IMEXModesCtrl), one setting per column.
+bool is_imex_modes_option(const std::string& opt_key)
+{
+    return opt_key == "imex_mode_names" || opt_key == "imex_mode_active_tools" || opt_key == "imex_mode_gcodes";
+}
+
 // The settings whose values the widget of their line edits.
 bool is_list_option(const std::string& opt_key)
 {
-    return opt_key == "compatible_printers" || opt_key == "compatible_prints";
+    return opt_key == "compatible_printers" || opt_key == "compatible_prints" || is_imex_modes_option(opt_key);
 }
 
 }  // namespace
@@ -420,9 +427,19 @@ Tab::Tab(const Preset::Type type, PresetBundle& bundle, AppConfig& app_config, T
               reload_config();
               update();
           },
-          [this](const std::string& opt_key, const bool toggle, const int opt_index) { toggle_option(opt_key, toggle, opt_index); },
-          [this](const std::string& opt_key, const bool toggle, const int opt_index) { toggle_line(opt_key, toggle, opt_index); })
+          // Tab::get_config_manipulation(): an index of an extruder variant names the field the
+          // variant shows (Page::get_field() past 256).
+          [this](const std::string& opt_key, const bool toggle, const int opt_index, const UiText& reason) {
+              toggle_option(opt_key, toggle, opt_index >= 0 ? opt_index + 256 : opt_index, reason);
+          },
+          [this](const std::string& opt_key, const bool toggle, const int opt_index, const UiText& reason) {
+              toggle_line(opt_key, toggle, opt_index >= 0 ? opt_index + 256 : opt_index, reason);
+          },
+          [this](const std::string& opt_key, const UiText& label, const int opt_index) {
+              set_option_label(opt_key, label, opt_index >= 0 ? opt_index + 256 : opt_index);
+          })
 {
+    m_config_manipulation.app_config = &m_app_config;
 }
 
 void Tab::load_initial_data()
@@ -813,28 +830,49 @@ void Tab::on_roll_back_value(const bool to_sys)
     update_dirty();
 }
 
-void Tab::toggle_option(const std::string& opt_key, const bool toggle, const int opt_index)
+void Tab::toggle_option(const std::string& opt_key, const bool toggle, const int opt_index, const UiText& reason)
 {
     if (m_active_page == nullptr) {
         return;
     }
     const std::string field = m_active_page->get_field(opt_key, opt_index);
     if (!field.empty()) {
-        // Field::toggle()
+        // Field::toggle(), and the reason the tooltip tells (m_option_state_registry)
         m_toggles.fields[field] = toggle;
+        if (toggle)
+            m_toggles.disabled_reasons.erase(field);
+        else
+            m_toggles.disabled_reasons[field] = reason;
     }
 }
 
-void Tab::toggle_line(const std::string& opt_key, const bool toggle, const int opt_index)
+void Tab::toggle_line(const std::string& opt_key, const bool toggle, const int opt_index, const UiText& reason)
 {
-    if (m_active_page == nullptr) {
-        return;
-    }
-    if (Line* line = m_active_page->get_line(opt_key, opt_index)) {
-        line->toggle_visible = toggle;
-        for (const Option& option : line->get_options()) {
-            m_toggles.lines[option.opt_id] = toggle;
+    // Every page that owns the option, not just the active one, so its visibility
+    // does not depend on the page shown.
+    for (const PageShp& page : m_pages) {
+        if (!page)
+            continue;
+        if (Line* line = page->get_line(opt_key, opt_index)) {
+            line->toggle_visible = toggle;
+            for (const Option& option : line->get_options()) {
+                m_toggles.lines[option.opt_id] = toggle;
+                if (toggle)
+                    m_toggles.hidden_reasons.erase(option.opt_id);
+                else
+                    m_toggles.hidden_reasons[option.opt_id] = reason;
+            }
         }
+    }
+}
+
+void Tab::set_option_label(const std::string& opt_key, const UiText& label, const int opt_index)
+{
+    for (const PageShp& page : m_pages) {
+        if (!page)
+            continue;
+        if (Line* line = page->get_line(opt_key, opt_index))
+            line->label = label.msgid;
     }
 }
 
@@ -868,7 +906,7 @@ void Tab::edit_custom_gcode(const std::string& opt_key, const std::string& edite
 bool Tab::validate_custom_gcode(const std::string& title, const std::string& gcode)
 {
     std::vector<std::string> tags;
-    const bool invalid = GCodeProcessor::contains_reserved_tags(gcode, 5, tags);
+    const bool invalid = GCodeProcessor::contains_reserved_tags(gcode, 5, tags, m_preset_bundle->is_bbl_vendor());
     if (invalid) {
         std::string lines = ":\n";
         for (const std::string& keyword : tags) {
@@ -897,45 +935,254 @@ void Tab::set_choices(const std::string& opt_id, const std::string& opt_key, con
     m_choices[opt_id] = std::move(choices);
 }
 
-std::vector<std::string> Tab::generate_extruder_options()
+namespace {
+
+// short_nozzle_volume_name() of Tab.cpp: the tag of a nozzle flow type on the switch.
+std::string short_nozzle_volume_name(const std::string& volume_name)
 {
-    std::vector<std::string> options;
-    if (m_type != Preset::TYPE_FILAMENT) {
-        return options;
+    // Hybrid has no entry on purpose: it is never a variant string, and the switch lists its two
+    // sub-nozzle types as separate tags (see generate_extruder_options).
+    if (volume_name == "Standard")
+        return "SF";
+    if (volume_name == "High Flow")
+        return "HF";
+    if (volume_name == "TPU High Flow")
+        return "TPU HF";
+    if (volume_name == "E3D High Flow")
+        return "E3D HF";
+    if (volume_name == "Extra High Flow")
+        return "EHF";
+    return volume_name;
+}
+
+// extruder_variant_keys of Tab.cpp: the keys of the variant ids and names of each tab.
+const std::pair<std::string, std::string> extruder_variant_keys[]{
+    {}, {"print_extruder_id", "print_extruder_variant"},     // Preset::TYPE_PRINT
+    {}, {"", "filament_extruder_variant"},                   // Preset::TYPE_FILAMENT filament don't use id anymore
+    {}, {"printer_extruder_id", "printer_extruder_variant"}, // Preset::TYPE_PRINTER
+};
+
+}  // namespace
+
+void Tab::parse_extruder_selection(int selection, int& extruder_id, NozzleVolumeType& nozzle_type)
+{
+    auto nozzle_volumes = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
+    int extruder_nums = m_preset_bundle->get_printer_extruder_count();
+
+    int current_index = 0;
+
+    for (int i = 0; i < extruder_nums; ++i) {
+        NozzleVolumeType volume_type = NozzleVolumeType(nozzle_volumes->values[i]);
+
+        if (volume_type == NozzleVolumeType::nvtHybrid) {
+            if (selection == current_index) {
+                extruder_id = i;
+                nozzle_type = NozzleVolumeType::nvtStandard;
+                return;
+            } else if (selection == current_index + 1) {
+                extruder_id = i;
+                nozzle_type = NozzleVolumeType::nvtHighFlow;
+                return;
+            }
+            current_index += 2;
+        } else {
+            if (selection == current_index) {
+                extruder_id = i;
+                nozzle_type = volume_type;
+                return;
+            }
+            current_index += 1;
+        }
     }
 
-    const auto* variants = m_config->option<ConfigOptionStrings>("filament_extruder_variant");
-    if (variants == nullptr) {
-        return options;
-    }
+    extruder_id = 0;
+    nozzle_type = NozzleVolumeType::nvtStandard;
+}
 
-    const std::vector<std::string> known_nozzle_types = {
-        get_nozzle_volume_type_string(NozzleVolumeType::nvtHighFlow),
-        get_nozzle_volume_type_string(NozzleVolumeType::nvtStandard),
-    };
+int Tab::calculate_selection_index_for_extruder(int extruder_id, NozzleVolumeType nozzle_type)
+{
+    auto nozzle_volumes = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
+    int extruder_nums = m_preset_bundle->get_printer_extruder_count();
 
-    for (const std::string& variant : variants->values) {
-        std::string drive;
-        std::string nozzle;
+    int index = 0;
 
-        for (const std::string& nozzle_type : known_nozzle_types) {
-            if (variant.size() > nozzle_type.size() && variant.substr(variant.size() - nozzle_type.size()) == nozzle_type
-                && variant[variant.size() - nozzle_type.size() - 1] == ' ') {
-                drive = variant.substr(0, variant.size() - nozzle_type.size() - 1);
-                nozzle = nozzle_type;
-                break;
+    for (int i = 0; i < extruder_nums; ++i) {
+        if (i == extruder_id) {
+            NozzleVolumeType volume_type = NozzleVolumeType(nozzle_volumes->values[i]);
+            if (volume_type == NozzleVolumeType::nvtHybrid) {
+                return nozzle_type == NozzleVolumeType::nvtHighFlow ? index + 1 : index;
+            } else {
+                return index;
             }
         }
 
-        options.push_back(nozzle.empty() ? variant : drive + ": " + nozzle);
+        NozzleVolumeType volume_type = NozzleVolumeType(nozzle_volumes->values[i]);
+        index += (volume_type == NozzleVolumeType::nvtHybrid) ? 2 : 1;
     }
 
+    return 0;
+}
+
+int Tab::get_current_active_extruder()
+{
+    if (has_extruder_switch() && m_state.extruder_switch_enabled) {
+        int extruder_id;
+        NozzleVolumeType nozzle_type;
+        parse_extruder_selection(std::max(m_state.variant, 0), extruder_id, nozzle_type);
+        return extruder_id;
+    }
+    return 0;
+}
+
+NozzleVolumeType Tab::get_actual_nozzle_volume_type(int extruder_id)
+{
+    int extruder_count = m_preset_bundle->get_printer_extruder_count();
+    auto nozzle_volumes = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
+    if (extruder_count == 1) {
+        if (extruder_id < 0)
+            return NozzleVolumeType::nvtStandard;
+
+        return NozzleVolumeType(nozzle_volumes->values[extruder_id]);
+    }
+
+    if (extruder_id < 0 || extruder_id >= extruder_count)
+        return NozzleVolumeType::nvtStandard;
+
+    if (m_state.actual_nozzle_volumes.size() != static_cast<size_t>(extruder_count))
+        m_state.actual_nozzle_volumes.resize(extruder_count, int(NozzleVolumeType::nvtStandard));
+
+    return NozzleVolumeType(m_state.actual_nozzle_volumes[extruder_id]);
+}
+
+bool Tab::variant_switch_active() const
+{
+    if (has_extruder_switch())
+        return m_state.extruder_switch_enabled;
+    return has_variant_combo() && m_variant_combo_enabled;
+}
+
+std::vector<std::string> Tab::generate_extruder_options()
+{
+    std::vector<std::string> options;
+    if (m_type == Preset::TYPE_FILAMENT) {
+        auto variants = m_config->option<ConfigOptionStrings>("filament_extruder_variant");
+        if (!variants)
+            return options;
+
+        static std::vector<std::string> known_nozzle_types;
+        if (known_nozzle_types.empty()) {
+            for (auto nvt : get_valid_nozzle_volume_type()) {
+                known_nozzle_types.push_back(get_nozzle_volume_type_string(nvt));
+            }
+            std::sort(known_nozzle_types.begin(), known_nozzle_types.end(),
+                      [](const std::string& a, const std::string& b) { return a.size() > b.size(); });
+        }
+        for (auto& v : variants->values) {
+            std::string drive, nozzle;
+            bool found = false;
+            for (const auto& nozzle_type : known_nozzle_types) {
+                if (v.size() > nozzle_type.size() && v.substr(v.size() - nozzle_type.size()) == nozzle_type &&
+                    v[v.size() - nozzle_type.size() - 1] == ' ') {
+                    drive = v.substr(0, v.size() - nozzle_type.size() - 1);
+                    nozzle = nozzle_type;
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                size_t pos = v.rfind(' ');
+                if (pos != std::string::npos) {
+                    drive = v.substr(0, pos);
+                    nozzle = v.substr(pos + 1);
+                } else {
+                    drive = v;
+                    nozzle = "";
+                }
+            }
+            options.push_back(drive + " " + short_nozzle_volume_name(nozzle));
+        }
+        return options;
+    }
+
+    auto nozzle_volumes = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
+    int extruder_nums = m_preset_bundle->get_printer_extruder_count();
+
+    if (!nozzle_volumes || extruder_nums <= 0) {
+        return options;
+    }
+
+    // Orca: the printer tab has one tag per extruder, named as its former "Extruder N" pages were.
+    // parse_extruder_selection() counts a hybrid extruder as two tags; that still lines up because
+    // only the last extruder can be hybrid. When the extruders have nozzle variants, the tag also names
+    // the one its pages edit, which the sidebar's nozzle volume type selects.
+    if (m_type == Preset::TYPE_PRINTER) {
+        for (int i = 0; i < extruder_nums; ++i) {
+            std::string name = "Extruder " + std::to_string(i + 1);
+            const NozzleVolumeType volume_type = NozzleVolumeType(nozzle_volumes->values[i]);
+            if (m_state.extruder_switch_variants && volume_type != NozzleVolumeType::nvtHybrid)
+                name += ": " + short_nozzle_volume_name(get_nozzle_volume_type_string(volume_type));
+            options.push_back(name);
+        }
+        return options;
+    }
+
+    for (int i = 0; i < extruder_nums; ++i) {
+        // extruder_display_name(): the tool head's name, "Left" and "Right" on a two-headed printer.
+        const std::string extruder_name = extruder_nums == 2 ? (i == 0 ? "Left" : "Right") : "Extruder " + std::to_string(i + 1);
+        NozzleVolumeType volume_type = NozzleVolumeType(nozzle_volumes->values[i]);
+
+        if (volume_type == NozzleVolumeType::nvtHybrid) {
+            options.push_back(extruder_name + " " + short_nozzle_volume_name(get_nozzle_volume_type_string(NozzleVolumeType::nvtStandard)));
+            options.push_back(extruder_name + " " + short_nozzle_volume_name(get_nozzle_volume_type_string(NozzleVolumeType::nvtHighFlow)));
+        } else {
+            options.push_back(extruder_name + " " + short_nozzle_volume_name(get_nozzle_volume_type_string(volume_type)));
+        }
+    }
     return options;
 }
 
 void Tab::update_extruder_variants(const int extruder_id)
 {
-    if (m_type == Preset::TYPE_FILAMENT) {
+    if (has_extruder_switch()) {
+        auto nozzle_volumes = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
+        int extruder_nums = m_preset_bundle->get_printer_extruder_count();
+        nozzle_volumes->values.resize(extruder_nums);
+
+        // Orca: update `m_actual_nozzle_volumes` to current selected ones
+        m_state.actual_nozzle_volumes.resize(extruder_nums, int(NozzleVolumeType::nvtStandard));
+        for (int i = 0; i < extruder_nums; i++)
+            m_state.actual_nozzle_volumes[i] = nozzle_volumes->values[i];
+
+        // Orca: when every extruder uses the same variant (e.g. a non-Bambu dual-nozzle printer), the
+        // switch has no nozzle variants to select and nothing to sync. The printer tab still enables it
+        // to choose the extruder its Extruder and Motion ability pages edit.
+        m_state.extruder_switch_variants = extruder_nums >= 2 && m_preset_bundle->support_different_extruders();
+        if (m_state.extruder_switch_variants || (m_type == Preset::TYPE_PRINTER && extruder_nums >= 2)) {
+            const std::vector<std::string> options = generate_extruder_options();
+            int selection_index;
+            if (extruder_id >= 0) {
+                NozzleVolumeType current_nozzle_type = get_actual_nozzle_volume_type(extruder_id);
+                selection_index = calculate_selection_index_for_extruder(extruder_id, current_nozzle_type);
+            } else {
+                selection_index = m_state.variant;
+                if (selection_index < 0) {
+                    selection_index = 0;
+                }
+            }
+            if (selection_index >= int(options.size()))
+                selection_index = 0;
+            m_state.variant = selection_index;
+            m_state.extruder_switch_enabled = true;
+            // The selection's nozzle type, as the switch's selection event leaves it.
+            int selected_extruder;
+            NozzleVolumeType nozzle_type;
+            parse_extruder_selection(selection_index, selected_extruder, nozzle_type);
+            if (selected_extruder >= 0 && selected_extruder < extruder_nums)
+                m_state.actual_nozzle_volumes[selected_extruder] = int(nozzle_type);
+        } else {
+            m_state.extruder_switch_enabled = false;
+        }
+    } else if (has_variant_combo()) {
         if (extruder_id >= 0) {
             return;
         }
@@ -943,8 +1190,15 @@ void Tab::update_extruder_variants(const int extruder_id)
         if (!options.empty() && (m_state.variant < 0 || m_state.variant >= int(options.size()))) {
             m_state.variant = 0;
         }
+        m_variant_combo_enabled = options.size() > 1;
     }
     switch_excluder(extruder_id);
+}
+
+void Tab::update_all_extruder_variants(const int extruder_idx)
+{
+    update_extruder_variants(extruder_idx);
+    update_extruder_variants_of_tabs(m_type, extruder_idx);
 }
 
 void Tab::switch_excluder(int extruder_id)
@@ -955,51 +1209,70 @@ void Tab::switch_excluder(int extruder_id)
     if (nozzle_volumes == nullptr || extruders == nullptr || nozzle_volumes->values.empty() || extruders->values.empty()) {
         return;
     }
-    const std::pair<std::string, std::string> variant_keys[]{
-        {}, {"print_extruder_id", "print_extruder_variant"},     // Preset::TYPE_PRINT
-        {}, {"", "filament_extruder_variant"},                   // Preset::TYPE_FILAMENT filament don't use id anymore
-        {}, {"printer_extruder_id", "printer_extruder_variant"}, // Preset::TYPE_PRINTER
-    };
-    const bool has_variant_combo = m_type == Preset::TYPE_FILAMENT;
-    if (!has_variant_combo && (extruder_id >= int(nozzle_volumes->size()) || extruder_id >= int(extruders->size()))) {
+
+    // Orca: the printer tab re-targets its pages to the extruder selected on the switch. Resolved before
+    // the range check below, which keeps the extruder_type read in get_index_for_extruder in range.
+    if (m_type == Preset::TYPE_PRINTER && extruder_id == -1)
+        extruder_id = get_current_active_extruder();
+    if (!has_variant_combo() && (extruder_id >= (int) nozzle_volumes->size() || extruder_id >= (int) extruders->size()))
         extruder_id = 0;
-    }
-    if (has_variant_combo) {
-        const int current_variant = std::max(m_state.variant, 0);
-        if (extruder_id == -1) {
-            extruder_id = current_variant;
-        } else if (extruder_id != current_variant) {
-            return;
+    if (has_extruder_switch()) {
+        int current_extruder = get_current_active_extruder();
+        if (m_type != Preset::TYPE_PRINTER) {
+            if (extruder_id == -1)
+                extruder_id = current_extruder;
+            else if (extruder_id != current_extruder)
+                return;
         }
+    } else if (has_variant_combo()) {
+        int current_variant = std::max(m_state.variant, 0);
+        if (extruder_id == -1)
+            extruder_id = current_variant;
+        else if (extruder_id != current_variant)
+            return;
     }
-    const auto keys = variant_keys[m_type >= Preset::TYPE_COUNT ? Preset::TYPE_PRINT : m_type];
-    auto get_index_for_extruder = [&](const int extruder, const int stride = 1) {
-        return m_config->get_index_for_extruder(extruder + 1, keys.first, ExtruderType(extruders->values[extruder]),
-                                                NozzleVolumeType(nozzle_volumes->values[extruder]), keys.second, stride);
+    const auto variant_keys = extruder_variant_keys[m_type >= Preset::TYPE_COUNT ? Preset::TYPE_PRINT : m_type];
+    auto get_index_for_extruder = [this, &extruders, variant_keys](int extruder_id, int stride = 1) {
+        const ExtruderType extruder_type = ExtruderType(extruders->values[extruder_id]);
+        const NozzleVolumeType volume_type = get_actual_nozzle_volume_type(extruder_id);
+        const int index = m_config->get_index_for_extruder(extruder_id + 1, variant_keys.first, extruder_type, volume_type, variant_keys.second, stride);
+        if (index >= 0)
+            return index;
+        // A config without this extruder's variant (a Bowden printer with a "Direct Drive Standard" process) still
+        // gets its pages mapped: use the extruder's first variant, as slicing does.
+        const std::string variant = get_extruder_variant_string(extruder_type, volume_type);
+        const auto* variants = m_config->option<ConfigOptionStrings>(variant_keys.second);
+        const auto* ids = variant_keys.first.empty() ? nullptr : m_config->option<ConfigOptionInts>(variant_keys.first);
+        const int fallback = std::max(find_variant_index(variant, extruder_id + 1, variants ? variants->values : std::vector<std::string>(),
+                                                         ids ? ids->values : std::vector<int>()),
+                                      0);
+        return fallback * stride;
     };
-    int index = has_variant_combo ? extruder_id : get_index_for_extruder(extruder_id == -1 ? 0 : extruder_id);
-    if (index < 0) {
+    auto index = has_variant_combo() ? extruder_id : get_index_for_extruder(extruder_id == -1 ? 0 : extruder_id);
+    if (index < 0)
         return;
-    }
+    // m_extruder_switch / m_variant_combo->SetClientData()
     m_variant_index = index;
     for (const PageShp& page : m_pages) {
+        bool is_extruder = false;
+        int page_index = index;
         if (m_type == Preset::TYPE_PRINTER) {
-            if (boost::starts_with(page->title(), "Extruder")) {
-                const std::string& title = page->title();
-                const int extruder_id2 = std::atoi(title.size() > 9 ? title.c_str() + 9 : "") - 1;
-                if (extruder_id >= 0 && extruder_id2 != extruder_id) {
-                    continue;
-                }
-                if (extruder_id2 > 0) {
-                    index = get_index_for_extruder(extruder_id2);
-                }
-            } else if (boost::starts_with(page->title(), "Motion ability")) {
-                index = get_index_for_extruder(extruder_id == -1 ? 0 : extruder_id, 2);
-            }
+            if (page->title() == "Extruder")
+                is_extruder = true;
+            else if (boost::starts_with(page->title(), "Motion ability"))
+                page_index = get_index_for_extruder(extruder_id == -1 ? 0 : extruder_id, 2);
         }
         page->m_opt_id_map.clear();
         for (const ConfigOptionsGroupShp& group : page->m_optgroups) {
             for (auto& opt : group->opt_map()) {
+                if (is_extruder && opt.second.second >= 0) {
+                    // Per-variant options use the variant column, the others (nozzle_diameter,
+                    // extruder_offset, ...) are sized by the extruder count and use the extruder.
+                    const int idx = printer_options_with_variant_1.count(opt.second.first) > 0 ? page_index : extruder_id;
+                    opt.second.second = idx;
+                    page->m_opt_id_map.insert({opt.second.first + "#" + std::to_string(idx), opt.first});
+                    continue;
+                }
                 const auto iter = std::find(printer_extruder_options.begin(), printer_extruder_options.end(), opt.second.first);
                 if (iter != printer_extruder_options.end()) {
                     page->m_opt_id_map.insert({opt.first, opt.first});
@@ -1007,8 +1280,8 @@ void Tab::switch_excluder(int extruder_id)
                 }
 
                 if (opt.second.second >= 0) {
-                    opt.second.second = index;
-                    page->m_opt_id_map.insert({opt.second.first + "#" + std::to_string(index), opt.first});
+                    opt.second.second = page_index;
+                    page->m_opt_id_map.insert({opt.second.first + "#" + std::to_string(page_index), opt.first});
                 }
             }
         }
@@ -1042,8 +1315,56 @@ std::string next_color_for_filament()
 
 void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
 {
+    // The bed-area point option cannot store collision-volume syntax. Offer to
+    // copy it to the volume setting while retaining the area's previous value.
+    if (opt_key == "bed_exclude_area" && m_type == Preset::TYPE_PRINTER) {
+        const std::string* definition = boost::any_cast<std::string>(&value);
+        if (definition != nullptr && is_bed_exclusion_volume_syntax(*definition)) {
+            const double printable_height = m_config->opt_float("printable_height");
+            if (!is_valid_bed_exclude_volumes_string(*definition, printable_height)) {
+                m_dialogs.error("invalid_bed_exclude_volumes", {ui_text("Invalid collision volume format. Use XxY, XxY, ... or ZMIN..ZMAX;XxY, XxY, ... "
+                                                                     "and separate multiple volumes with |.")});
+                reload_config();
+                return;
+            }
+
+            if (m_dialogs.ask("bed_exclude_area_volumes",
+                              {ui_text("This definition contains collision-volume syntax. Add it to the toolhead collision volumes for G-code "
+                                       "checking and travel avoidance? The existing excluded bed area will be preserved.")},
+                              {ui_text("Add collision volumes")})) {
+                DynamicPrintConfig converted = *m_config;
+                append_bed_exclude_volumes(converted, *definition);
+                // load_config(), then on_presets_changed() and the plater's update(),
+                // which the app follows once the tab's settings change.
+                load_config(converted);
+                reload_config();
+            } else {
+                reload_config();
+            }
+            return;
+        }
+    }
+
     if (opt_key == "gcode_flavor" && m_type == Preset::TYPE_PRINTER) {
         on_gcode_flavor_changed();
+    }
+
+    if (opt_key == "bed_exclude_volume_mode" && m_type == Preset::TYPE_PRINTER &&
+        m_config->opt_enum<BedExcludeVolumeMode>("bed_exclude_volume_mode") == BedExcludeVolumeMode::PerExtruder) {
+        auto* per_extruder = m_config->option<ConfigOptionStrings>("extruder_bed_exclude_volumes");
+        const auto* shared = m_config->option<ConfigOptionString>("bed_exclude_volumes");
+        const size_t extruder_count = m_config->option<ConfigOptionFloats>("nozzle_diameter")->size();
+        const bool definitions_empty = per_extruder == nullptr ||
+            std::all_of(per_extruder->values.begin(), per_extruder->values.end(), [](const std::string& entry) { return entry.empty(); });
+
+        if (definitions_empty && shared != nullptr && extruder_count > 0) {
+            const std::string serialized = shared->value;
+            const bool valid_shared_definition = is_valid_bed_exclude_volumes_string(serialized, std::numeric_limits<double>::max());
+            DynamicPrintConfig new_conf = *m_config;
+            new_conf.set_key_value("extruder_bed_exclude_volumes",
+                                   new ConfigOptionStrings(std::vector<std::string>(extruder_count, valid_shared_definition ? serialized : std::string{})));
+            m_config_manipulation.apply(m_config, &new_conf);
+        }
     }
 
     if (opt_key == "compatible_prints") {
@@ -1322,13 +1643,22 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
 
     // Orca: sync filament num if it's a multi tool printer
     if (opt_key == "extruders_count" && !m_config->opt_bool("single_extruder_multi_material")) {
-        const auto num_extruder = boost::any_cast<size_t>(value);
-        const int old_filament_size = int(m_preset_bundle->filament_presets.size());
-        std::vector<std::string> new_colors;
-        for (int i = old_filament_size; i < int(num_extruder); ++i) {
-            new_colors.push_back(next_color_for_filament());
+        // A tool changer feeds filament N from nozzle N, so the extruder count sizes the physical
+        // run, one slot at a time as the sidebar's own +/- calls go (Sidebar::add_custom_filament()
+        // and delete_filament()). The app has no mixed filament slots yet, so every slot is
+        // physical and a new one is appended.
+        const size_t num_extruder = boost::any_cast<size_t>(value);
+        size_t physical = m_preset_bundle->num_physical_filaments();
+        while (physical != num_extruder) {
+            if (physical < num_extruder)
+                m_preset_bundle->set_num_filaments(unsigned(physical + 1), next_color_for_filament());
+            else
+                m_preset_bundle->set_num_filaments(unsigned(physical - 1));
+            const size_t updated = m_preset_bundle->num_physical_filaments();
+            if (updated == physical)
+                break;   // the call declined - do not spin
+            physical = updated;
         }
-        m_preset_bundle->set_num_filaments(unsigned(num_extruder), new_colors);
         m_preset_bundle->export_selections(m_app_config);
     }
 
@@ -1385,13 +1715,23 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
                     }
                 }
             }
-            const DialogAnswers no_answers;
-            SettingsDialogs no_dialogs{no_answers};
-            const ConfigOptionDef* def = m_config->def()->get("bed_exclude_area");
-            if (def != nullptr) {
-                const boost::any area = field_value(*def, "bed_exclude_area", *m_config, -1, exclude_area, no_dialogs, false);
-                if (!area.empty()) {
-                    detail::change_opt_value(*m_config, "bed_exclude_area", area);
+            // get_field("bed_exclude_area"), then field->set_value(exclude_area, true) and
+            // propagate_value(): the area goes through the field as a value typed into it,
+            // so collision-volume syntax gets the offer to add it to the collision volumes
+            // (on_value_change() of bed_exclude_area), as the field's own edit does. The
+            // field stands on the page of parallel_printheads_count.
+            bool found = false;
+            for (const PageShp& page : m_pages) {
+                for (const ConfigOptionsGroupShp& group : page->m_optgroups) {
+                    const auto option = group->get_option_map().find("bed_exclude_area");
+                    if (found || option == group->get_option_map().end()) {
+                        continue;
+                    }
+                    found = true;
+                    const boost::any area = field_value(option->second.opt, "bed_exclude_area", *m_config, -1, exclude_area, m_dialogs, true);
+                    if (!area.empty()) {
+                        group->on_change_OG("bed_exclude_area", area);
+                    }
                 }
             }
         }
@@ -1542,8 +1882,7 @@ std::vector<PresetChange> Tab::compare(const Preset& left, const Preset& right)
     return changes;
 }
 
-void Tab::append_changes(std::vector<PresetChange>& changes, const std::vector<std::string>& dirty_options,
-                         const DynamicPrintConfig& old_config, const DynamicPrintConfig& new_config)
+std::map<std::string, std::array<std::vector<UiText>, 3>> Tab::option_places()
 {
     // Where a setting sits in the tab, as the searcher of the desktop app tells
     // the dialog: the page, the option group, and the option's label.
@@ -1559,6 +1898,13 @@ void Tab::append_changes(std::vector<PresetChange>& changes, const std::vector<s
             }
         }
     }
+    return places;
+}
+
+void Tab::append_changes(std::vector<PresetChange>& changes, const std::vector<std::string>& dirty_options,
+                         const DynamicPrintConfig& old_config, const DynamicPrintConfig& new_config)
+{
+    const std::map<std::string, std::array<std::vector<UiText>, 3>> places = option_places();
 
     for (const std::string& opt_key : dirty_options) {
         // OptionsSearcher::get_option(): the first setting whose key is the
@@ -1580,6 +1926,321 @@ void Tab::append_changes(std::vector<PresetChange>& changes, const std::vector<s
         change.label = place->second[2];
         change.old_value = changed_value_text(opt_key, old_config);
         change.new_value = changed_value_text(opt_key, new_config);
+    }
+}
+
+std::vector<int> Tab::get_extruder_sync_targets(int extruder_id)
+{
+    auto nozzle_volumes = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
+    auto extruders      = m_preset_bundle->printers.get_edited_preset().config.option<ConfigOptionEnumsGeneric>("extruder_type");
+    std::vector<int> targets;
+    if (nozzle_volumes == nullptr || extruders == nullptr)
+        return targets;
+    const int count     = int(std::min(nozzle_volumes->size(), extruders->size()));
+    if (extruder_id < 0 || extruder_id >= count)
+        return targets;
+    // A target needs the same drive and a nozzle that has the active nozzle's volume type.
+    const NozzleVolumeType nozzle = get_actual_nozzle_volume_type(extruder_id);
+    for (int i = 0; i < count; ++i) {
+        const auto volume = NozzleVolumeType(nozzle_volumes->values[i]);
+        if (i != extruder_id && extruders->values[i] == extruders->values[extruder_id] &&
+            (volume == nozzle || volume == NozzleVolumeType::nvtHybrid))
+            targets.push_back(i);
+    }
+    return targets;
+}
+
+bool Tab::extruder_sync_enabled()
+{
+    // Orca: a filament copies between its nozzle variants, and the printer's Extruder page between any extruders.
+    if (has_variant_combo())
+        return m_variant_combo_enabled;
+    if (is_printer_extruder_page(m_active_page))
+        return m_preset_bundle->get_printer_extruder_count() >= 2;
+    return m_state.extruder_switch_variants && !get_extruder_sync_targets(get_current_active_extruder()).empty();
+}
+
+bool Tab::sync_extruder_params(SyncExtruderParams& params, std::vector<UiText>& title, std::vector<UiText>& header)
+{
+    if (m_active_page == nullptr)
+        return false;
+    // Orca: copies the modified values of the switch's selection to the extruders that can take them, or, on the
+    // filament tab, to the filament's other nozzle variants. Each option keeps its values at its own position in every
+    // column: the variant column of the active nozzle, the extruder for per-extruder options of the printer's Extruder
+    // page, the variant for a filament.
+    const bool extruder_page = is_printer_extruder_page(m_active_page);
+    // Motion ability options hold a (normal, silent) pair per variant, so switch_excluder indexes that page with stride 2.
+    const int          stride    = boost::starts_with(m_active_page->title(), "Motion ability") ? 2 : 1;
+    const Preset::Type base_type = m_type >= Preset::TYPE_COUNT ? Preset::TYPE_PRINT : m_type;
+    const auto        *extruders = m_preset_bundle->printers.get_edited_preset().config.option<ConfigOptionEnumsGeneric>("extruder_type");
+    // m_variant_combo: the filament tab.
+    const bool         variant_combo = has_variant_combo();
+    if (!variant_combo && extruders == nullptr)
+        return false;
+    const int          source    = variant_combo ? std::max(0, m_state.variant) : get_current_active_extruder();
+    const NozzleVolumeType active_nozzle = variant_combo ? NozzleVolumeType::nvtStandard : get_actual_nozzle_volume_type(source);
+    const std::vector<int> targets       = variant_combo ? std::vector<int>() : get_extruder_sync_targets(source);
+    auto position = [&](const std::string &key, int column) -> int {
+        if (variant_combo)
+            return filament_options_with_variant.count(key) > 0 ? column : -1;
+        if (extruder_page && printer_options_with_variant_1.count(key) == 0)
+            return column;
+        // A per-variant option goes only to an extruder with the same drive and the active nozzle's variant.
+        if (column != source && std::find(targets.begin(), targets.end(), column) == targets.end())
+            return -1;
+        if (column >= int(extruders->size()))
+            return -1;
+        const auto variant_keys = extruder_variant_keys[base_type];
+        return m_config->get_index_for_extruder(column + 1, variant_keys.first, ExtruderType(extruders->values[column]), active_nozzle,
+                                                variant_keys.second, stride);
+    };
+
+    // Extruders, or a filament's nozzle variants, in order.
+    std::vector<int> columns;
+    if (variant_combo) {
+        const auto *variants = m_config->option<ConfigOptionStrings>("filament_extruder_variant");
+        for (int variant = 0; variants != nullptr && variant < int(variants->size()); ++variant)
+            columns.push_back(variant);
+    } else if (extruder_page) {
+        for (int extruder = 0; extruder < m_preset_bundle->get_printer_extruder_count(); ++extruder)
+            columns.push_back(extruder);
+    } else {
+        if (position("", source) < 0)
+            return false;
+        columns.push_back(source);
+        for (int extruder : targets)
+            if (position("", extruder) >= 0)
+                columns.push_back(extruder);
+        std::sort(columns.begin(), columns.end());
+    }
+    if (columns.size() < 2)
+        return false;
+
+    auto dirty_options = m_presets->current_dirty_options(true);
+    for (size_t i = 0; i < dirty_options.size(); ++i) {
+        auto &opt = dirty_options[i];
+        auto n= opt.find('#');
+        if (n == std::string::npos)
+            continue;
+        const std::string key  = opt.substr(0, n);
+        const int         from = position(key, source);
+        const bool  field = from >= 0 && !m_active_page->get_field(key, from + 256).empty();
+        const Line* line  = from < 0 ? nullptr : m_active_page->get_line(key, from + 256);
+        ++n;
+        auto is_from_slot = [&](const std::string &dirty_opt) {
+            int slot = std::atoi(dirty_opt.c_str() + n);
+            return slot >= from && slot < from + stride;
+        };
+        bool dirty = is_from_slot(opt);
+        while (i + 1 < dirty_options.size() && dirty_options[i + 1].compare(0, n, opt, 0, n) == 0) {
+            dirty |= is_from_slot(dirty_options[i + 1]);
+            ++i;
+        }
+        if (!field || line == nullptr || !dirty)
+            continue;
+        SyncExtruderParams::Positions positions{stride, {}};
+        size_t width = 0; // values the option needs to hold one for every column
+        for (int column : columns) {
+            positions.index.push_back(position(key, column));
+            if (positions.index.back() >= 0)
+                width = std::max(width, size_t(positions.index.back() + stride));
+        }
+        std::unique_ptr<ConfigOptionVectorBase> origin(dynamic_cast<ConfigOptionVectorBase*>(m_config->option(key)->clone()));
+        if (!origin || origin->empty())
+            continue;
+        // A vector shorter than the columns gives the missing ones its first value; pad it with that, so the
+        // dialog can read every column.
+        if (origin->size() < width)
+            origin->set_at(origin.get(), width - 1, width - 1);
+        const std::vector<std::string> values = origin->vserialize();
+        bool changes = false;
+        for (int index : positions.index)
+            for (int s = 0; index >= 0 && s < stride; ++s)
+                changes |= values[index + s] != values[from + s];
+        if (changes) {
+            params.config.set_key_value(key, origin.release());
+            params.positions.emplace(key, std::move(positions));
+        }
+    }
+    // An empty params.config: MessageDialog "No modifications need to be copied.", which the app shows.
+
+    // Orca: the columns are named by this tab's switch tags.
+    const std::vector<std::string> tags = generate_extruder_options();
+    auto tag_name = [&](int column) {
+        const size_t tag = variant_combo ? size_t(column) : size_t(calculate_selection_index_for_extruder(column, active_nozzle));
+        return tag < tags.size() ? tags[tag] : "T" + std::to_string(column + 1);
+    };
+    // A Bambu dual-nozzle printer's message names its nozzles within a sentence; the others use the tags
+    // (has_toolhead_names()).
+    const bool toolheads = !variant_combo && m_preset_bundle->get_printer_extruder_count() == 2 && m_preset_bundle->is_bbl_vendor();
+    const std::string printer_type = toolheads ? m_preset_bundle->printers.get_edited_preset().get_printer_type(m_preset_bundle) : std::string();
+    auto message_name = [&](int column) {
+        // extruder_display_name(..., ToolHeadNameCase::LowerCase): extruder 0 is the left, deputy one.
+        return toolheads ? toolhead_nozzle_name(printer_type, column == 0 ? 1 : 0, 2) : tag_name(column);
+    };
+    std::string to_names;
+    for (int column : columns) {
+        if (column == source)
+            params.source = int(params.titles.size());
+        else
+            to_names += (to_names.empty() ? "" : ", ") + message_name(column);
+        params.titles.push_back(tag_name(column));
+    }
+    const std::string from_name = message_name(source);
+    // The names of the nozzles are msgids; the tags are shown as the switch shows them.
+    title = {ui_text("Modify parameters of %s", {to_names}, toolheads)};
+    if (toolheads)
+        header = {ui_text("Do you want to modify the following parameters of the %s to that of the %s?", {to_names, from_name}, true)};
+    else
+        // TRN %1% is the extruder (or nozzle variant) the values are copied from, %2% the list of those they are copied to, as the switch names them, e.g. "T2 HF, T3 HF".
+        header = {ui_text("Do you want to copy the following parameters of %1% to %2%?", {from_name, to_names})};
+    return true;
+}
+
+namespace {
+
+// The texts of a category or a group as one key (preset_item_cat_key(), preset_item_grp_key()).
+std::string texts_key(const std::vector<UiText>& texts)
+{
+    std::string key;
+    for (const UiText& text : texts) {
+        key += text.context + '\x04' + text.msgid + '\x1f';
+        for (const std::string& arg : text.args)
+            key += arg + '\x1f';
+        key += '\x1e';
+    }
+    return key;
+}
+
+}  // namespace
+
+ExtruderSync Tab::describe_extruder_sync()
+{
+    ExtruderSync result;
+    result.status = SceneStatus::success;
+    SyncExtruderParams params;
+    if (!sync_extruder_params(params, result.title, result.header))
+        return result;
+    result.columns = params.titles;
+    result.source = params.source;
+
+    // UnsavedChangesDialog::update_tree(type, params->config): where each option sits in the tab.
+    struct Item {
+        std::string key;
+        std::array<std::vector<UiText>, 3> place;
+        int order{std::numeric_limits<int>::max()};
+    };
+    const std::map<std::string, std::array<std::vector<UiText>, 3>> places = option_places();
+    // build_tab_order_map(): the position of each option on the pages of the tab.
+    std::map<std::string, int> tab_order;
+    for (const PageShp& page : m_pages)
+        for (const ConfigOptionsGroupShp& group : page->m_optgroups)
+            for (const Line& line : group->get_lines())
+                for (const Option& option : line.get_options())
+                    tab_order.emplace(pure_opt_key(option.opt_id), int(tab_order.size()));
+    std::vector<Item> items;
+    for (const std::string& key : params.config.keys()) {
+        Item& item = items.emplace_back();
+        item.key = key;
+        const auto place = places.lower_bound(key);
+        if (place != places.end() && pure_opt_key(place->first) == key) {
+            item.place = place->second;
+        } else {
+            // Orca: Every transferred setting must remain visible even when it is absent from the search index.
+            const ConfigOptionDef* def = print_config_def.get(key);
+            const std::string label = def ? (def->full_label.empty() ? def->label : def->full_label) : std::string();
+            item.place[2] = {ui_text(label.empty() ? key : label)};
+            item.place[0] = def && !def->category.empty() ? translate_category(def->category, m_type, *m_preset_bundle)
+                                                          : std::vector<UiText>{ui_text("Others")};
+        }
+        // order_of()
+        const auto order = tab_order.find(key);
+        if (order != tab_order.end())
+            item.order = order->second;
+    }
+    // update_list(): the rows in the order of the tab.
+    std::stable_sort(items.begin(), items.end(), [](const Item& a, const Item& b) { return a.order < b.order; });
+
+    // Group by key, not adjacency: per-variant tags make one category recur at non-adjacent tab slots, so a walk that
+    // starts a section whenever the name changes would duplicate it.
+    std::vector<std::string> section_order;                    // cat_keys in first-encounter order
+    std::map<std::string, std::vector<std::string>> sections;  // cat_key -> its grp_keys in first-encounter order
+    std::map<std::string, std::vector<const Item*>> rows_by_group;
+    for (const Item& item : items) {
+        const std::string ckey = texts_key(item.place[0]);
+        const std::string gkey = ckey + '\x1d' + texts_key(item.place[1]);
+        auto section = sections.try_emplace(ckey);
+        if (section.second)
+            section_order.push_back(ckey);
+        auto group = rows_by_group.try_emplace(gkey);
+        if (group.second)
+            section.first->second.push_back(gkey);
+        group.first->second.push_back(&item);
+    }
+
+    for (const std::string& ckey : section_order) {
+        for (const std::string& gkey : sections.at(ckey)) {
+            for (const Item* item : rows_by_group.at(gkey)) {
+                ExtruderSyncRow& row = result.rows.emplace_back();
+                row.key = item->key;
+                row.category = item->place[0];
+                row.group = item->place[1];
+                row.label = item->place[2];
+                // A target whose value differs from the source gets a checkbox for copying it.
+                const auto  values    = dynamic_cast<const ConfigOptionVectorBase *>(params.config.option(item->key))->vserialize();
+                const auto &positions = params.positions.at(item->key);
+                const int   from      = positions.index[params.source];
+                for (int i = 0; i < int(params.titles.size()); ++i) {
+                    // A column without a value of this option, e.g. an extruder without its nozzle variant, stays empty.
+                    const int index   = positions.index[i];
+                    bool      differs = false;
+                    for (int s = 0; index >= 0 && s < positions.stride; ++s)
+                        differs |= values[from + s] != values[index + s];
+                    ExtruderSyncCell& cell = row.cells.emplace_back();
+                    cell.index = index;
+                    cell.copies = i != params.source && differs;
+                    if (index >= 0)
+                        cell.value = changed_value_text(item->key + "#" + std::to_string(index), params.config);
+                }
+            }
+        }
+    }
+    return result;
+}
+
+void Tab::sync_excluder(const std::vector<ExtruderCopy>& selection)
+{
+    SyncExtruderParams params;
+    std::vector<UiText> title, header;
+    if (!sync_extruder_params(params, title, header))
+        return;
+    // UnsavedChangesDialog dlg(title, header, base_type, params); dlg.ShowModal(): the app showed it, and Yes
+    // (transfer_changes()) gave the selection.
+    DynamicPrintConfig config_to_apply;
+    for (const auto &[key, index] : selection) {
+        const auto copy = params.positions.find(key);
+        if (copy == params.positions.end())
+            continue;
+        const auto &positions = copy->second;
+        // A box the dialog offers: a target's column of the option.
+        bool offered = false;
+        for (int i = 0; i < int(positions.index.size()); ++i)
+            offered |= i != params.source && positions.index[i] >= 0 && positions.index[i] == index;
+        if (!offered)
+            continue;
+        const int   from      = positions.index[params.source];
+        if (!config_to_apply.has(key))
+            config_to_apply.set_key_value(key, m_config->option(key)->clone());
+        for (int s = 0; s < positions.stride; ++s)
+            dynamic_cast<ConfigOptionVectorBase *>(config_to_apply.option(key))->set_at(m_config->option(key), index + s, from + s);
+    }
+    if (!config_to_apply.empty()) {
+        m_config->apply(config_to_apply);
+        // m_config_manipulation.applying_keys() is set only for the tabs of an object (m_type > TYPE_COUNT), which have no
+        // switch here.
+        reload_config();
+        update_changed_ui();
+        update();
     }
 }
 
@@ -1635,9 +2296,15 @@ PresetSettings Tab::describe()
     result.can_delete = edited.can_overwrite();
     result.mode = static_cast<SettingsMode>(m_mode);
     result.active_page = m_active_page != nullptr ? m_active_page->title() : std::string();
-    // Tab::update_extruder_variants(): what m_variant_combo offers and shows.
-    result.variants = generate_extruder_options();
-    result.variant = result.variants.empty() ? 0 : std::max(m_state.variant, 0);
+    // Tab::update_extruder_variants(): what the switch offers and shows, which
+    // update_variant_sizer_visibility() shows while it is enabled and the page
+    // has options of a variant.
+    if (variant_switch_active() && m_active_page != nullptr && !m_active_page->m_opt_id_map.empty()) {
+        result.variants = generate_extruder_options();
+        result.variant = result.variants.empty() ? 0 : std::min(std::max(m_state.variant, 0), int(result.variants.size()) - 1);
+        // m_extruder_sync->Show(show) and Enable(extruder_sync_enabled()).
+        result.extruder_sync = extruder_sync_enabled();
+    }
 
     for (const PageShp& page : m_pages) {
         SettingsPage& described = result.pages.emplace_back();
@@ -1694,6 +2361,13 @@ PresetSettings Tab::describe()
                     if (is_list_option(option.opt.opt_key) && config_option != nullptr) {
                         state.list_values = m_config->option<ConfigOptionStrings>(option.opt.opt_key)->values;
                     }
+                    // IMEXModesCtrl::set_parent_config_lookup(): the *saved* state of the
+                    // selected preset, which the reset of a row of the modes table goes back to.
+                    if (is_imex_modes_option(option.opt.opt_key)) {
+                        if (const auto* saved = m_presets->get_selected_preset().config.option<ConfigOptionStrings>(option.opt.opt_key)) {
+                            state.saved_list_values = saved->values;
+                        }
+                    }
                     const auto status = m_options_list.find(option.opt_id);
                     const int flags = status != m_options_list.end() ? status->second : m_opt_status_value;
                     state.modified = (flags & osInitValue) == 0;
@@ -1703,6 +2377,14 @@ PresetSettings Tab::describe()
                     state.enabled = (field == m_toggles.fields.end() || field->second) && !option.opt.readonly;
                     const auto toggled_line = m_toggles.lines.find(option.opt_id);
                     state.visible = toggled_line == m_toggles.lines.end() || toggled_line->second;
+                    // The tooltip tells why a field it shows is disabled; a hidden
+                    // line's reason is what the app has for it otherwise.
+                    const auto disabled = m_toggles.disabled_reasons.find(option.opt_id);
+                    const auto hidden = m_toggles.hidden_reasons.find(option.opt_id);
+                    if (!state.enabled && disabled != m_toggles.disabled_reasons.end())
+                        state.disabled_reason = disabled->second;
+                    else if (!state.visible && hidden != m_toggles.hidden_reasons.end())
+                        state.disabled_reason = hidden->second;
                     const auto choices = m_choices.find(option.opt_id);
                     if (choices != m_choices.end()) {
                         state.has_choices = true;

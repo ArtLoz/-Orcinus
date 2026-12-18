@@ -81,4 +81,7 @@
     <string name="plate_locked">Plateau verrouillé</string>
     <string name="post_process_skipped">Les scripts de post-traitement du préréglage de traitement n\'ont pas été exécutés : Android ne peut pas les exécuter.</string>
     <string name="notification_minimize">Réduire</string>
+    <string name="obj_folder_title">Fichiers de matériaux et de textures</string>
+    <string name="obj_folder_message">%1$s utilise des fichiers placés à côté : %2$s. Android n\'a donné à l\'application que le fichier choisi. Choisissez le dossier où il se trouve pour les charger aussi.</string>
+    <string name="obj_folder_choose">Choisir le dossier</string>
 </resources>

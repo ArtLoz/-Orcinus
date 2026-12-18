@@ -100,6 +100,40 @@ internal class NativePlateDescription(
     @JvmField val logoBedTypes: Array<String>,
     @JvmField val logoRects: DoubleArray,
     @JvmField val logoTextures: Array<String>,
+    /** Every IDEX/IQEX zone: its mode, its ImexZoneKind, its corner count; the corners, x and y; and imex_viz_theme. */
+    @JvmField val imexZoneModes: Array<String>,
+    @JvmField val imexZoneKinds: IntArray,
+    @JvmField val imexZoneCounts: IntArray,
+    @JvmField val imexZoneTriangles: FloatArray,
+    @JvmField val imexVizTheme: Int,
+    /**
+     * resolve_imex_marker_plan() of every mode with carriages: its name, primary head, box
+     * (four values) and carriage count; every carriage's head and six values.
+     */
+    @JvmField val imexMarkerModes: Array<String>,
+    @JvmField val imexMarkerPrimaryHeads: IntArray,
+    @JvmField val imexMarkerBoxes: FloatArray,
+    @JvmField val imexMarkerCounts: IntArray,
+    @JvmField val imexMarkerHeads: IntArray,
+    @JvmField val imexMarkerCarriages: FloatArray,
+    /** calc_imex_ghosts(): every ghost head's mode, head and transform (16 values, column-major). */
+    @JvmField val imexGhostModes: Array<String>,
+    @JvmField val imexGhostHeads: IntArray,
+    @JvmField val imexGhostTransforms: DoubleArray,
+    /**
+     * Every collision volume of the preview: its extruder, its z range, the
+     * corner counts of its outline, cap, ribbon and owner border, the corners
+     * x and y one after another; and every extruder's border colour, r, g, b, a.
+     */
+    @JvmField val exclusionVolumeExtruders: IntArray,
+    @JvmField val exclusionVolumeRanges: DoubleArray,
+    @JvmField val exclusionVolumeCounts: IntArray,
+    @JvmField val exclusionVolumePoints: FloatArray,
+    @JvmField val exclusionExtruderColors: FloatArray,
+    /** PartPlate::belt_open_y(): the plates are open along Y for the containment tests. */
+    @JvmField val beltOpenY: Boolean,
+    /** build_plate_tilt_up_direction() of a tilted plate, x, y, z; empty for none. */
+    @JvmField val gravityUp: DoubleArray,
 )
 
 /** Constructed by the native bridge; see WipeTowerState in orca_engine_adapter.hpp. */
@@ -120,6 +154,15 @@ internal class NativeWipeTower(
     @JvmField val flushIntoInfill: Boolean,
     @JvmField val flushIntoObjects: Boolean,
     @JvmField val flushIntoSupport: Boolean,
+)
+
+/** Constructed by the native bridge; see BeltPurgeTowers in orca_engine_adapter.hpp. */
+internal class NativeBeltPurgeTowers(
+    @JvmField val status: Long,
+    @JvmField val message: String,
+    @JvmField val removed: IntArray,
+    @JvmField val added: NativeImportedModels,
+    @JvmField val signatures: LongArray,
 )
 
 /** Constructed by the native bridge; see FlushVolumes in orca_engine_adapter.hpp. */
@@ -273,7 +316,8 @@ internal class NativePresetState(
     @JvmField val saveNameCopySuffix: Boolean,
     @JvmField val saveCanOverwrite: Boolean,
     @JvmField val changedPreset: String,
-    @JvmField val transferDropsVariants: Boolean,
+    /** The changes a Transfer leaves behind: the values of the extruder variants (transfer_dropped). */
+    @JvmField val transferDropped: Array<String>,
     @JvmField val cancelSelects: Boolean,
     @JvmField val tabPrinters: Array<NativePresetItem>,
     @JvmField val tabFilaments: Array<NativePresetItem>,
@@ -281,6 +325,107 @@ internal class NativePresetState(
     @JvmField val nozzleType: String,
     @JvmField val extruderCount: Int,
     @JvmField val pelletPrinter: Boolean,
+    @JvmField val physicalFilaments: Int,
+    @JvmField val mixedFilaments: Array<NativeMixedFilamentSlot>,
+    /** An IDEX/IQEX printer's plate modes and the icon of each (ImexModeKind), and the process preset's mode. */
+    @JvmField val imexModes: Array<String>,
+    @JvmField val imexModeKinds: IntArray,
+    @JvmField val imexProcessMode: String,
+    /** effective_physical_extruder_map() of an IDEX/IQEX printer. */
+    @JvmField val imexPhysicalExtruderMap: IntArray,
+    /** project_config's filament_multi_colour and filament_colour_type, as they are. */
+    @JvmField val filamentMultiColors: Array<String>,
+    @JvmField val filamentColorTypes: Array<String>,
+    /** The sidebar's extruder cards (ExtruderCard). */
+    @JvmField val extruderCards: Array<NativeExtruderCard>,
+)
+
+/** Constructed by the native bridge; see ExtruderCard in orca_engine_adapter.hpp. */
+internal class NativeExtruderCard(
+    @JvmField val extruder: Int,
+    @JvmField val title: String,
+    @JvmField val diameters: Array<String>,
+    @JvmField val diameter: String,
+    @JvmField val flowTypes: IntArray,
+    @JvmField val flowLabels: Array<String>,
+    @JvmField val flowType: Int,
+    @JvmField val flowShown: Boolean,
+    @JvmField val ams4: Int,
+    @JvmField val ams1: Int,
+)
+
+/** MixedFilament of orca_engine_adapter.hpp; the curve flattened to x, y and the two tangents of each point. */
+internal class NativeMixedFilament(
+    @JvmField val components: IntArray,
+    @JvmField val ratios: IntArray,
+    @JvmField val gradient: Boolean,
+    @JvmField val gradientDirection: Int,
+    @JvmField val perPartGradient: Boolean,
+    @JvmField val curve: DoubleArray,
+)
+
+/** Constructed by the native bridge; see MixedFilamentSlot in orca_engine_adapter.hpp. */
+internal class NativeMixedFilamentSlot(
+    @JvmField val slot: Int,
+    @JvmField val mix: NativeMixedFilament,
+    @JvmField val broken: Boolean,
+    @JvmField val ramp: Array<String>,
+)
+
+/** Constructed by the native bridge; see MixedFilamentPreview, its recommendations as parallel arrays. */
+internal class NativeMixedFilamentPreview(
+    @JvmField val status: Long,
+    @JvmField val message: String,
+    @JvmField val color: String,
+    @JvmField val ramp: Array<String>,
+    @JvmField val hasUnselected: Boolean,
+    @JvmField val mismatchedTypes: Array<String>,
+    @JvmField val mismatchedSlots: Array<IntArray>,
+    @JvmField val recommendationComponents: Array<IntArray>,
+    @JvmField val recommendationRatios: Array<IntArray>,
+    @JvmField val recommendationColors: Array<String>,
+    @JvmField val recommendationNames: Array<String>,
+)
+
+/** Constructed by the native bridge; see ColorDecomposeResult in orca_engine_adapter.hpp. */
+internal class NativeColorDecomposeResult(
+    @JvmField val mode: Int,
+    @JvmField val matchedColor: String,
+    @JvmField val componentColors: Array<String>,
+    @JvmField val componentRatios: IntArray,
+    @JvmField val componentFilaments: IntArray,
+    @JvmField val componentBases: IntArray,
+    @JvmField val newPhysical: Int,
+    @JvmField val mixable: Boolean,
+    @JvmField val mix: NativeMixedFilament,
+    @JvmField val missingComponents: IntArray,
+    @JvmField val missingColors: Array<String>,
+    @JvmField val missingPresets: Array<String>,
+    @JvmField val missingBases: IntArray,
+    @JvmField val missingTypes: Array<String>,
+)
+
+/** Constructed by the native bridge; see ColorDecomposition in orca_engine_adapter.hpp. */
+internal class NativeColorDecomposition(
+    @JvmField val status: Long,
+    @JvmField val message: String,
+    @JvmField val target: String,
+    @JvmField val colors: Array<String>,
+    @JvmField val names: Array<String>,
+    @JvmField val types: Array<String>,
+    @JvmField val official: BooleanArray,
+    @JvmField val source: Int,
+    @JvmField val filamentCount: Int,
+    @JvmField val preferredType: String,
+    @JvmField val results: Array<NativeColorDecomposeResult>,
+)
+
+/** Constructed by the native bridge; see StandardRecipe in orca_engine_adapter.hpp. */
+internal class NativeStandardRecipe(
+    @JvmField val valid: Boolean,
+    @JvmField val matchedColor: String,
+    @JvmField val colors: Array<String>,
+    @JvmField val ratios: IntArray,
 )
 
 /** Constructed by the native bridge; see DirtyPreset in orca_engine_adapter.hpp. */
@@ -297,6 +442,27 @@ internal class NativeDirtyPresets(
     @JvmField val status: Long,
     @JvmField val message: String,
     @JvmField val presets: Array<NativeDirtyPreset>,
+)
+
+/** Constructed by the native bridge; see FilamentColorCode in orca_engine_adapter.hpp. */
+internal class NativeFilamentColorCode(
+    @JvmField val code: String,
+    @JvmField val colors: Array<String>,
+    @JvmField val type: Int,
+    @JvmField val nameLanguages: Array<String>,
+    @JvmField val names: Array<String>,
+)
+
+/** Constructed by the native bridge; see FilamentColorCodes in orca_engine_adapter.hpp. */
+internal class NativeFilamentColorCodes(
+    @JvmField val status: Long,
+    @JvmField val message: String,
+    @JvmField val filamentType: String,
+    @JvmField val official: Boolean,
+    @JvmField val currentColors: Array<String>,
+    @JvmField val currentType: Int,
+    @JvmField val codes: Array<NativeFilamentColorCode>,
+    @JvmField val currentCode: Long,
 )
 
 /** Constructed by the native bridge; see PresetChange in orca_engine_adapter.hpp. */
@@ -452,6 +618,10 @@ internal class NativeSettingState(
     @JvmField val mixed: Boolean,
     @JvmField val overrideEnabled: Boolean,
     @JvmField val listValues: Array<String>,
+    /** Why the field is disabled or its line hidden; empty when the tab gave no reason. */
+    @JvmField val disabledReason: Array<NativeUiText>,
+    /** The values of a row of the IDEX/IQEX modes table in the saved preset. */
+    @JvmField val savedListValues: Array<String>,
 )
 
 /** Constructed by the native bridge; see PresetSettings in orca_engine_adapter.hpp. */
@@ -475,6 +645,8 @@ internal class NativePresetSettings(
     /** Tab::m_variant_combo: the extruder variants of the filament tab, and the shown one. */
     @JvmField val variants: Array<String>,
     @JvmField val variant: Long,
+    /** Tab::m_extruder_sync beside the switch: whether it is enabled. */
+    @JvmField val extruderSync: Boolean,
     @JvmField val settings: Array<NativeSettingState>,
     @JvmField val saveName: String,
     @JvmField val saveNameCopySuffix: Boolean,
@@ -486,6 +658,33 @@ internal class NativePresetSettings(
     @JvmField val hasModelSettings: Boolean,
     @JvmField val modelSettingKeys: Array<Array<String>>,
     @JvmField val modelSettingValues: Array<Array<String>>,
+)
+
+/** Constructed by the native bridge; see ExtruderSyncCell in orca_engine_adapter.hpp. */
+internal class NativeExtruderSyncCell(
+    @JvmField val index: Int,
+    @JvmField val copies: Boolean,
+    @JvmField val value: Array<NativeUiText>,
+)
+
+/** Constructed by the native bridge; see ExtruderSyncRow in orca_engine_adapter.hpp. */
+internal class NativeExtruderSyncRow(
+    @JvmField val key: String,
+    @JvmField val category: Array<NativeUiText>,
+    @JvmField val group: Array<NativeUiText>,
+    @JvmField val label: Array<NativeUiText>,
+    @JvmField val cells: Array<NativeExtruderSyncCell>,
+)
+
+/** Constructed by the native bridge; see ExtruderSync in orca_engine_adapter.hpp. */
+internal class NativeExtruderSync(
+    @JvmField val status: Long,
+    @JvmField val message: String,
+    @JvmField val columns: Array<String>,
+    @JvmField val source: Int,
+    @JvmField val title: Array<NativeUiText>,
+    @JvmField val header: Array<NativeUiText>,
+    @JvmField val rows: Array<NativeExtruderSyncRow>,
 )
 
 /** Constructed by the native bridge; see PresetNames in orca_engine_adapter.hpp. */
@@ -657,6 +856,8 @@ internal class NativeSearchOption(
     @JvmField val group: Array<NativeUiText>,
     @JvmField val label: Array<NativeUiText>,
     @JvmField val mode: Long,
+    @JvmField val tooltip: Array<NativeUiText>,
+    @JvmField val labelPath: String,
 )
 
 internal class NativeSearchCatalog(
@@ -673,10 +874,11 @@ internal class NativePlateValidation(
     @JvmField val errorObject: Int,
     @JvmField val errorInstance: Int,
     @JvmField val errorOption: String,
-    @JvmField val warningText: String,
-    @JvmField val warningObject: Int,
-    @JvmField val warningInstance: Int,
-    @JvmField val warningOption: String,
+    /** Every warning: its text, object and copy indexes, and setting. */
+    @JvmField val warningTexts: Array<String>,
+    @JvmField val warningObjects: IntArray,
+    @JvmField val warningInstances: IntArray,
+    @JvmField val warningOptions: Array<String>,
     @JvmField val clearanceCounts: IntArray,
     @JvmField val clearance: DoubleArray,
     @JvmField val clearanceFill: DoubleArray,
@@ -691,6 +893,32 @@ internal class NativePlateValidation(
     @JvmField val copyHullCounts: IntArray,
     @JvmField val copyHulls: DoubleArray,
     @JvmField val copyTops: DoubleArray,
+    /** PartPlate::has_imex_multimaterial_conflict(). */
+    @JvmField val imexConflict: Boolean,
+    /**
+     * The collision volumes' prism height of every plate, the copies' parts
+     * inside them (x, y, z of every corner), the copies they turn Colliding
+     * (object and copy indexes), and every extruder's border colour (r, g, b, a).
+     */
+    @JvmField val exclusionHeights: DoubleArray,
+    @JvmField val exclusionIntersections: FloatArray,
+    @JvmField val exclusionCollidingObjects: IntArray,
+    @JvmField val exclusionCollidingInstances: IntArray,
+    @JvmField val exclusionExtruderColors: FloatArray,
+)
+
+/** Constructed by the native bridge; see ObjectMasses in orca_engine_adapter.hpp. */
+internal class NativeObjectMasses(
+    @JvmField val read: Boolean,
+    /** Per object: 1 for an assembly, and its solid count. */
+    @JvmField val assembly: IntArray,
+    @JvmField val solidCounts: IntArray,
+    /** Per solid: mass, volume, center x, y, z and the spread row by row. */
+    @JvmField val solids: DoubleArray,
+    /** Per solid: its hull's point count, the points' x and y, and its z range. */
+    @JvmField val hullCounts: IntArray,
+    @JvmField val hulls: DoubleArray,
+    @JvmField val zRanges: DoubleArray,
 )
 
 internal class NativeThumbnailSizes(
@@ -811,6 +1039,8 @@ internal class NativePlate(
     @JvmField val cutIds: LongArray,
     @JvmField val volumeCutInfo: DoubleArray,
     @JvmField val partCutInfo: DoubleArray,
+    /** The dimensions of every generated part (ObjectPart.shapeSize); empty for its default size. */
+    @JvmField val partShapeSizes: Array<DoubleArray>,
     /** The variable layer height of every object (ModelObject::layer_height_profile); empty for none. */
     @JvmField val layerHeightProfiles: Array<DoubleArray>,
     /** The brim ears of every object (ModelObject::brim_points): x, y, z and the radius of each. */
@@ -1057,7 +1287,7 @@ internal class NativeBrimEars(
     @JvmField val status: Long,
     @JvmField val message: String,
     @JvmField val detectionRadiusMax: Double,
-    @JvmField val defaultHeadDiameter: Double,
+    @JvmField val defaultHeadRadius: Double,
     @JvmField val painted: Boolean,
 )
 
@@ -1100,16 +1330,259 @@ internal class NativeImportedModels(
     @JvmField val splitToObjects: Boolean,
     /** reload_volumes(): the files or names of the volumes the file had nothing for. */
     @JvmField val failed: Array<String>,
-    /** An OBJ file with colours waits for ObjColorDialog, which opens on ObjColorQuestion. */
-    @JvmField val objColors: Boolean,
-    @JvmField val objColorLostMaterial: String,
-    @JvmField val objColorNoColor: Boolean,
-    @JvmField val objColorClusters: Array<String>,
-    @JvmField val objColorRecommended: Int,
-    /** The OBJ file that waits, by its place among the files of the load. */
-    @JvmField val objColorFile: Int,
+    /** A file with a texture or colours waits for TextureImportDialog, which opens on the question. */
+    @JvmField val texture: Boolean,
+    @JvmField val textureQuestion: NativeTextureImportQuestion,
+    /** The file that waits, by its place among the files of the load. */
+    @JvmField val textureFile: Int,
     /** The user cancelled the load in its progress dialog; nothing was added. */
     @JvmField val cancelled: Boolean,
+    /** A calibration's load: the codes it puts on the current plate's layers, as a plate of them. */
+    @JvmField val layerGcodes: NativeProjectPlate,
+    /** The texture displacement bake: the mixes its colours print in that the plate has no slot for yet. */
+    @JvmField val mixedFilaments: Array<NativeMixedFilament>,
+)
+
+/** Constructed by the native bridge; see TextureFilamentEntry in orca_engine_adapter.hpp. */
+internal class NativeTextureFilament(
+    /** TextureFilamentKind in orca_engine_adapter.hpp. */
+    @JvmField val kind: Long,
+    @JvmField val projectIndex: Int,
+    @JvmField val color: String,
+    @JvmField val name: String,
+    @JvmField val type: String,
+    @JvmField val presetName: String,
+    @JvmField val mixedComponents: IntArray,
+    @JvmField val mixedRatios: IntArray,
+)
+
+/** Constructed by the native bridge; see TextureImportQuestion in orca_engine_adapter.hpp. */
+internal class NativeTextureImportQuestion(
+    @JvmField val filaments: Array<NativeTextureFilament>,
+    @JvmField val defaultPreset: String,
+    @JvmField val originalMesh: String,
+    @JvmField val originalColors: String,
+    @JvmField val originalTexture: String,
+)
+
+/** Constructed by the native bridge; see TexturePainting in orca_engine_adapter.hpp. */
+internal class NativeTexturePainting(
+    @JvmField val ok: Boolean,
+    @JvmField val repairRequired: Boolean,
+    @JvmField val cancelled: Boolean,
+    @JvmField val clusterColors: Array<String>,
+    @JvmField val paintedMesh: String,
+    @JvmField val paintedColors: String,
+)
+
+/**
+ * Constructed by the native bridge and read by it; see TextureLayerSettings
+ * in orca_engine_adapter.hpp. The tile method, projection and blend are
+ * TextureTileMethod, TextureProjectionMethod and TextureBlendMode by their order.
+ */
+internal class NativeTextureLayerSettings(
+    @JvmField val slot: Int,
+    @JvmField val name: String,
+    @JvmField val depth: Double,
+    @JvmField val tileSize: Double,
+    @JvmField val rotation: Double,
+    @JvmField val midlevel: Double,
+    @JvmField val smoothing: Double,
+    @JvmField val edgeFade: Boolean,
+    @JvmField val edgeFadeAmount: Double,
+    @JvmField val invert: Boolean,
+    @JvmField val tile: Boolean,
+    @JvmField val tileMethod: Int,
+    @JvmField val projection: Int,
+    @JvmField val blend: Int,
+    @JvmField val viewProjective: Boolean = false,
+    @JvmField val color: Boolean = false,
+    @JvmField val offsetU: Double = 0.0,
+    @JvmField val offsetV: Double = 0.0,
+)
+
+/** Constructed by the native bridge and read by it; see TextureStackOptions in orca_engine_adapter.hpp. */
+internal class NativeTextureStackOptions(
+    @JvmField val displaceBorder: Boolean = true,
+    @JvmField val smoothEnabled: Boolean = false,
+    @JvmField val smoothStrength: Double = 0.3,
+    @JvmField val smoothIterations: Int = 2,
+    @JvmField val smoothSkipBorder: Boolean = true,
+    @JvmField val pipelineV2: Boolean = true,
+    @JvmField val panelMode: Int = 0,
+    @JvmField val activeSlot: Int = 0,
+    @JvmField val colorMix: Boolean = true,
+    @JvmField val colorMixCount: Int = 8,
+    @JvmField val colorDespeckle: Int = 2,
+)
+
+/**
+ * Read by the native bridge; see TextureJob in orca_engine_adapter.hpp. [kind]
+ * is TextureJobKind; [adjust] the five values of TextureImageAdjust; [layer]
+ * the settings a bake's view shows a layer with, null for those kept.
+ */
+internal class NativeTextureJob(
+    @JvmField val kind: Long = BAKE,
+    @JvmField val remeshEdgeMm: Double = 0.0,
+    @JvmField val remeshSharpDeg: Double = 0.0,
+    @JvmField val subdivideCount: Int = 1,
+    @JvmField val subdivTargetMm: Double = 0.0,
+    @JvmField val subdivDetailMm: Double = 0.0,
+    @JvmField val subdivMinEdgeMm: Double = 0.0,
+    @JvmField val subdivBorderMm: Double = 0.0,
+    @JvmField val subdivFeature: Boolean = false,
+    @JvmField val subdivBudgetK: Int = 750,
+    @JvmField val adjustSlot: Int = -1,
+    @JvmField val adjust: DoubleArray = DoubleArray(0),
+    @JvmField val subdivColorMm: Double = 0.0,
+    @JvmField val layer: NativeTextureLayerSettings? = null,
+    /** The stack's options and the quality a bake's view shows, null and false for those kept. */
+    @JvmField val options: NativeTextureStackOptions? = null,
+    @JvmField val hasQuality: Boolean = false,
+    @JvmField val refineMm: Double = 0.0,
+    @JvmField val budgetK: Int = -1,
+    /** The layer a view or the UV editor shows; the UV editor's pane, its unwrap, a finger's ray and the seam path's start. */
+    @JvmField val slot: Int = -1,
+    @JvmField val uvPane: Boolean = false,
+    @JvmField val uvGeneration: Long = 0L,
+    @JvmField val uvRay: DoubleArray = DoubleArray(0),
+    @JvmField val uvInstance: Int = 0,
+    @JvmField val uvAnchor: Int = -1,
+) {
+    /** TextureJobKind in orca_engine_adapter.hpp. */
+    companion object {
+        const val BAKE = 0L
+        const val REMESH = 1L
+        const val SUBDIVIDE = 2L
+        const val SUBDIVIDE_ADAPTIVE = 3L
+        const val SMOOTH = 4L
+        const val ADJUST_IMAGE = 5L
+        const val FAST = 6L
+        const val CHECKER = 7L
+        const val DISTORTION = 8L
+        const val UV_EDITOR = 9L
+    }
+}
+
+/**
+ * Constructed by the native bridge; see TextureLayerState in orca_engine_adapter.hpp.
+ * The image is empty for none; the anchor is its plane point, u, v and normal, empty for none.
+ */
+internal class NativeTextureLayerState(
+    @JvmField val settings: NativeTextureLayerSettings,
+    @JvmField val image: String,
+    @JvmField val painted: Boolean,
+    @JvmField val hasColor: Boolean,
+    @JvmField val anchor: DoubleArray,
+    @JvmField val aspect: Double,
+)
+
+/** Constructed by the native bridge; see TextureDisplacementState in orca_engine_adapter.hpp. */
+internal class NativeTextureDisplacementState(
+    @JvmField val status: Long,
+    @JvmField val message: String,
+    @JvmField val layers: Array<NativeTextureLayerState>,
+    @JvmField val refineMm: Double,
+    @JvmField val budgetK: Int,
+    @JvmField val recommendedRefineMm: Double,
+    @JvmField val recommendedBudgetK: Int,
+    @JvmField val baseTriangles: Int,
+    @JvmField val facets: String,
+    @JvmField val partFacets: Array<String>,
+    @JvmField val options: NativeTextureStackOptions,
+    @JvmField val meanEdgeMm: Double,
+    @JvmField val paintedAreaMm2: Double,
+    @JvmField val hasModelUv: Boolean,
+    @JvmField val notices: Array<NativeSettingsDialog>,
+    @JvmField val colors: Boolean,
+    @JvmField val printableColors: Int,
+    @JvmField val colorFilaments: Int,
+    @JvmField val maxMixes: Int,
+    @JvmField val ownerVolume: Int,
+    @JvmField val handleHalf: Double,
+)
+
+/**
+ * Read by the native bridge; see TextureLayerEdit in orca_engine_adapter.hpp.
+ * [kind] is TextureLayerEditKind; the settings are those of a set_settings edit.
+ */
+internal class NativeTextureLayerEdit(
+    @JvmField val kind: Long,
+    @JvmField val slot: Int = -1,
+    @JvmField val otherSlot: Int = -1,
+    @JvmField val texture: String = "",
+    @JvmField val settings: NativeTextureLayerSettings? = null,
+    @JvmField val refineMm: Double = 0.0,
+    @JvmField val budgetK: Int = -1,
+    @JvmField val options: NativeTextureStackOptions? = null,
+    /** TextureViewProjection: the camera's matrices (column-major), its viewport and the frame's rectangle. */
+    @JvmField val viewMatrix: DoubleArray = DoubleArray(0),
+    @JvmField val projectionMatrix: DoubleArray = DoubleArray(0),
+    @JvmField val viewport: DoubleArray = DoubleArray(0),
+    @JvmField val frameRect: DoubleArray = DoubleArray(0),
+    @JvmField val capture: Boolean = false,
+    @JvmField val visibleOnly: Boolean = false,
+    @JvmField val frame: Boolean = false,
+    /** TextureImageAdjust: brightness, contrast, sharpness, blur, hue. */
+    @JvmField val adjust: DoubleArray = DoubleArray(0),
+    @JvmField val instance: Int = 0,
+    /** TextureUvEdit: its command (TextureUvCommand), island, selection, gesture, vertices, value, ray and anchor. */
+    @JvmField val uvCommand: Long = 0L,
+    @JvmField val uvIsland: Int = -1,
+    @JvmField val uvSelection: IntArray = IntArray(0),
+    @JvmField val uvOffsetU: Double = 0.0,
+    @JvmField val uvOffsetV: Double = 0.0,
+    @JvmField val uvRotation: Double = 0.0,
+    @JvmField val uvScale: Double = 1.0,
+    @JvmField val uvVertices: IntArray = IntArray(0),
+    @JvmField val uvVertexUvs: DoubleArray = DoubleArray(0),
+    @JvmField val uvValue: Double = 0.0,
+    @JvmField val uvRay: DoubleArray = DoubleArray(0),
+    @JvmField val uvAnchor: Int = -1,
+) {
+    /** TextureLayerEditKind in orca_engine_adapter.hpp. */
+    companion object {
+        const val ADD = 0L
+        const val REMOVE = 1L
+        const val SWAP = 2L
+        const val SET_TEXTURE = 3L
+        const val SET_SETTINGS = 4L
+        const val SET_QUALITY = 5L
+        const val SET_OPTIONS = 6L
+        const val SELECT_WHOLE_MODEL = 7L
+        const val PROJECT_VIEW = 8L
+        const val ADJUST_IMAGE = 9L
+        const val MOVE = 10L
+        const val UV = 11L
+    }
+}
+
+/** Constructed by the native bridge; see TextureDisplacementPreview in orca_engine_adapter.hpp. */
+internal class NativeTextureDisplacementPreview(
+    @JvmField val status: Long,
+    @JvmField val message: String,
+    @JvmField val cancelled: Boolean,
+    @JvmField val meshes: Array<String>,
+    @JvmField val volumes: IntArray,
+    @JvmField val triangles: Int,
+    @JvmField val image: String,
+    /** group_preview_by_color(): the colour runs' mesh files, volumes and colours. */
+    @JvmField val colorMeshes: Array<String>,
+    @JvmField val colorVolumes: IntArray,
+    @JvmField val colorValues: Array<String>,
+)
+
+/** Constructed by the native bridge; see TextureLibraryEntry in orca_engine_adapter.hpp. */
+internal class NativeTextureLibraryEntry(
+    @JvmField val name: String,
+    @JvmField val path: String,
+    @JvmField val user: Boolean,
+)
+
+/** Constructed by the native bridge: import_texture_to_library()'s entry, or its error when the entry has no path. */
+internal class NativeTextureImport(
+    @JvmField val entry: NativeTextureLibraryEntry,
+    @JvmField val error: String,
 )
 
 /**
@@ -1146,6 +1619,10 @@ internal class NativeCalibrationPrinter(
     @JvmField val gcodeFlavor: String,
     @JvmField val junctionDeviation: Boolean,
     @JvmField val shaperTypes: Array<String>,
+    @JvmField val beltPrinter: Boolean,
+    @JvmField val beltTilted: Boolean,
+    /** The belt provini towers' start and end temperatures, in pairs. */
+    @JvmField val beltTempTowers: IntArray,
 )
 
 /** Constructed by the native bridge; see CutObject in orca_engine_adapter.hpp. */
@@ -1203,6 +1680,8 @@ internal class NativeCalibration(
     @JvmField val shaperType: String,
     @JvmField val accelerations: DoubleArray,
     @JvmField val speeds: DoubleArray,
+    @JvmField val vfaLayerHeight: Double,
+    @JvmField val nozzleBasedResize: Boolean,
 )
 
 /** SceneStatus in orca_engine_adapter.hpp. */
@@ -1227,6 +1706,7 @@ internal object NativePresetChoice {
     const val PROCESS = 4L
     const val SLOT_FILAMENT = 5L
     const val EDIT_FILAMENT = 6L
+    const val EXTRUDER_DIAMETERS = 7L
 }
 
 /** PresetChangeAction in orca_engine_adapter.hpp. */
@@ -1378,6 +1858,23 @@ internal object NativeBindings {
         processProfile: String,
     ): NativePlateValidation
 
+    /**
+     * collect_imex_warnings() of the plates at [plates] among the plates whose
+     * settings follow one another ([plateSettingCounts] of each); see
+     * imex_pre_slice_warnings in orca_engine_adapter.hpp.
+     */
+    external fun imexPreSliceWarnings(
+        plate: NativePlate,
+        printerProfile: String,
+        filamentProfile: String,
+        filamentProfiles: Array<String>,
+        processProfile: String,
+        plateSettingKeys: Array<String>,
+        plateSettingValues: Array<String>,
+        plateSettingCounts: IntArray,
+        plates: IntArray,
+    ): Array<Array<String>>
+
     /** GLVolumeCollection::get_selection_support_normal_z(): the canvas's overhang highlight; NaN without presets. */
     external fun overhangNormalZ(
         printerProfile: String,
@@ -1385,6 +1882,15 @@ internal object NativeBindings {
         filamentProfiles: Array<String>,
         processProfile: String,
     ): Double
+
+    /** GLCanvas3D::CenterOfMass::model_markers() of every object; see describe_object_masses in orca_engine_adapter.hpp. */
+    external fun describeObjectMasses(
+        plate: NativePlate,
+        printerProfile: String,
+        filamentProfile: String,
+        filamentProfiles: Array<String>,
+        processProfile: String,
+    ): NativeObjectMasses
 
     /** The wipe tower of the plate, as the desktop canvas draws it. */
     external fun describeWipeTower(
@@ -1396,6 +1902,19 @@ internal object NativeBindings {
         filamentProfiles: Array<String>,
         processProfile: String,
     ): NativeWipeTower
+
+    /** ensure_belt_purge_tower(): the belt purge prisms kept in sync; see orca_engine_adapter.hpp. */
+    external fun ensureBeltPurgeTower(
+        plate: NativePlate,
+        plateSettingKeys: Array<String>,
+        plateSettingValues: Array<String>,
+        printerProfile: String,
+        filamentProfile: String,
+        filamentProfiles: Array<String>,
+        processProfile: String,
+        signatures: LongArray,
+        outputPrefix: String,
+    ): NativeBeltPurgeTowers
 
     /** The project's flushing volumes after a change of the filaments; [change] is FlushVolumesChange. */
     external fun updateFlushVolumes(
@@ -1444,6 +1963,17 @@ internal object NativeBindings {
         outputPrefix: String,
     ): NativePainting
 
+    /** shift_painted_filaments(): the colours painted from firstFilament on, one up after a physical filament went in before them. */
+    external fun shiftPaintedFilaments(
+        plateObject: NativePlate,
+        firstFilament: Int,
+        printerProfile: String,
+        filamentProfile: String,
+        filamentProfiles: Array<String>,
+        processProfile: String,
+        outputPrefix: String,
+    ): NativePainting
+
     /** GLGizmoPainterBase: opens the painting tool of a kind on an object or one of its parts. */
     external fun beginPainting(
         /** The object alone, as a plate of one. */
@@ -1455,10 +1985,11 @@ internal object NativeBindings {
         filamentProfiles: Array<String>,
         processProfile: String,
         meshPrefix: String,
-        /** PaintPlacement: the copy painted, and the assembly view with its explosion ratio. */
+        /** PaintPlacement: the copy painted, the assembly view with its explosion ratio, and the texture layer painted. */
         instance: Int,
         assemblyView: Boolean,
         explosionRatio: Double,
+        textureSlot: Int,
     ): NativePainting
 
     /** GLGizmoFuzzySkin's warning: fuzzy skin is disabled for the object, by its settings or the process preset. */
@@ -1508,6 +2039,17 @@ internal object NativeBindings {
         filamentProfiles: Array<String>,
         processProfile: String,
         placement: DoubleArray,
+        plane: DoubleArray,
+        meshPath: String,
+    ): String
+
+    /** section_view_cut(): [plane] is the normal and the offset; the mesh written, empty for none. */
+    external fun sectionViewCut(
+        plate: NativePlate,
+        printerProfile: String,
+        filamentProfile: String,
+        filamentProfiles: Array<String>,
+        processProfile: String,
         plane: DoubleArray,
         meshPath: String,
     ): String
@@ -1580,9 +2122,9 @@ internal object NativeBindings {
         stepSplit: BooleanArray,
         /** Plater::add_file() of several model files: asks whether they make one object. */
         askMulti: Boolean,
-        /** ObjColorChoice in orca_engine_adapter.hpp, for every file. */
-        objColorChosen: BooleanArray,
-        objColorFilaments: Array<IntArray>,
+        /** TextureImportChoice in orca_engine_adapter.hpp, for every file: its TextureImportAnswer and filaments. */
+        textureAnswers: LongArray,
+        textureFilaments: Array<IntArray>,
         progressListener: NativeLoadProgressListener,
     ): NativeImportedModels
 
@@ -1780,9 +2322,6 @@ internal object NativeBindings {
         filamentProfiles: Array<String>,
         processProfile: String,
         outputPrefix: String,
-        /** ObjColorChoice in orca_engine_adapter.hpp. */
-        objColorChosen: Boolean,
-        objColorFilaments: IntArray,
     ): NativeImportedModels
 
     /** load_volume(): [type] is VolumeType, the step values a StepMeshChoice. */
@@ -1810,18 +2349,93 @@ internal object NativeBindings {
 
     external fun releaseStepFile()
 
-    /** obj_color_clusters() and release_obj_colors(): ObjColorDialog's numbers of colours. */
-    external fun objColorClusters(path: String, clusterNumber: Int): Array<String>
+    /**
+     * texture_painting(): TextureImportDialog's computation for the file at
+     * [path]; [repair] is TextureMeshRepair in orca_engine_adapter.hpp. The
+     * listener is told the percentage done and its false cancels it.
+     */
+    external fun texturePainting(
+        path: String,
+        colorCount: Int,
+        smooth: Int,
+        repair: Long,
+        outputPrefix: String,
+        progressListener: NativeLoadProgressListener,
+    ): NativeTexturePainting
 
-    external fun releaseObjColors()
+    external fun cancelTexturePainting()
 
-    /** obj_color_preview(): the OBJ file painted with these filaments, for the dialog's thumbnail. */
-    external fun objColorPreview(path: String, filaments: IntArray, outputPrefix: String): NativeImportedModels
+    external fun releaseTextures()
 
-    /** add_primitive(): a shape of create_mesh() joins [plate] as an object named [name]. */
+    /** texture_displacement_state(): the layer stack of the object, a plate of one. */
+    external fun textureDisplacement(
+        plateObject: NativePlate,
+        printerProfile: String,
+        filamentProfile: String,
+        filamentProfiles: Array<String>,
+        processProfile: String,
+        outputPrefix: String,
+    ): NativeTextureDisplacementState
+
+    /** edit_texture_displacement(): the edit applied to the stack of the object, a plate of one. */
+    external fun editTextureDisplacement(
+        plateObject: NativePlate,
+        edit: NativeTextureLayerEdit,
+        printerProfile: String,
+        filamentProfile: String,
+        filamentProfiles: Array<String>,
+        processProfile: String,
+        outputPrefix: String,
+    ): NativeTextureDisplacementState
+
+    /**
+     * preview_texture_displacement() of the object, a plate of one. The
+     * listener is told the percentage done and its false cancels it.
+     */
+    external fun previewTextureDisplacement(
+        plateObject: NativePlate,
+        printerProfile: String,
+        filamentProfile: String,
+        filamentProfiles: Array<String>,
+        processProfile: String,
+        outputPrefix: String,
+        progressListener: NativeLoadProgressListener,
+        job: NativeTextureJob,
+    ): NativeTextureDisplacementPreview
+
+    /**
+     * bake_texture_displacement() of the object at [objectIndex] of [plate]. The
+     * listener is told the percentage done and its false cancels it.
+     */
+    external fun bakeTextureDisplacement(
+        plate: NativePlate,
+        objectIndex: Int,
+        printerProfile: String,
+        filamentProfile: String,
+        filamentProfiles: Array<String>,
+        processProfile: String,
+        outputPrefix: String,
+        progressListener: NativeLoadProgressListener,
+        job: NativeTextureJob,
+    ): NativeImportedModels
+
+    external fun cancelTextureDisplacement()
+
+    external fun textureLibrary(): Array<NativeTextureLibraryEntry>
+
+    external fun importTextureToLibrary(source: String, name: String): NativeTextureImport
+
+    /** remove_user_texture(): null once removed, else why not. */
+    external fun removeUserTexture(path: String): String?
+
+    /**
+     * add_primitive(): a shape of create_mesh() of [size] (primitive_size_fields()
+     * order; empty for the default size) joins [plate] as an object named [name].
+     */
     external fun addPrimitive(
         plate: NativePlate,
         shape: String,
+        size: DoubleArray,
         name: String,
         printerProfile: String,
         filamentProfile: String,
@@ -2208,7 +2822,7 @@ internal object NativeBindings {
     external fun hitBrimEars(origin: DoubleArray, direction: DoubleArray, clippingPlane: DoubleArray): DoubleArray
 
     /** generate_brim_ears(): x, y, z and the radius of every ear. */
-    external fun generateBrimEars(points: DoubleArray, maxAngle: Double, detectionRadius: Double, headDiameter: Double): DoubleArray
+    external fun generateBrimEars(points: DoubleArray, maxAngle: Double, detectionRadius: Double, headRadius: Double): DoubleArray
 
     external fun checkBrimEars(points: DoubleArray): IntArray
 
@@ -2271,10 +2885,14 @@ internal object NativeBindings {
     /** Worker::cancel() of the placing job numbered [job], which may not have started yet; returns at once. */
     external fun cancelPlacement(job: Long)
 
-    /** ObjectList::load_generic_subobject(): a shape added to the object as a part. */
+    /**
+     * ObjectList::load_generic_subobject(): a shape of [size] (primitive_size_fields()
+     * order; empty for the default size) added to the object as a part.
+     */
     external fun addObjectPart(
         plateObject: NativePlate,
         shape: String,
+        size: DoubleArray,
         type: Long,
         printerProfile: String,
         filamentProfile: String,
@@ -2310,13 +2928,25 @@ internal object NativeBindings {
 
     external fun describePresets(): NativePresetState
 
-    /** [choice]: NativePresetChoice; [answers]: NativePresetChangeAction of every question answered so far. */
-    external fun selectPreset(choice: Long, value: String, answers: LongArray): NativePresetState
+    /**
+     * [choice]: NativePresetChoice; [answers]: NativePresetChangeAction of every question answered so far.
+     * The changes left unticked in the dialog: [unselectedIds], each of the answer [unselectedAnswers] holds for it.
+     */
+    external fun selectPreset(
+        choice: Long,
+        value: String,
+        answers: LongArray,
+        unselectedAnswers: LongArray,
+        unselectedIds: Array<String>,
+    ): NativePresetState
 
     /** dirty_presets(), discard_preset_changes() and reset_project_presets(). */
     external fun dirtyPresets(): NativeDirtyPresets
 
     external fun discardPresetChanges(): NativePresetState
+
+    /** filament_color_codes() of the filament at [index]. */
+    external fun filamentColorCodes(index: Long): NativeFilamentColorCodes
 
     /** profile_update_request(): enabled ("1" or empty), the vendor and the address its check asks. */
     external fun profileUpdateRequest(startup: Boolean): Array<String>
@@ -2336,19 +2966,41 @@ internal object NativeBindings {
     /** select_bed_type(): the project's plate type, one of curr_bed_type's values. */
     external fun selectBedType(value: String): NativePresetState
 
-    external fun resetProjectPresets(): NativePresetState
+    /** select_nozzle_volume_type(): the extruder, -1 for a single one, takes the NozzleVolumeType. */
+    external fun selectNozzleVolumeType(extruder: Int, volumeType: Int): NativePresetState
+
+    /** set_extruder_ams_count(): the AMS of four slots and of one slot on the extruder. */
+    external fun setExtruderAmsCount(extruder: Int, ams4: Int, ams1: Int): NativePresetState
+
+    /** reset_project_presets(): with [keep], the changes [unselectedIds] each of the PresetKind [unselectedKinds] holds for it stay behind. */
+    external fun resetProjectPresets(keep: Boolean, unselectedKinds: LongArray, unselectedIds: Array<String>): NativePresetState
 
     /** update_saved_presets() */
     external fun updateSavedPresets()
 
     /** Sidebar::add_custom_filament() with the colour ("#RRGGBB", or empty for the palette's), delete_filament() and the combo box of a slot. */
-    external fun addFilament(color: String): NativePresetState
+    external fun addFilament(color: String, preset: String): NativePresetState
 
     external fun removeFilament(index: Long): NativePresetState
 
     external fun selectFilament(index: Long, name: String, action: Long): NativePresetState
 
-    external fun setFilamentColor(index: Long, color: String): NativePresetState
+    external fun setFilamentColor(index: Long, colors: Array<String>, gradient: Boolean): NativePresetState
+
+    /** add_mixed_filament() */
+    external fun addMixedFilament(mix: NativeMixedFilament): NativePresetState
+
+    /** edit_mixed_filament() */
+    external fun editMixedFilament(slot: Int, mix: NativeMixedFilament): NativePresetState
+
+    /** preview_mixed_filament() */
+    external fun previewMixedFilament(mix: NativeMixedFilament): NativeMixedFilamentPreview
+
+    /** decompose_color(): ColorDecomposeDialog of the filament at slot, or of target with slot -1. */
+    external fun decomposeColor(slot: Long, target: String, preferredType: String): NativeColorDecomposition
+
+    /** standard_recipes(): lookup_standard_recipe() of each colour for PLA Basic. */
+    external fun standardRecipes(colors: Array<String>, mode: Long): Array<NativeStandardRecipe>
 
     /** finish_filament_edit(): ParamsDialog closing, Sidebar::finish_param_edit(). */
     external fun finishFilamentEdit()
@@ -2371,7 +3023,13 @@ internal object NativeBindings {
     /** For the printer model ids [models]. */
     external fun describeSetupFilaments(models: Array<String>): NativeSetupFilaments
 
-    external fun applySetup(models: Array<String>, filaments: Array<String>, keepChanges: Boolean): NativePresetState
+    external fun applySetup(
+        models: Array<String>,
+        filaments: Array<String>,
+        keepChanges: Boolean,
+        unselectedKinds: LongArray,
+        unselectedIds: Array<String>,
+    ): NativePresetState
 
     external fun setupChangesInstallation(models: Array<String>, filaments: Array<String>): Boolean
 
@@ -2564,6 +3222,17 @@ internal object NativeBindings {
         answers: BooleanArray,
     ): NativePresetSettings
 
+    /** IMEXModesCtrl::on_change: the printer's IDEX/IQEX mode table, one entry of each per row. */
+    external fun setImexModes(
+        kind: Long,
+        page: String,
+        names: Array<String>,
+        tools: Array<String>,
+        gcodes: Array<String>,
+        answerIds: Array<String>,
+        answers: BooleanArray,
+    ): NativePresetSettings
+
     /** BedShapeDialog: the shape of the printable area of the edited printer. */
     external fun describeBedShape(): NativeBedShape
 
@@ -2623,7 +3292,21 @@ internal object NativeBindings {
 
     external fun checkPresetName(kind: Long, name: String): NativePresetNameValidation
 
-    external fun savePreset(kind: Long, name: String, detach: Boolean, saveToProject: Boolean): NativePresetSettings
+    /** [unselected]: the changes UnsavedChangesDialog's Save left unticked, reverted first. */
+    external fun savePreset(kind: Long, name: String, detach: Boolean, saveToProject: Boolean, unselected: Array<String>): NativePresetSettings
+
+    /** extruder_sync(): what the copy button's dialog offers on [page]. */
+    external fun extruderSync(kind: Long, page: String): NativeExtruderSync
+
+    /** sync_extruders(): the dialog's Yes, with the ticked boxes as [keys] and [indexes] side by side. */
+    external fun syncExtruders(
+        kind: Long,
+        page: String,
+        keys: Array<String>,
+        indexes: IntArray,
+        answerIds: Array<String>,
+        answers: BooleanArray,
+    ): NativePresetSettings
 
     /** filament_temperature_warning(): the preset and the message, or nothing. */
     external fun filamentTemperatureWarning(): Array<String>

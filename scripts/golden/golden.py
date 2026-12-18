@@ -39,13 +39,23 @@ CONFIG_VALUE_DIFFERENCES = {
                           'app configuration',
     'curr_bed_type': "the desktop app's sidebar gives the project the printer's plate type "
                      '(Sidebar::update_all_preset_comboboxes), the command line keeps the default Cool Plate',
+    'machine_max_junction_deviation': 'PresetBundle pads the machine limits of every extruder variant to a '
+                                      'normal and a silent value (pad_printer_variant_vectors); the command '
+                                      'line keeps the single default',
 }
-DESKTOP_ONLY_KEYS = {'compatible_printers_condition', 'different_settings_to_system', 'inherits_group'}
+# filament_retract_length_nc: PresetBundle loads a filament override the profile
+# leaves out as nil (override off), which the config block skips; the command
+# line gives it the default.
+DESKTOP_ONLY_KEYS = {'compatible_printers_condition', 'different_settings_to_system', 'filament_retract_length_nc',
+                     'inherits_group'}
+# Keys of PresetBundle::full_config() that are not members of the static print
+# config, which is what the command line writes.
 ANDROID_ONLY_KEYS = {
     'bbl_use_printhost', 'default_bed_type', 'default_nozzle_volume_type', 'extruder_variant_list',
-    'filament_colour_type', 'filament_multi_colour', 'flashforge_serial_number', 'ironing_expansion',
-    'pellet_flow_coefficient', 'pellet_modded_printer', 'printhost_authorization_type',
-    'printhost_ssl_ignore_revoke', 'upward_compatible_machine',
+    'filament_colour_type', 'filament_multi_colour', 'filament_plugin_config_overrides', 'flashforge_serial_number',
+    'group_algo_with_time', 'ironing_expansion', 'pellet_flow_coefficient', 'pellet_modded_printer', 'plugins',
+    'printer_plugin_config_overrides', 'printhost_authorization_type', 'printhost_ssl_ignore_revoke',
+    'upward_compatible_machine',
 }
 
 FLOAT32 = struct.Struct('<f')
@@ -182,12 +192,15 @@ def parse_gcode(path):
                 config[match.group(1)] = match.group(2)
             continue
         if raw.startswith(';LAYER_CHANGE'):
-            layer = {'lines': [], 'segments': Counter(), 'types': set(), 'extrusion': 0.0}
+            layer = {'lines': [], 'segments': Counter(), 'types': set(), 'heights': set(), 'extrusion': 0.0}
             layers.append(layer)
         elif raw.startswith(';Z:'):
             layer['z'] = raw[3:]
         elif raw.startswith(';HEIGHT:'):
-            layer['height'] = raw[8:]
+            # The first is the layer's own; a bridge adds its own, in an order
+            # the platform's math can change.
+            layer.setdefault('height', raw[8:])
+            layer['heights'].add(raw[8:])
         elif raw.startswith(';TYPE:'):
             layer['types'].add(raw[6:])
         elif raw.startswith('; filament used [mm] = '):
@@ -236,7 +249,7 @@ def compare_pair(android, desktop):
     identical = reordered = different = 0
     worst = (0.0, None)
     for index, (a, d) in enumerate(zip(la, ld)):
-        if (a.get('z'), a.get('height')) != (d.get('z'), d.get('height')):
+        if (a.get('z'), a.get('height'), a['heights']) != (d.get('z'), d.get('height'), d['heights']):
             failures.append(f'layer {index}: Z {a.get("z")}/{a.get("height")} vs {d.get("z")}/{d.get("height")}')
         if a['types'] != d['types']:
             failures.append(f'layer {index}: path types {sorted(a["types"] ^ d["types"])} on one side only')

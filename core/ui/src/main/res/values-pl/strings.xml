@@ -81,4 +81,7 @@
     <string name="plate_locked">Płyta zablokowana</string>
     <string name="post_process_skipped">Skrypty post-processingu z ustawień procesu nie zostały uruchomione: Android nie może ich uruchomić.</string>
     <string name="notification_minimize">Minimalizuj</string>
+    <string name="obj_folder_title">Pliki materiałów i tekstur</string>
+    <string name="obj_folder_message">%1$s korzysta z plików leżących obok: %2$s. Android udostępnił aplikacji tylko wybrany plik. Wybierz folder, w którym się znajduje, aby wczytać także je.</string>
+    <string name="obj_folder_choose">Wybierz folder</string>
 </resources>

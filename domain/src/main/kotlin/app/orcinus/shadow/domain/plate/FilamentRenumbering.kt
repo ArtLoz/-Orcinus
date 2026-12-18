@@ -4,8 +4,11 @@ import app.orcinus.shadow.core.model.LayerGcode
 import app.orcinus.shadow.core.model.LayerGcodeType
 import app.orcinus.shadow.core.model.ModelSettings
 import app.orcinus.shadow.core.model.PaintingOutcome
+import app.orcinus.shadow.core.model.PlacedModel
 import app.orcinus.shadow.core.model.PlateObject
 import app.orcinus.shadow.core.model.PlateState
+import app.orcinus.shadow.core.model.ScenePath
+import app.orcinus.shadow.core.model.SlicingProfileSelection
 import app.orcinus.shadow.core.model.mesh
 import app.orcinus.shadow.core.model.withFilamentDeletedFromSequences
 import app.orcinus.shadow.core.model.withLayerRanges
@@ -41,6 +44,17 @@ class PlateFilamentRenumbering(
         renumberPainting(count, deleted = filament + 1, replace = replace + 1)
     }
 
+    /**
+     * Sidebar::add_custom_filament() with mixed filaments: a physical filament
+     * went in at [insertPos] (from 0), before them, so the objects, their parts
+     * and the painting on the filaments from it on move up one.
+     */
+    suspend fun inserted(insertPos: Int) {
+        val threshold = insertPos + 1
+        repository.update { it.withFilamentInserted(threshold) }
+        repaint { target, profiles, prefix -> inspector.shiftPaintedFilaments(target, threshold, profiles, prefix) }
+    }
+
     /** on_filament_count_change() of [count] filaments, from [before]. */
     suspend fun countChanged(count: Int, before: Int?) {
         repository.update { it.withFilamentCount(count) }
@@ -48,13 +62,18 @@ class PlateFilamentRenumbering(
         if (before != null && count < before) renumberPainting(count, deleted = 0, replace = 0)
     }
 
-    private suspend fun renumberPainting(count: Int, deleted: Int, replace: Int) {
+    private suspend fun renumberPainting(count: Int, deleted: Int, replace: Int) = repaint { target, profiles, prefix ->
+        inspector.renumberPaintedFilaments(target, count, deleted, replace, profiles, prefix)
+    }
+
+    /** Runs [change] on the painting of every painted object, and keeps what it gives the object. */
+    private suspend fun repaint(change: suspend (PlacedModel, SlicingProfileSelection, ScenePath) -> PaintingOutcome) {
         val state = repository.state.value
         val profiles = state.profiles ?: return
         for (target in state.objects) {
             val paintings = target.paintings()
             if (paintings.all { it.isEmpty }) continue
-            val outcome = inspector.renumberPaintedFilaments(target.placed(), count, deleted, replace, profiles, sceneFiles.newPaintedMeshes())
+            val outcome = change(target.placed(), profiles, sceneFiles.newPaintedMeshes())
             val surface = (outcome as? PaintingOutcome.Success)?.surface ?: continue
             repository.update { current ->
                 val now = current.objects.firstOrNull { it.mesh == target.mesh }
@@ -72,6 +91,24 @@ class PlateFilamentRenumbering(
 
 /** The painting of the object's own mesh and of each part. */
 private fun PlateObject.paintings() = listOf(painted) + parts.map { it.painted }
+
+/**
+ * Sidebar::add_custom_filament() with mixed filaments: the objects and parts on
+ * filament [threshold] (from 1) or later move up one, as their mixed slots did.
+ */
+internal fun PlateState.withFilamentInserted(threshold: Int): PlateState {
+    fun ModelSettings.shifted(): ModelSettings = when (val extruder = int(EXTRUDER)) {
+        null -> this
+        else -> if (extruder >= threshold) with(EXTRUDER, extruder + 1) else this
+    }
+    return copy(
+        objects = objects.map { target ->
+            target.withSettings(target.settings.shifted())
+                .withVolume(target.volume.copy(settings = target.volume.settings.shifted()))
+                .withParts(target.parts.map { it.copy(settings = it.settings.shifted()) })
+        },
+    )
+}
 
 /**
  * Plater::on_filaments_delete() and PartPlateList::on_filament_deleted() of

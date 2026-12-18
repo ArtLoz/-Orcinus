@@ -22,7 +22,9 @@ import app.orcinus.shadow.core.designsystem.component.OrcaButton
 import app.orcinus.shadow.core.designsystem.component.OrcaButtonSize
 import app.orcinus.shadow.core.designsystem.component.OrcaButtonStyle
 import app.orcinus.shadow.core.designsystem.theme.OrcaTheme
+import app.orcinus.shadow.core.model.OrcaText
 import app.orcinus.shadow.core.ui.orca.orcaString
+import app.orcinus.shadow.core.ui.orca.orcaText
 import app.orcinus.shadow.render.scene.BrimEarsTouch
 
 /** What the brim ears tool's window and the 3D view do with it (GLGizmoBrimEars). */
@@ -33,9 +35,9 @@ internal class BrimEarsActions(
     val close: () -> Unit,
     /** A finger on the 3D view. */
     val touch: (BrimEarsTouch) -> Unit,
-    val setDiameter: (Double) -> Unit,
-    /** The head diameter typed in its box, which new ears take. */
-    val typeDiameter: (Double) -> Unit,
+    val setRadius: (Double) -> Unit,
+    /** The brim ear radius typed in its box, which new ears take. */
+    val typeRadius: (Double) -> Unit,
     val setMaxAngle: (Double) -> Unit,
     val setDetectionRadius: (Double) -> Unit,
     val generate: () -> Unit,
@@ -43,18 +45,16 @@ internal class BrimEarsActions(
     val removeAll: () -> Unit,
     /** The warning's "Set the brim type of this object to "painted"". */
     val setPainted: () -> Unit,
-    /** "Section view". */
-    val setSection: (Double) -> Unit,
 ) {
     companion object {
-        val NONE = BrimEarsActions({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})
+        val NONE = BrimEarsActions({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})
     }
 }
 
 /**
- * GLGizmoBrimEars::on_render_input_window(): "Head diameter", "Max angle"
+ * GLGizmoBrimEars::on_render_input_window(): "Brim ear radius", "Max angle"
  * and "Detection radius", "Create" with "Auto-generate", "Remove" with
- * "Selected" and "All", "Section view", "Done", and the warnings that the object's brim is
+ * "Selected" and "All", "Done", and the warnings that the object's brim is
  * not painted (with the link that makes it so) and of the ears that touch
  * nothing. A finger places an ear where it lets go on the copy, selects an
  * ear with a tap, drags it, and removes it with a long press (the right
@@ -67,14 +67,14 @@ internal fun BrimEarsPanel(mode: BrimEarsMode, ears: Int, actions: BrimEarsActio
     val setup = mode.setup
     PaintingPanelFrame(orcaString("Brim Ears"), orcaString("Done"), actions.close) {
         // The slider's change applies to the selected ears once let go (apply_radius_change()); the
-        // box sets the diameter alone (BBLDragFloat("##head_diameter_input", ..., 0.0f, 0.0f)).
+        // box sets the radius alone (BBLDragFloat("##brim_ear_radius_input", ..., BRIM_EAR_RADIUS_MIN, BRIM_EAR_RADIUS_MAX)).
         SliderBox(
-            label = orcaString("Head diameter"),
-            value = mode.headDiameter?.toFloat(),
-            range = HEAD_DIAMETER_MIN..HEAD_DIAMETER_MAX,
+            label = orcaString("Brim ear radius"),
+            value = mode.headRadius?.toFloat(),
+            range = BRIM_EAR_RADIUS_MIN..BRIM_EAR_RADIUS_MAX,
             enabled = setup != null,
-            onSlide = { actions.setDiameter(it.toDouble()) },
-            onType = { if (it > 0.0) actions.typeDiameter(it) },
+            onSlide = { actions.setRadius(it.toDouble()) },
+            onType = { actions.typeRadius(it.coerceIn(BRIM_EAR_RADIUS_MIN.toDouble(), BRIM_EAR_RADIUS_MAX.toDouble())) },
         )
         // BBLDragFloat("##max_angle_input", ..., 0.0f, 180.0f)
         SliderBox(
@@ -115,16 +115,6 @@ internal fun BrimEarsPanel(mode: BrimEarsMode, ears: Int, actions: BrimEarsActio
                 modifier = Modifier.padding(start = 8.dp),
             )
         }
-        // set_position_by_ratio() as the slider moves, or of the value typed in the box.
-        SliderBox(
-            label = orcaString("Section view"),
-            value = mode.sectionPosition.toFloat(),
-            range = 0f..1f,
-            format = "%.2f",
-            live = true,
-            onSlide = { actions.setSection(it.toDouble()) },
-            onType = actions.setSection,
-        )
         if (setup != null && !setup.painted) {
             Text(
                 text = orcaString("Warning: The brim type is not set to \"painted\", the brim ears will not take effect!"),
@@ -147,7 +137,8 @@ internal fun BrimEarsPanel(mode: BrimEarsMode, ears: Int, actions: BrimEarsActio
         val invalid = mode.invalid.count { it < ears }
         if (invalid > 0) {
             Text(
-                text = orcaString("Warning") + ": " + invalid + " " + orcaString("invalid brim ears"),
+                text = orcaString("Warning") + ": " +
+                    orcaText(OrcaText("%d invalid brim ear", listOf(invalid.toString()), msgidPlural = "%d invalid brim ears", count = invalid.toLong())),
                 color = colors.warning,
                 style = OrcaTheme.typography.body12,
                 modifier = Modifier.padding(top = 8.dp),
@@ -204,9 +195,9 @@ private fun SliderBox(
 
 private val SliderLabelWidth = 96.dp
 
-/** bbl_slider_float_style("##head_diameter", ..., 5, 20): the head diameter's range. */
-private const val HEAD_DIAMETER_MIN = 5f
-private const val HEAD_DIAMETER_MAX = 20f
+/** BRIM_EAR_RADIUS_MIN and BRIM_EAR_RADIUS_MAX of GLGizmoBrimEars.cpp: the brim ear radius's range. */
+private const val BRIM_EAR_RADIUS_MIN = 0.1f
+private const val BRIM_EAR_RADIUS_MAX = 100f
 
 /** ImGuiWrapper::COL_ORCA, the link's colour. */
 private val COL_ORCA_LINK = androidx.compose.ui.graphics.Color(0f, 150f / 255f, 136f / 255f)

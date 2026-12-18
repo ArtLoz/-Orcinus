@@ -128,9 +128,11 @@ private fun ShortcutRows(group: ShortcutGroup, modifier: Modifier) {
     ) {
         items(group.rows) { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
-                // _(shortcut): the keys as a whole, which a catalogue translates when it names them alone ("Del", "Esc").
+                // _(shortcut): the keys as a whole, which a catalogue translates when it names them alone ("Del", "Esc"),
+                // or as KeyChord names a key, under the "Keyboard Shortcut" context (L_CONTEXT("Space", ...)).
+                val keys = OrcaKeyboardShortcuts.label(row.keys)
                 Text(
-                    text = catalog.translate(OrcaKeyboardShortcuts.label(row.keys)),
+                    text = catalog.translate(keys).takeIf { it != keys } ?: catalog.translate(keys, KEY_CONTEXT),
                     color = colors.text,
                     style = OrcaTheme.typography.body13.copy(fontWeight = FontWeight.Bold),
                     modifier = Modifier.width(KeysWidth),
@@ -150,6 +152,9 @@ private fun ShortcutRows(group: ShortcutGroup, modifier: Modifier) {
 private val DialogWidth = 760.dp
 private val DialogHeight = 600.dp
 private val DialogMargin = 24.dp
+
+/** KeyChord's context of the names of keys. */
+private const val KEY_CONTEXT = "Keyboard Shortcut"
 
 /** Below this the pages' buttons stand above the page, as chips. */
 private val SideBySideWidth = 560.dp

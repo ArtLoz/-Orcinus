@@ -6,6 +6,7 @@ import app.orcinus.shadow.core.model.Axis
 import app.orcinus.shadow.core.model.BedLogo
 import app.orcinus.shadow.core.model.BedLogoKind
 import app.orcinus.shadow.core.model.BedTypeChoice
+import app.orcinus.shadow.core.model.BeltPurgeTowerOutcome
 import app.orcinus.shadow.core.model.BoundingSphere
 import app.orcinus.shadow.core.model.BrimEarsOutcome
 import app.orcinus.shadow.core.model.BrimEarsSetup
@@ -17,52 +18,23 @@ import app.orcinus.shadow.core.model.CalibrationMode
 import app.orcinus.shadow.core.model.CalibrationParams
 import app.orcinus.shadow.core.model.CalibrationPrinter
 import app.orcinus.shadow.core.model.CalibrationPrinterOutcome
-import app.orcinus.shadow.core.model.EmbossData
-import app.orcinus.shadow.core.model.EmbossKind
-import app.orcinus.shadow.core.model.EmbossPlacement
-import app.orcinus.shadow.core.model.EmbossVolume
-import app.orcinus.shadow.core.model.EmbossVolumeOutcome
-import app.orcinus.shadow.core.model.FontFace
-import app.orcinus.shadow.core.model.LayerEditing
-import app.orcinus.shadow.core.model.LayerEditingOutcome
-import app.orcinus.shadow.core.model.MeasureAngle
-import app.orcinus.shadow.core.model.MeasureAssembly
-import app.orcinus.shadow.core.model.MeasureDistance
-import app.orcinus.shadow.core.model.MeasureFeature
-import app.orcinus.shadow.core.model.MeasureFeatureType
-import app.orcinus.shadow.core.model.MeasureHover
-import app.orcinus.shadow.core.model.MeasureHoverOutcome
-import app.orcinus.shadow.core.model.MeasureOutcome
-import app.orcinus.shadow.core.model.MeasurePlaneMesh
-import app.orcinus.shadow.core.model.MeasureRay
-import app.orcinus.shadow.core.model.MeasureResult
-import app.orcinus.shadow.core.model.MeasureEdit
-import app.orcinus.shadow.core.model.MeasureEditOutcome
-import app.orcinus.shadow.core.model.MeasureSelection
-import app.orcinus.shadow.core.model.MeasuredVolume
-import app.orcinus.shadow.core.model.Measurement
-import app.orcinus.shadow.core.model.MeshErrors
-import app.orcinus.shadow.core.model.ModelSettings
-import app.orcinus.shadow.core.model.ObjColorChoice
-import app.orcinus.shadow.core.model.ObjColorQuestion
-import app.orcinus.shadow.core.model.PlateCircle
-import app.orcinus.shadow.core.model.PlateNotice
-import app.orcinus.shadow.core.model.PlateNoticeKind
-import app.orcinus.shadow.core.model.PrintedObject
-import app.orcinus.shadow.core.model.SliceNotice
-import app.orcinus.shadow.core.model.SliceNoticeLevel
-import app.orcinus.shadow.core.model.SliceOutputNaming
-import app.orcinus.shadow.core.model.StoredTextStyles
-import app.orcinus.shadow.core.model.SvgPreview
-import app.orcinus.shadow.core.model.SvgPreviewOutcome
-import app.orcinus.shadow.core.model.SvgWarning
-import app.orcinus.shadow.core.model.TextHorizontalAlign
-import app.orcinus.shadow.core.model.TextStyle
-import app.orcinus.shadow.core.model.TextStylesOutcome
-import app.orcinus.shadow.core.model.TextVerticalAlign
-import app.orcinus.shadow.core.model.Vector3
+import app.orcinus.shadow.core.model.ColorDecomposeMode
+import app.orcinus.shadow.core.model.ColorDecomposeResult
+import app.orcinus.shadow.core.model.ColorDecomposition
 import app.orcinus.shadow.core.model.ColorRgba
 import app.orcinus.shadow.core.model.CopyClearance
+import app.orcinus.shadow.core.model.CopyIndex
+import app.orcinus.shadow.core.model.DecomposeBaseColor
+import app.orcinus.shadow.core.model.DecomposeComponent
+import app.orcinus.shadow.core.model.DecomposeMissingComponent
+import app.orcinus.shadow.core.model.ExclusionVolume
+import app.orcinus.shadow.core.model.PaintRay
+import app.orcinus.shadow.core.model.StandardRecipe
+import app.orcinus.shadow.core.model.colorsOf
+import app.orcinus.shadow.core.model.cornerCounts
+import app.orcinus.shadow.core.model.corners
+import app.orcinus.shadow.core.model.exclusionVolumesOf
+import app.orcinus.shadow.core.model.toComponents
 import app.orcinus.shadow.core.model.CutGroove
 import app.orcinus.shadow.core.model.CutId
 import app.orcinus.shadow.core.model.CutInfo
@@ -74,6 +46,15 @@ import app.orcinus.shadow.core.model.CutPlaneOutcome
 import app.orcinus.shadow.core.model.CutPreviewPart
 import app.orcinus.shadow.core.model.DirtyPreset
 import app.orcinus.shadow.core.model.DirtyPresetsOutcome
+import app.orcinus.shadow.core.model.FilamentColorCode
+import app.orcinus.shadow.core.model.FilamentColorCodes
+import app.orcinus.shadow.core.model.FilamentColorCodesOutcome
+import app.orcinus.shadow.core.model.FilamentColorType
+import app.orcinus.shadow.core.model.EmbossData
+import app.orcinus.shadow.core.model.EmbossKind
+import app.orcinus.shadow.core.model.EmbossPlacement
+import app.orcinus.shadow.core.model.EmbossVolume
+import app.orcinus.shadow.core.model.EmbossVolumeOutcome
 import app.orcinus.shadow.core.model.EngineStatus
 import app.orcinus.shadow.core.model.EngineVersion
 import app.orcinus.shadow.core.model.FilamentUsage
@@ -82,6 +63,10 @@ import app.orcinus.shadow.core.model.FlatteningPlanesOutcome
 import app.orcinus.shadow.core.model.FlushOption
 import app.orcinus.shadow.core.model.FlushVolumes
 import app.orcinus.shadow.core.model.FlushVolumesOutcome
+import app.orcinus.shadow.core.model.FontFace
+import app.orcinus.shadow.core.model.GradientPoint
+import app.orcinus.shadow.core.model.LayerEditing
+import app.orcinus.shadow.core.model.LayerEditingOutcome
 import app.orcinus.shadow.core.model.LayerGcode
 import app.orcinus.shadow.core.model.LayerGcodeRules
 import app.orcinus.shadow.core.model.LayerGcodeType
@@ -89,13 +74,46 @@ import app.orcinus.shadow.core.model.LayerRange
 import app.orcinus.shadow.core.model.LoadedObject
 import app.orcinus.shadow.core.model.LoadedProject
 import app.orcinus.shadow.core.model.Manipulation
+import app.orcinus.shadow.core.model.MeasureAngle
+import app.orcinus.shadow.core.model.MeasureAssembly
+import app.orcinus.shadow.core.model.MeasureDistance
+import app.orcinus.shadow.core.model.MeasureEdit
+import app.orcinus.shadow.core.model.MeasureEditOutcome
+import app.orcinus.shadow.core.model.MeasureFeature
+import app.orcinus.shadow.core.model.MeasureFeatureType
+import app.orcinus.shadow.core.model.MeasureHover
+import app.orcinus.shadow.core.model.MeasureHoverOutcome
+import app.orcinus.shadow.core.model.MeasureOutcome
+import app.orcinus.shadow.core.model.MeasurePlaneMesh
+import app.orcinus.shadow.core.model.MeasureRay
+import app.orcinus.shadow.core.model.MeasureResult
+import app.orcinus.shadow.core.model.MeasureSelection
+import app.orcinus.shadow.core.model.MeasuredVolume
+import app.orcinus.shadow.core.model.Measurement
+import app.orcinus.shadow.core.model.MeshErrors
+import app.orcinus.shadow.core.model.MixedFilament
+import app.orcinus.shadow.core.model.MixedFilamentPreview
+import app.orcinus.shadow.core.model.MixedFilamentRecommendation
+import app.orcinus.shadow.core.model.MixedFilamentSlot
+import app.orcinus.shadow.core.model.ExtruderCard
+import app.orcinus.shadow.core.model.NozzleFlowType
 import app.orcinus.shadow.core.model.ModelDimensions
 import app.orcinus.shadow.core.model.ModelInspection
 import app.orcinus.shadow.core.model.ModelInspectionOutcome
 import app.orcinus.shadow.core.model.ModelLoadOutcome
 import app.orcinus.shadow.core.model.ModelPath
+import app.orcinus.shadow.core.model.ImexCarriage
+import app.orcinus.shadow.core.model.ImexGhostHead
+import app.orcinus.shadow.core.model.ImexMarkerPlan
+import app.orcinus.shadow.core.model.ImexModeChoice
+import app.orcinus.shadow.core.model.ImexModeKind
+import app.orcinus.shadow.core.model.ImexVizTheme
+import app.orcinus.shadow.core.model.ImexZone
+import app.orcinus.shadow.core.model.ImexZoneKind
+import app.orcinus.shadow.core.model.ModelSettings
 import app.orcinus.shadow.core.model.ModelSource
 import app.orcinus.shadow.core.model.ObjectCut
+import app.orcinus.shadow.core.model.ObjectMass
 import app.orcinus.shadow.core.model.ObjectPart
 import app.orcinus.shadow.core.model.ObjectVolume
 import app.orcinus.shadow.core.model.OutputPath
@@ -104,12 +122,15 @@ import app.orcinus.shadow.core.model.PaintedSurface
 import app.orcinus.shadow.core.model.PaintingOutcome
 import app.orcinus.shadow.core.model.PlacedInstance
 import app.orcinus.shadow.core.model.PlacedModel
+import app.orcinus.shadow.core.model.PlateCircle
 import app.orcinus.shadow.core.model.PlateDescription
 import app.orcinus.shadow.core.model.PlateDescriptionOutcome
 import app.orcinus.shadow.core.model.PlateGeometry
 import app.orcinus.shadow.core.model.PlateInspectionOutcome
 import app.orcinus.shadow.core.model.PlateInstance
 import app.orcinus.shadow.core.model.PlateManipulation
+import app.orcinus.shadow.core.model.PlateNotice
+import app.orcinus.shadow.core.model.PlateNoticeKind
 import app.orcinus.shadow.core.model.PlateValidation
 import app.orcinus.shadow.core.model.PlateValidationMessage
 import app.orcinus.shadow.core.model.Point2
@@ -120,6 +141,7 @@ import app.orcinus.shadow.core.model.PresetKind
 import app.orcinus.shadow.core.model.PresetListItem
 import app.orcinus.shadow.core.model.Presets
 import app.orcinus.shadow.core.model.PresetsOutcome
+import app.orcinus.shadow.core.model.PrintedObject
 import app.orcinus.shadow.core.model.ProfileId
 import app.orcinus.shadow.core.model.ProjectPlate
 import app.orcinus.shadow.core.model.ScenePath
@@ -129,15 +151,53 @@ import app.orcinus.shadow.core.model.SetupPrinterModel
 import app.orcinus.shadow.core.model.SetupPrintersOutcome
 import app.orcinus.shadow.core.model.SliceFailureCode
 import app.orcinus.shadow.core.model.SliceJobId
+import app.orcinus.shadow.core.model.SliceNotice
+import app.orcinus.shadow.core.model.SliceNoticeLevel
 import app.orcinus.shadow.core.model.SliceOutcome
+import app.orcinus.shadow.core.model.SliceOutputNaming
 import app.orcinus.shadow.core.model.SliceRequest
 import app.orcinus.shadow.core.model.SliceStatistics
 import app.orcinus.shadow.core.model.SlicingProfileSelection
+import app.orcinus.shadow.core.model.SolidMass
 import app.orcinus.shadow.core.model.StepMeshOptions
+import app.orcinus.shadow.core.model.StoredTextStyles
+import app.orcinus.shadow.core.model.SvgPreview
+import app.orcinus.shadow.core.model.SvgPreviewOutcome
+import app.orcinus.shadow.core.model.SvgWarning
+import app.orcinus.shadow.core.model.TextHorizontalAlign
+import app.orcinus.shadow.core.model.TextStyle
+import app.orcinus.shadow.core.model.TextStylesOutcome
+import app.orcinus.shadow.core.model.TextVerticalAlign
+import app.orcinus.shadow.core.model.TextureFilamentEntry
+import app.orcinus.shadow.core.model.TextureFilamentKind
+import app.orcinus.shadow.core.model.TextureImportAnswer
+import app.orcinus.shadow.core.model.TextureImportChoice
+import app.orcinus.shadow.core.model.TextureImportQuestion
+import app.orcinus.shadow.core.model.TextureAnchor
+import app.orcinus.shadow.core.model.TextureBlend
+import app.orcinus.shadow.core.model.TextureDisplacementOutcome
+import app.orcinus.shadow.core.model.TextureDisplacementPreviewOutcome
+import app.orcinus.shadow.core.model.TextureDisplacementState
+import app.orcinus.shadow.core.model.TextureCamera
+import app.orcinus.shadow.core.model.TextureImageAdjust
+import app.orcinus.shadow.core.model.TextureImportOutcome
+import app.orcinus.shadow.core.model.TextureJob
+import app.orcinus.shadow.core.model.TextureLayerEdit
+import app.orcinus.shadow.core.model.TextureLayerSettings
+import app.orcinus.shadow.core.model.TextureLayerState
+import app.orcinus.shadow.core.model.TextureLibraryEntry
+import app.orcinus.shadow.core.model.TexturePaintingOutcome
+import app.orcinus.shadow.core.model.TexturePreviewColor
+import app.orcinus.shadow.core.model.TextureProjection
+import app.orcinus.shadow.core.model.TextureStackOptions
+import app.orcinus.shadow.core.model.TextureTileMethod
+import app.orcinus.shadow.core.model.TextureUvCommand
+import app.orcinus.shadow.core.model.TextureViewKind
 import app.orcinus.shadow.core.model.ThumbnailImage
 import app.orcinus.shadow.core.model.ThumbnailSize
 import app.orcinus.shadow.core.model.ThumbnailSizesOutcome
 import app.orcinus.shadow.core.model.Transform3
+import app.orcinus.shadow.core.model.Vector3
 import app.orcinus.shadow.core.model.VolumeDescription
 import app.orcinus.shadow.core.model.VolumeDescriptionOutcome
 import app.orcinus.shadow.core.model.VolumeOrigin
@@ -205,6 +265,8 @@ internal fun CalibrationParams.toParcel() = CalibrationParcel().also {
     it.shaperType = shaperType
     it.accelerations = accelerations.toDoubleArray()
     it.speeds = speeds.toDoubleArray()
+    it.vfaLayerHeight = vfaLayerHeight
+    it.nozzleBasedResize = nozzleBasedResize
 }
 
 internal fun CalibrationParcel.toCalibrationParams() = CalibrationParams(
@@ -222,6 +284,8 @@ internal fun CalibrationParcel.toCalibrationParams() = CalibrationParams(
     accelerations = accelerations?.toList().orEmpty(),
     speeds = speeds?.toList().orEmpty(),
     extruderId = extruderId,
+    vfaLayerHeight = vfaLayerHeight,
+    nozzleBasedResize = nozzleBasedResize,
 )
 
 /** The layer codes of a parcel's parallel arrays; none without heights. */
@@ -384,6 +448,7 @@ private fun DoubleArray?.toOriginTranslation(): Vector3 =
 
 private fun ObjectPart.toParcel() = ObjectPartParcel().also {
     it.shape = shape
+    it.shapeSize = shapeSize.toDoubleArray()
     it.type = type.name
     it.meshPath = mesh.value
     it.placement = placement.columns.toDoubleArray()
@@ -404,6 +469,7 @@ private fun ObjectPart.toParcel() = ObjectPartParcel().also {
 
 private fun ObjectPartParcel.toObjectPart() = ObjectPart(
     shape = shape,
+    shapeSize = shapeSize?.toList().orEmpty(),
     type = VolumeType.valueOf(type),
     mesh = ScenePath(meshPath),
     placement = Transform3(placement.toList()),
@@ -467,17 +533,486 @@ internal fun DoubleArray.toStepMeshes(): Map<Int, StepMeshOptions> = (0 until si
     .filter { this[it * 4] != 0.0 }
     .associateWith { copyOfRange(it * 4 + 1, it * 4 + 4).toStepMeshOptions() }
 
-/** ObjColorDialog's answers for [count] files as the service passes them: a count each (-1 for none), then the filaments in turn. */
-internal fun Map<Int, ObjColorChoice>.toCounts(count: Int) = IntArray(count) { this[it]?.clusterFilaments?.size ?: -1 }
+/**
+ * TextureImportDialog's answers for [count] files as the service passes them:
+ * the answer's name each ("" for none), the number of its filaments, then the
+ * filaments in turn.
+ */
+internal fun Map<Int, TextureImportChoice>.toAnswers(count: Int) = Array(count) { this[it]?.answer?.name.orEmpty() }
 
-internal fun Map<Int, ObjColorChoice>.toFilaments(count: Int) = (0 until count).flatMap { this[it]?.clusterFilaments.orEmpty() }.toIntArray()
+internal fun Map<Int, TextureImportChoice>.toCounts(count: Int) = IntArray(count) { this[it]?.clusterFilaments?.size ?: 0 }
 
-internal fun objColorChoices(counts: IntArray, filaments: IntArray): Map<Int, ObjColorChoice> {
+internal fun Map<Int, TextureImportChoice>.toFilaments(count: Int) = (0 until count).flatMap { this[it]?.clusterFilaments.orEmpty() }.toIntArray()
+
+internal fun textureChoices(answers: Array<String>, counts: IntArray, filaments: IntArray): Map<Int, TextureImportChoice> {
     var next = 0
-    return counts.withIndex().filter { it.value >= 0 }.associate { (file, count) ->
-        file to ObjColorChoice(filaments.copyOfRange(next, next + count).toList()).also { next += count }
+    val choices = mutableMapOf<Int, TextureImportChoice>()
+    answers.forEachIndexed { file, answer ->
+        val count = counts.getOrElse(file) { 0 }
+        val chosen = filaments.copyOfRange(next, next + count).toList()
+        next += count
+        if (answer.isNotEmpty()) choices[file] = TextureImportChoice(TextureImportAnswer.valueOf(answer), chosen)
+    }
+    return choices
+}
+
+internal fun TextureImportQuestion.toParcel() = TextureImportQuestionParcel().also {
+    it.filaments = filaments.map { entry ->
+        TextureFilamentParcel().also { parcel ->
+            parcel.kind = entry.kind.name
+            parcel.projectIndex = entry.projectIndex
+            parcel.color = entry.color
+            parcel.name = entry.name
+            parcel.type = entry.type
+            parcel.presetName = entry.presetName
+            parcel.mixedComponents = entry.mixedComponents.toIntArray()
+            parcel.mixedRatios = entry.mixedRatios.toIntArray()
+        }
+    }.toTypedArray()
+    it.defaultPreset = defaultPreset
+    it.originalMesh = originalMesh?.value
+    it.originalColors = originalColors?.value
+    it.originalTexture = originalTexture?.value
+}
+
+internal fun TextureImportQuestionParcel.toQuestion() = TextureImportQuestion(
+    filaments = filaments.orEmpty().map { parcel ->
+        TextureFilamentEntry(
+            kind = TextureFilamentKind.valueOf(parcel.kind),
+            projectIndex = parcel.projectIndex,
+            color = parcel.color.orEmpty(),
+            name = parcel.name.orEmpty(),
+            type = parcel.type.orEmpty(),
+            presetName = parcel.presetName.orEmpty(),
+            mixedComponents = parcel.mixedComponents?.toList().orEmpty(),
+            mixedRatios = parcel.mixedRatios?.toList().orEmpty(),
+        )
+    },
+    defaultPreset = defaultPreset.orEmpty(),
+    originalMesh = originalMesh?.let(::ScenePath),
+    originalColors = originalColors?.let(::ScenePath),
+    originalTexture = originalTexture?.let(::ScenePath),
+)
+
+internal fun TexturePaintingOutcome.toParcel() = TexturePaintingParcel().also {
+    when (this) {
+        is TexturePaintingOutcome.Painted -> {
+            it.outcome = "PAINTED"
+            it.clusterColors = clusterColors.toTypedArray()
+            it.mesh = mesh.value
+            it.colors = colors.value
+        }
+        TexturePaintingOutcome.RepairRequired -> it.outcome = "REPAIR_REQUIRED"
+        TexturePaintingOutcome.Cancelled -> it.outcome = "CANCELLED"
+        TexturePaintingOutcome.Failed -> it.outcome = "FAILED"
     }
 }
+
+internal fun TexturePaintingParcel.toOutcome(): TexturePaintingOutcome = when (outcome) {
+    "PAINTED" -> TexturePaintingOutcome.Painted(clusterColors.orEmpty().toList(), ScenePath(mesh.orEmpty()), ScenePath(colors.orEmpty()))
+    "REPAIR_REQUIRED" -> TexturePaintingOutcome.RepairRequired
+    "CANCELLED" -> TexturePaintingOutcome.Cancelled
+    else -> TexturePaintingOutcome.Failed
+}
+
+internal fun TextureLayerSettings.toParcel() = TextureLayerSettingsParcel().also {
+    it.slot = slot
+    it.name = name
+    it.depth = depth
+    it.tileSize = tileSize
+    it.rotation = rotation
+    it.midlevel = midlevel
+    it.smoothing = smoothing
+    it.edgeFade = edgeFade
+    it.edgeFadeAmount = edgeFadeAmount
+    it.invert = invert
+    it.tile = tile
+    it.tileMethod = tileMethod.name
+    it.projection = projection.name
+    it.blend = blend.name
+    it.viewProjective = viewProjective
+    it.color = color
+    it.offsetU = offsetU
+    it.offsetV = offsetV
+}
+
+internal fun TextureLayerSettingsParcel.toSettings() = TextureLayerSettings(
+    slot = slot,
+    name = name.orEmpty(),
+    depth = depth,
+    tileSize = tileSize,
+    rotation = rotation,
+    midlevel = midlevel,
+    smoothing = smoothing,
+    edgeFade = edgeFade,
+    edgeFadeAmount = edgeFadeAmount,
+    invert = invert,
+    tile = tile,
+    tileMethod = TextureTileMethod.valueOf(tileMethod),
+    projection = TextureProjection.valueOf(projection),
+    blend = TextureBlend.valueOf(blend),
+    viewProjective = viewProjective,
+    color = color,
+    offsetU = offsetU,
+    offsetV = offsetV,
+)
+
+internal fun TextureStackOptions.toParcel() = TextureStackOptionsParcel().also {
+    it.displaceBorder = displaceBorder
+    it.smoothEnabled = smoothEnabled
+    it.smoothStrength = smoothStrength
+    it.smoothIterations = smoothIterations
+    it.smoothSkipBorder = smoothSkipBorder
+    it.pipelineV2 = pipelineV2
+    it.panelMode = panelMode
+    it.activeSlot = activeSlot
+    it.colorMix = colorMix
+    it.colorMixCount = colorMixCount
+    it.colorDespeckle = colorDespeckle
+}
+
+internal fun TextureStackOptionsParcel.toOptions() = TextureStackOptions(
+    displaceBorder = displaceBorder,
+    smoothEnabled = smoothEnabled,
+    smoothStrength = smoothStrength,
+    smoothIterations = smoothIterations,
+    smoothSkipBorder = smoothSkipBorder,
+    pipelineV2 = pipelineV2,
+    panelMode = panelMode,
+    activeSlot = activeSlot,
+    colorMix = colorMix,
+    colorMixCount = colorMixCount,
+    colorDespeckle = colorDespeckle,
+)
+
+/** TextureImageAdjust as its five values: brightness, contrast, sharpness, blur, hue. */
+internal fun TextureImageAdjust.toValues() = doubleArrayOf(brightness, contrast, sharpness, blur, hue)
+
+internal fun DoubleArray?.toTextureImageAdjust(): TextureImageAdjust {
+    val values = this ?: DoubleArray(0)
+    return TextureImageAdjust(values.getOrElse(0) { 0.0 }, values.getOrElse(1) { 0.0 }, values.getOrElse(2) { 0.0 }, values.getOrElse(3) { 0.0 }, values.getOrElse(4) { 0.0 })
+}
+
+internal fun TextureJob.toParcel() = TextureJobParcel().also {
+    when (this) {
+        is TextureJob.Bake -> {
+            it.kind = "BAKE"
+            it.adjustSlot = adjustSlot
+            it.adjust = adjust.toValues()
+            it.layer = layer?.toParcel()
+            it.options = options?.toParcel()
+            it.hasQuality = refineMm != null || budgetK != null
+            it.refineMm = refineMm ?: 0.0
+            it.budgetK = budgetK ?: -1
+        }
+        is TextureJob.Remesh -> {
+            it.kind = "REMESH"
+            it.remeshEdgeMm = edgeMm
+            it.remeshSharpDeg = sharpDeg
+        }
+        is TextureJob.Subdivide -> {
+            it.kind = "SUBDIVIDE"
+            it.subdivideCount = count
+        }
+        is TextureJob.SubdivideAdaptive -> {
+            it.kind = "SUBDIVIDE_ADAPTIVE"
+            it.subdivTargetMm = targetMm
+            it.subdivDetailMm = detailMm
+            it.subdivMinEdgeMm = minEdgeMm
+            it.subdivBorderMm = borderMm
+            it.subdivFeature = feature
+            it.subdivBudgetK = budgetK
+            it.subdivColorMm = colorMm
+        }
+        TextureJob.Smooth -> it.kind = "SMOOTH"
+        is TextureJob.AdjustImage -> {
+            it.kind = "ADJUST_IMAGE"
+            it.adjustSlot = slot
+            it.adjust = adjust.toValues()
+        }
+        is TextureJob.View -> {
+            it.kind = kind.name
+            it.slot = slot
+            it.layer = layer?.toParcel()
+        }
+        is TextureJob.UvEditor -> {
+            it.kind = "UV_EDITOR"
+            it.slot = slot
+            it.uvPane = pane
+            it.uvGeneration = generation
+            it.uvRay = pick?.toValues()
+            it.uvInstance = instance
+            it.uvAnchor = anchor
+        }
+    }
+}
+
+/** A ray as its origin, then its direction. */
+private fun PaintRay.toValues() = doubleArrayOf(origin.x, origin.y, origin.z, direction.x, direction.y, direction.z)
+
+private fun DoubleArray?.toRay(): PaintRay? =
+    this?.takeIf { it.size >= 6 }?.let { PaintRay(Vector3(it[0], it[1], it[2]), Vector3(it[3], it[4], it[5])) }
+
+internal fun TextureJobParcel.toJob(): TextureJob = when (kind) {
+    "REMESH" -> TextureJob.Remesh(remeshEdgeMm, remeshSharpDeg)
+    "SUBDIVIDE" -> TextureJob.Subdivide(subdivideCount)
+    "SUBDIVIDE_ADAPTIVE" -> TextureJob.SubdivideAdaptive(subdivTargetMm, subdivDetailMm, subdivMinEdgeMm, subdivBorderMm, subdivFeature, subdivBudgetK, subdivColorMm)
+    "SMOOTH" -> TextureJob.Smooth
+    "ADJUST_IMAGE" -> TextureJob.AdjustImage(adjustSlot, adjust.toTextureImageAdjust())
+    "FAST", "CHECKER", "DISTORTION" -> TextureJob.View(TextureViewKind.valueOf(kind), slot, layer?.toSettings())
+    "UV_EDITOR" -> TextureJob.UvEditor(slot, uvPane, uvGeneration, uvRay.toRay(), uvInstance, uvAnchor)
+    else -> TextureJob.Bake(
+        adjustSlot,
+        adjust.toTextureImageAdjust(),
+        layer?.toSettings(),
+        options?.toOptions(),
+        refineMm.takeIf { hasQuality },
+        budgetK.takeIf { hasQuality },
+    )
+}
+
+internal fun TextureDisplacementOutcome.toParcel() = TextureDisplacementStateParcel().also {
+    when (this) {
+        is TextureDisplacementOutcome.Failure -> it.error = message
+        is TextureDisplacementOutcome.Success -> with(state) {
+            it.layers = layers.map { layer ->
+                TextureLayerStateParcel().also { parcel ->
+                    parcel.settings = layer.settings.toParcel()
+                    parcel.image = layer.image?.value
+                    parcel.painted = layer.painted
+                    parcel.hasColor = layer.hasColor
+                    parcel.anchor = layer.anchor?.let { anchor ->
+                        listOf(anchor.plane, anchor.u, anchor.v, anchor.normal).flatMap { v -> listOf(v.x, v.y, v.z) }.toDoubleArray()
+                    }
+                    parcel.aspect = layer.aspect
+                }
+            }.toTypedArray()
+            it.refineMm = refineMm
+            it.budgetK = budgetK
+            it.recommendedRefineMm = recommendedRefineMm
+            it.recommendedBudgetK = recommendedBudgetK
+            it.baseTriangles = baseTriangles
+            it.facets = facets.value
+            it.partFacets = partFacets.map(PaintedFacets::value).toTypedArray()
+            it.options = options.toParcel()
+            it.meanEdgeMm = meanEdgeMm
+            it.paintedAreaMm2 = paintedAreaMm2
+            it.hasModelUv = hasModelUv
+            it.notices = notices.map { dialog -> dialog.toParcel() }.toTypedArray()
+            it.colors = colors
+            it.printableColors = printableColors
+            it.colorFilaments = colorFilaments
+            it.maxMixes = maxMixes
+            it.ownerVolume = ownerVolume
+            it.handleHalf = handleHalf
+        }
+    }
+}
+
+internal fun TextureDisplacementStateParcel.toTextureDisplacementOutcome(): TextureDisplacementOutcome =
+    error?.let(TextureDisplacementOutcome::Failure)
+        ?: TextureDisplacementOutcome.Success(
+            TextureDisplacementState(
+                layers = layers.orEmpty().map { parcel ->
+                    TextureLayerState(
+                        settings = parcel.settings.toSettings(),
+                        image = parcel.image?.let(::ScenePath),
+                        painted = parcel.painted,
+                        hasColor = parcel.hasColor,
+                        anchor = parcel.anchor?.takeIf { it.size >= 12 }?.let { a ->
+                            TextureAnchor(Vector3(a[0], a[1], a[2]), Vector3(a[3], a[4], a[5]), Vector3(a[6], a[7], a[8]), Vector3(a[9], a[10], a[11]))
+                        },
+                        aspect = parcel.aspect,
+                    )
+                },
+                refineMm = refineMm,
+                budgetK = budgetK,
+                recommendedRefineMm = recommendedRefineMm,
+                recommendedBudgetK = recommendedBudgetK,
+                baseTriangles = baseTriangles,
+                facets = PaintedFacets(facets.orEmpty()),
+                partFacets = partFacets?.map(::PaintedFacets).orEmpty(),
+                options = options?.toOptions() ?: TextureStackOptions(),
+                meanEdgeMm = meanEdgeMm,
+                paintedAreaMm2 = paintedAreaMm2,
+                hasModelUv = hasModelUv,
+                notices = notices.orEmpty().map { it.toDialog() },
+                colors = colors,
+                printableColors = printableColors,
+                colorFilaments = colorFilaments,
+                maxMixes = maxMixes,
+                ownerVolume = ownerVolume,
+                handleHalf = handleHalf,
+            ),
+        )
+
+internal fun TextureLayerEdit.toParcel() = TextureLayerEditParcel().also {
+    when (this) {
+        is TextureLayerEdit.Add -> {
+            it.kind = "ADD"
+            it.texture = texture
+        }
+        is TextureLayerEdit.Remove -> {
+            it.kind = "REMOVE"
+            it.slot = slot
+        }
+        is TextureLayerEdit.Swap -> {
+            it.kind = "SWAP"
+            it.slot = slot
+            it.otherSlot = otherSlot
+        }
+        is TextureLayerEdit.SetTexture -> {
+            it.kind = "SET_TEXTURE"
+            it.slot = slot
+            it.texture = texture
+        }
+        is TextureLayerEdit.SetSettings -> {
+            it.kind = "SET_SETTINGS"
+            it.settings = settings.toParcel()
+        }
+        is TextureLayerEdit.SetQuality -> {
+            it.kind = "SET_QUALITY"
+            it.refineMm = refineMm
+            it.budgetK = budgetK
+        }
+        is TextureLayerEdit.SetOptions -> {
+            it.kind = "SET_OPTIONS"
+            it.options = options.toParcel()
+        }
+        is TextureLayerEdit.SelectWholeModel -> {
+            it.kind = "SELECT_WHOLE_MODEL"
+            it.slot = slot
+        }
+        is TextureLayerEdit.ProjectView -> {
+            it.kind = "PROJECT_VIEW"
+            it.slot = slot
+            it.settings = settings?.toParcel()
+            it.viewMatrix = camera.view.toDoubleArray()
+            it.projectionMatrix = camera.projection.toDoubleArray()
+            it.viewport = camera.viewport.toDoubleArray()
+            it.frameRect = frameRect?.toDoubleArray()
+            it.capture = capture
+            it.visibleOnly = visibleOnly
+            it.instance = instance
+        }
+        is TextureLayerEdit.AdjustImage -> {
+            it.kind = "ADJUST_IMAGE"
+            it.slot = slot
+            it.adjust = adjust.toValues()
+        }
+        is TextureLayerEdit.Move -> {
+            it.kind = "MOVE"
+            it.slot = slot
+            it.otherSlot = to
+        }
+        is TextureLayerEdit.Uv -> {
+            it.kind = "UV"
+            it.slot = slot
+            it.instance = instance
+            it.uvCommand = command.name
+            it.uvIsland = island
+            it.uvSelection = selection.toIntArray()
+            it.uvOffsetU = offsetU
+            it.uvOffsetV = offsetV
+            it.uvRotation = rotation
+            it.uvScale = scale
+            it.uvVertices = vertices.toIntArray()
+            it.uvVertexUvs = vertexUvs.toDoubleArray()
+            it.uvValue = value
+            it.uvRay = ray?.toValues()
+            it.uvAnchor = anchor
+        }
+    }
+}
+
+internal fun TextureLayerEditParcel.toEdit(): TextureLayerEdit = when (kind) {
+    "ADD" -> TextureLayerEdit.Add(texture)
+    "REMOVE" -> TextureLayerEdit.Remove(slot)
+    "SWAP" -> TextureLayerEdit.Swap(slot, otherSlot)
+    "SET_TEXTURE" -> TextureLayerEdit.SetTexture(slot, texture.orEmpty())
+    "SET_SETTINGS" -> TextureLayerEdit.SetSettings(requireNotNull(settings) { "A SET_SETTINGS edit carries its settings" }.toSettings())
+    "SET_QUALITY" -> TextureLayerEdit.SetQuality(refineMm, budgetK)
+    "SET_OPTIONS" -> TextureLayerEdit.SetOptions(options?.toOptions() ?: TextureStackOptions())
+    "SELECT_WHOLE_MODEL" -> TextureLayerEdit.SelectWholeModel(slot)
+    "PROJECT_VIEW" -> TextureLayerEdit.ProjectView(
+        slot = slot,
+        camera = TextureCamera(viewMatrix?.toList().orEmpty(), projectionMatrix?.toList().orEmpty(), viewport?.toList().orEmpty()),
+        instance = instance,
+        settings = settings?.toSettings(),
+        capture = capture,
+        visibleOnly = visibleOnly,
+        frameRect = frameRect?.toList(),
+    )
+    "ADJUST_IMAGE" -> TextureLayerEdit.AdjustImage(slot, adjust.toTextureImageAdjust())
+    "MOVE" -> TextureLayerEdit.Move(slot, otherSlot)
+    "UV" -> TextureLayerEdit.Uv(
+        slot = slot,
+        command = TextureUvCommand.valueOf(uvCommand.orEmpty()),
+        island = uvIsland,
+        selection = uvSelection?.toList().orEmpty(),
+        offsetU = uvOffsetU,
+        offsetV = uvOffsetV,
+        rotation = uvRotation,
+        scale = uvScale,
+        vertices = uvVertices?.toList().orEmpty(),
+        vertexUvs = uvVertexUvs?.toList().orEmpty(),
+        value = uvValue,
+        ray = uvRay.toRay(),
+        instance = instance,
+        anchor = uvAnchor,
+    )
+    else -> throw IllegalArgumentException("Unknown texture layer edit $kind")
+}
+
+internal fun TextureDisplacementPreviewOutcome.toParcel() = TextureDisplacementPreviewParcel().also {
+    when (this) {
+        is TextureDisplacementPreviewOutcome.Failure -> it.error = message
+        TextureDisplacementPreviewOutcome.Cancelled -> it.cancelled = true
+        is TextureDisplacementPreviewOutcome.Success -> {
+            it.meshes = meshes.map(ScenePath::value).toTypedArray()
+            it.volumes = volumes.toIntArray()
+            it.triangles = triangles
+            it.image = image?.value
+            it.colorMeshes = colors.map { color -> color.mesh.value }.toTypedArray()
+            it.colorVolumes = colors.map(TexturePreviewColor::volume).toIntArray()
+            it.colorValues = colors.map(TexturePreviewColor::color).toTypedArray()
+        }
+    }
+}
+
+internal fun TextureDisplacementPreviewParcel.toTextureDisplacementPreviewOutcome(): TextureDisplacementPreviewOutcome =
+    error?.let(TextureDisplacementPreviewOutcome::Failure) ?: when {
+        cancelled -> TextureDisplacementPreviewOutcome.Cancelled
+        else -> TextureDisplacementPreviewOutcome.Success(
+            meshes?.map(::ScenePath).orEmpty(),
+            volumes?.toList().orEmpty(),
+            triangles,
+            image?.let(::ScenePath),
+            colorMeshes.orEmpty().indices.map { index ->
+                TexturePreviewColor(colorVolumes?.getOrNull(index) ?: 0, ScenePath(colorMeshes!![index]), colorValues?.getOrNull(index).orEmpty())
+            },
+        )
+    }
+
+internal fun TextureLibraryEntry.toParcel() = TextureLibraryEntryParcel().also {
+    it.name = name
+    it.path = path
+    it.user = user
+}
+
+internal fun TextureLibraryEntryParcel.toEntry() = TextureLibraryEntry(name.orEmpty(), path.orEmpty(), user)
+
+internal fun TextureImportOutcome.toParcel() = TextureImportParcel().also {
+    when (this) {
+        is TextureImportOutcome.Failure -> it.error = message
+        is TextureImportOutcome.Success -> it.entry = entry.toParcel()
+    }
+}
+
+internal fun TextureImportParcel.toTextureImportOutcome(): TextureImportOutcome =
+    error?.let(TextureImportOutcome::Failure)
+        ?: entry?.let { TextureImportOutcome.Success(it.toEntry()) }
+        ?: TextureImportOutcome.Failure("Failed to save the imported texture.")
 
 internal fun ModelLoadOutcome.toParcel() = ModelLoadParcel().also {
     it.notices = notices.map { dialog -> dialog.toParcel() }.toTypedArray()
@@ -488,6 +1023,9 @@ internal fun ModelLoadOutcome.toParcel() = ModelLoadParcel().also {
     it.plateCount = (this as? ModelLoadOutcome.Success)?.plateCount ?: 0
     it.splitToObjects = this is ModelLoadOutcome.Success && splitToObjects
     it.failed = (this as? ModelLoadOutcome.Success)?.failed?.toTypedArray()
+    it.mixedFilaments = (this as? ModelLoadOutcome.Success)?.mixedFilaments?.map { mix -> mix.toParcel() }?.toTypedArray()
+    it.calibrationPlate = (this as? ModelLoadOutcome.Success)?.layerGcodes?.takeIf { codes -> codes.isNotEmpty() }
+        ?.let { codes -> ProjectPlate(layerGcodes = codes).toParcel() }
     (this as? ModelLoadOutcome.Success)?.project?.let { project ->
         it.plates = project.plates.map { plate -> plate.toParcel() }.toTypedArray()
         it.projectInfo = project.info?.value
@@ -500,13 +1038,9 @@ internal fun ModelLoadOutcome.toParcel() = ModelLoadParcel().also {
             it.stepMesh = options.toArray()
             it.stepFile = file
         }
-        is ModelLoadOutcome.ObjColors -> {
-            it.objColors = true
-            it.objColorLostMaterial = question.lostMaterialName
-            it.objColorNoColor = question.someFaceNoColor
-            it.objColorClusters = question.clusterColors.toTypedArray()
-            it.objColorRecommended = question.recommended
-            it.objColorFile = file
+        is ModelLoadOutcome.Texture -> {
+            it.textureQuestion = question.toParcel()
+            it.textureFile = file
         }
         is ModelLoadOutcome.Success -> it.objects = objects.map { loaded ->
             LoadedObjectParcel().also { parcel ->
@@ -542,10 +1076,7 @@ internal fun ModelLoadParcel.toModelLoadOutcome(): ModelLoadOutcome {
     if (cancelled) return ModelLoadOutcome.Cancelled(shown)
     question?.let { return ModelLoadOutcome.Question(it.toDialog(), shown) }
     stepMesh?.let { return ModelLoadOutcome.StepMesh(it.toStepMeshOptions(), shown, stepFile) }
-    if (objColors) {
-        val question = ObjColorQuestion(objColorLostMaterial.orEmpty(), objColorNoColor, objColorClusters.orEmpty().toList(), objColorRecommended)
-        return ModelLoadOutcome.ObjColors(question, shown, objColorFile)
-    }
+    textureQuestion?.let { return ModelLoadOutcome.Texture(it.toQuestion(), shown, textureFile) }
     return ModelLoadOutcome.Success(
         objects.orEmpty().map { parcel ->
             LoadedObject(
@@ -590,6 +1121,8 @@ internal fun ModelLoadParcel.toModelLoadOutcome(): ModelLoadOutcome {
         plateCount = plateCount,
         splitToObjects = splitToObjects,
         failed = failed.orEmpty().toList(),
+        layerGcodes = calibrationPlate?.toProjectPlate()?.layerGcodes.orEmpty(),
+        mixedFilaments = mixedFilaments.orEmpty().map { it.toMix() },
     )
 }
 
@@ -891,6 +1424,27 @@ internal fun WipeTowerOutcome.toParcel() = WipeTowerParcel().also {
     }
 }
 
+internal fun BeltPurgeTowerOutcome.toParcel() = BeltPurgeTowerParcel().also {
+    when (this) {
+        is BeltPurgeTowerOutcome.Failure -> it.error = message
+        is BeltPurgeTowerOutcome.Success -> {
+            it.removed = removed.toIntArray()
+            it.added = ModelLoadOutcome.Success(added, emptyList(), appended = true).toParcel()
+            it.signatures = signatures.toLongArray()
+        }
+    }
+}
+
+internal fun BeltPurgeTowerParcel.toOutcome(): BeltPurgeTowerOutcome {
+    error?.let { return BeltPurgeTowerOutcome.Failure(it) }
+    val loaded = added?.toModelLoadOutcome() as? ModelLoadOutcome.Success
+    return BeltPurgeTowerOutcome.Success(
+        removed = removed?.toList().orEmpty(),
+        added = loaded?.objects.orEmpty(),
+        signatures = signatures?.toList().orEmpty(),
+    )
+}
+
 internal fun WipeTowerParcel.toOutcome(): WipeTowerOutcome = error?.let(WipeTowerOutcome::Failure)
     ?: WipeTowerOutcome.Success(
         WipeTower(
@@ -930,6 +1484,39 @@ internal fun PlateDescriptionOutcome.toParcel() = PlateDescriptionParcel().also 
             it.logoBedTypes = geometry.bedLogos.map(BedLogo::bedType).toTypedArray()
             it.logoRects = geometry.bedLogos.flatMap { logo -> listOf(logo.x, logo.y, logo.width, logo.height) }.toDoubleArray()
             it.logoTextures = geometry.bedLogos.map { logo -> logo.texture.value }.toTypedArray()
+            it.imexZoneModes = geometry.imexZones.map(ImexZone::mode).toTypedArray()
+            it.imexZoneKinds = geometry.imexZones.map { zone -> zone.kind.name }.toTypedArray()
+            it.imexZoneCounts = geometry.imexZones.map { zone -> zone.triangles.size }.toIntArray()
+            it.imexZoneTriangles = geometry.imexZones.flatMap(ImexZone::triangles).toCoordinates()
+            it.imexTheme = geometry.imexTheme.name
+            it.imexMarkerModes = geometry.imexMarkerPlans.map(ImexMarkerPlan::mode).toTypedArray()
+            it.imexMarkerPrimaryHeads = geometry.imexMarkerPlans.map(ImexMarkerPlan::primaryHead).toIntArray()
+            it.imexMarkerBoxes = geometry.imexMarkerPlans
+                .flatMap { plan -> listOf(plan.primaryBoxOffsetX, plan.primaryBoxOffsetY, plan.boxWidthX, plan.boxWidthY) }.toDoubleArray()
+            it.imexMarkerCounts = geometry.imexMarkerPlans.map { plan -> plan.carriages.size }.toIntArray()
+            it.imexMarkerHeads = geometry.imexMarkerPlans.flatMap { plan -> plan.carriages.map(ImexCarriage::head) }.toIntArray()
+            it.imexMarkerCarriages = geometry.imexMarkerPlans.flatMap { plan ->
+                plan.carriages.flatMap { carriage ->
+                    listOf(
+                        if (carriage.mirrorX) 1.0 else 0.0,
+                        if (carriage.mirrorY) 1.0 else 0.0,
+                        carriage.xTerm,
+                        carriage.yTerm,
+                        carriage.boxOffsetX,
+                        carriage.boxOffsetY,
+                    )
+                }
+            }.toDoubleArray()
+            it.imexGhostModes = geometry.imexGhostHeads.map(ImexGhostHead::mode).toTypedArray()
+            it.imexGhostHeads = geometry.imexGhostHeads.map(ImexGhostHead::head).toIntArray()
+            it.imexGhostTransforms = geometry.imexGhostHeads.flatMap { ghost -> ghost.transform.columns }.toDoubleArray()
+            it.exclusionVolumeExtruders = geometry.exclusionVolumes.map(ExclusionVolume::extruder).toIntArray()
+            it.exclusionVolumeRanges = geometry.exclusionVolumes.flatMap { volume -> listOf(volume.zMin, volume.zMax) }.toDoubleArray()
+            it.exclusionVolumeCounts = geometry.exclusionVolumes.cornerCounts()
+            it.exclusionVolumePoints = geometry.exclusionVolumes.corners().toCoordinates()
+            it.exclusionColors = geometry.exclusionColors.toComponents()
+            it.beltOpenY = geometry.beltOpenY
+            it.gravityUp = geometry.gravityUp?.let { up -> doubleArrayOf(up.x, up.y, up.z) }
         }
     }
 }
@@ -964,11 +1551,77 @@ internal fun PlateDescriptionParcel.toPlateDescriptionOutcome(): PlateDescriptio
                         height = rects[index * 4 + 3],
                     )
                 },
+                imexZones = imexZones(),
+                imexTheme = imexTheme?.let { name -> ImexVizTheme.entries.firstOrNull { it.name == name } } ?: ImexVizTheme.STANDARD,
+                imexMarkerPlans = imexMarkerPlans(),
+                imexGhostHeads = (imexGhostHeads ?: IntArray(0)).toList().mapIndexed { index, head ->
+                    ImexGhostHead(
+                        mode = imexGhostModes?.getOrNull(index).orEmpty(),
+                        head = head,
+                        transform = Transform3(List(16) { imexGhostTransforms!![index * 16 + it] }),
+                    )
+                },
+                exclusionVolumes = exclusionVolumesOf(
+                    exclusionVolumeExtruders ?: IntArray(0),
+                    exclusionVolumeRanges ?: DoubleArray(0),
+                    exclusionVolumeCounts ?: IntArray(0),
+                    exclusionVolumePoints.toPoints(),
+                ),
+                exclusionColors = colorsOf(exclusionColors ?: FloatArray(0)),
+                beltOpenY = beltOpenY,
+                gravityUp = gravityUp?.takeIf { it.size == 3 }?.let { Vector3(it[0], it[1], it[2]) },
             ),
             filamentColor = ColorRgba(color[0], color[1], color[2], color[3]),
             hotendModel = hotendModel?.let(::ScenePath),
         ),
     )
+}
+
+/** The IDEX/IQEX marker plans, each its carriages from the carriages one after another. */
+private fun PlateDescriptionParcel.imexMarkerPlans(): List<ImexMarkerPlan> {
+    val counts = imexMarkerCounts ?: return emptyList()
+    val values = imexMarkerCarriages ?: DoubleArray(0)
+    val boxes = imexMarkerBoxes ?: DoubleArray(0)
+    var at = 0
+    return counts.indices.map { index ->
+        val count = counts[index]
+        val carriages = List(count) { carriage ->
+            val base = (at + carriage) * 6
+            ImexCarriage(
+                head = imexMarkerHeads!![at + carriage],
+                mirrorX = values[base] != 0.0,
+                mirrorY = values[base + 1] != 0.0,
+                xTerm = values[base + 2],
+                yTerm = values[base + 3],
+                boxOffsetX = values[base + 4],
+                boxOffsetY = values[base + 5],
+            )
+        }
+        at += count
+        ImexMarkerPlan(
+            mode = imexMarkerModes?.getOrNull(index).orEmpty(),
+            primaryHead = imexMarkerPrimaryHeads?.getOrNull(index) ?: -1,
+            primaryBoxOffsetX = boxes[index * 4],
+            primaryBoxOffsetY = boxes[index * 4 + 1],
+            boxWidthX = boxes[index * 4 + 2],
+            boxWidthY = boxes[index * 4 + 3],
+            carriages = carriages,
+        )
+    }
+}
+
+/** The IDEX/IQEX zones, each its corners from the triangles one after another. */
+private fun PlateDescriptionParcel.imexZones(): List<ImexZone> {
+    val corners = imexZoneTriangles.toPoints()
+    var at = 0
+    return (imexZoneCounts?.indices ?: IntRange.EMPTY).map { index: Int ->
+        val count = imexZoneCounts!![index]
+        ImexZone(
+            mode = imexZoneModes?.getOrNull(index).orEmpty(),
+            kind = ImexZoneKind.valueOf(imexZoneKinds!![index]),
+            triangles = corners.subList(at, at + count),
+        ).also { at += count }
+    }
 }
 
 private fun List<Point2>.toCoordinates() = DoubleArray(size * 2) { index ->
@@ -1081,7 +1734,7 @@ internal fun PresetsOutcome.toParcel() = PresetsParcel().also { parcel ->
             parcel.saveCanOverwrite = saveCanOverwrite
             parcel.unsavedChanges = changes.map { it.toParcel() }.toTypedArray()
             parcel.changedPreset = presetName
-            parcel.transferDropsVariants = transferDropsVariants
+            parcel.transferDropped = transferDropped.toTypedArray()
             parcel.cancelSelects = cancelSelects
         }
     }
@@ -1096,6 +1749,8 @@ private fun PresetsParcel.fill(presets: Presets) {
     tabPrinters = presets.tabPrinters.toParcels()
     tabFilaments = presets.tabFilaments.toParcels()
     filamentColors = presets.filamentColors.toTypedArray()
+    filamentMultiColors = presets.filamentMultiColors.toTypedArray()
+    filamentColorTypes = presets.filamentColorTypes.toTypedArray()
     filamentTypes = presets.filamentTypes.toTypedArray()
     filamentDisplayTypes = presets.filamentDisplayTypes.toTypedArray()
     nozzleDiameters = presets.nozzleDiameters.toTypedArray()
@@ -1113,7 +1768,163 @@ private fun PresetsParcel.fill(presets: Presets) {
     nozzleType = presets.nozzleType
     extruderCount = presets.extruderCount
     pelletPrinter = presets.pelletPrinter
+    physicalFilaments = presets.physicalFilaments
+    mixedFilaments = presets.mixedFilaments.map { slot ->
+        MixedFilamentSlotParcel().also {
+            it.slot = slot.slot
+            it.mix = slot.mix.toParcel()
+            it.broken = slot.broken
+            it.ramp = slot.ramp.toTypedArray()
+        }
+    }.toTypedArray()
+    imexModes = presets.imexModes.map(ImexModeChoice::name).toTypedArray()
+    imexModeKinds = presets.imexModes.map { it.kind.name }.toTypedArray()
+    imexProcessMode = presets.imexProcessMode
+    imexPhysicalExtruderMap = presets.imexPhysicalExtruderMap.toIntArray()
+    extruderCards = presets.extruderCards.map { card ->
+        ExtruderCardParcel().also {
+            it.extruder = card.extruder
+            it.title = card.title
+            it.diameters = card.diameters.toTypedArray()
+            it.diameter = card.diameter
+            it.flowTypes = card.flowTypes.map(NozzleFlowType::value).toIntArray()
+            it.flowLabels = card.flowTypes.map(NozzleFlowType::label).toTypedArray()
+            it.flowType = card.flowType
+            it.flowShown = card.flowShown
+            it.ams4 = card.ams4
+            it.ams1 = card.ams1
+        }
+    }.toTypedArray()
 }
+
+internal fun MixedFilament.toParcel() = MixedFilamentParcel().also {
+    it.components = components.toIntArray()
+    it.ratios = ratios.toIntArray()
+    it.gradient = gradient
+    it.gradientDirection = gradientDirection
+    it.perPartGradient = perPartGradient
+    it.curve = gradientCurve.flatMap { point -> listOf(point.x, point.y, point.tangentIn, point.tangentOut) }.toDoubleArray()
+}
+
+internal fun MixedFilamentParcel.toMix() = MixedFilament(
+    components = components?.toList().orEmpty(),
+    ratios = ratios?.toList().orEmpty(),
+    gradient = gradient,
+    gradientDirection = gradientDirection,
+    perPartGradient = perPartGradient,
+    gradientCurve = curve?.toList().orEmpty().chunked(4).filter { it.size == 4 }.map { GradientPoint(it[0], it[1], it[2], it[3]) },
+)
+
+internal fun MixedFilamentPreview.toParcel() = MixedFilamentPreviewParcel().also {
+    it.color = color
+    it.ramp = ramp.toTypedArray()
+    it.hasUnselected = hasUnselected
+    it.mismatched = mismatchedTypes.zip(mismatchedSlots).map { (type, slots) ->
+        MixedFilamentRecommendationParcel().also { group ->
+            group.names = type
+            group.components = slots.toIntArray()
+        }
+    }.toTypedArray()
+    it.recommendations = recommendations.map { recommendation ->
+        MixedFilamentRecommendationParcel().also { parcel ->
+            parcel.components = recommendation.components.toIntArray()
+            parcel.ratios = recommendation.ratios.toIntArray()
+            parcel.color = recommendation.color
+            parcel.names = recommendation.names
+        }
+    }.toTypedArray()
+}
+
+internal fun ColorDecomposition.toParcel() = ColorDecompositionParcel().also {
+    it.target = target
+    it.colors = colors.toTypedArray()
+    it.names = names.toTypedArray()
+    it.types = types.toTypedArray()
+    it.official = official.toBooleanArray()
+    it.source = source
+    it.filamentCount = filamentCount
+    it.preferredType = preferredType
+    it.results = results.map { result ->
+        ColorDecomposeResultParcel().also { parcel ->
+            parcel.mode = result.mode.ordinal
+            parcel.matchedColor = result.matchedColor
+            parcel.componentColors = result.components.map(DecomposeComponent::color).toTypedArray()
+            parcel.componentRatios = result.components.map(DecomposeComponent::ratio).toIntArray()
+            parcel.componentFilaments = result.components.map(DecomposeComponent::filament).toIntArray()
+            parcel.componentBases = result.components.map { component -> component.base.ordinal }.toIntArray()
+            parcel.newPhysical = result.newPhysical
+            parcel.mix = result.mix?.toParcel()
+            parcel.missingComponents = result.missing.map(DecomposeMissingComponent::component).toIntArray()
+            parcel.missingColors = result.missing.map(DecomposeMissingComponent::color).toTypedArray()
+            parcel.missingPresets = result.missing.map(DecomposeMissingComponent::preset).toTypedArray()
+            parcel.missingBases = result.missing.map { missing -> missing.base.ordinal }.toIntArray()
+            parcel.missingTypes = result.missing.map(DecomposeMissingComponent::basicType).toTypedArray()
+        }
+    }.toTypedArray()
+}
+
+internal fun ColorDecompositionParcel.toDecomposition() = ColorDecomposition(
+    target = target.orEmpty(),
+    colors = colors?.toList().orEmpty(),
+    names = names?.toList().orEmpty(),
+    types = types?.toList().orEmpty(),
+    official = official?.toList().orEmpty(),
+    source = source,
+    filamentCount = filamentCount,
+    preferredType = preferredType.orEmpty(),
+    results = results.orEmpty().map { result ->
+        val colors = result.componentColors.orEmpty()
+        val missingComponents = result.missingComponents ?: IntArray(0)
+        ColorDecomposeResult(
+            mode = ColorDecomposeMode.entries.getOrElse(result.mode) { ColorDecomposeMode.MATERIAL_LIST },
+            matchedColor = result.matchedColor.orEmpty(),
+            components = colors.indices.map { index ->
+                DecomposeComponent(
+                    color = colors[index],
+                    ratio = result.componentRatios?.getOrNull(index) ?: 0,
+                    filament = result.componentFilaments?.getOrNull(index) ?: -1,
+                    base = DecomposeBaseColor.entries.getOrElse(result.componentBases?.getOrNull(index) ?: 0) { DecomposeBaseColor.NONE },
+                )
+            },
+            newPhysical = result.newPhysical,
+            mix = result.mix?.toMix(),
+            missing = missingComponents.indices.map { index ->
+                DecomposeMissingComponent(
+                    component = missingComponents[index],
+                    color = result.missingColors?.getOrNull(index).orEmpty(),
+                    preset = result.missingPresets?.getOrNull(index).orEmpty(),
+                    base = DecomposeBaseColor.entries.getOrElse(result.missingBases?.getOrNull(index) ?: 0) { DecomposeBaseColor.NONE },
+                    basicType = result.missingTypes?.getOrNull(index).orEmpty(),
+                )
+            },
+        )
+    },
+)
+
+internal fun StandardRecipe?.toParcel() = StandardRecipeParcel().also {
+    it.matchedColor = this?.matchedColor
+    it.colors = this?.colors?.toTypedArray()
+    it.ratios = this?.ratios?.toIntArray()
+}
+
+internal fun StandardRecipeParcel.toRecipe(): StandardRecipe? =
+    matchedColor?.let { StandardRecipe(it, colors?.toList().orEmpty(), ratios?.toList().orEmpty()) }
+
+internal fun MixedFilamentPreviewParcel.toPreview() = MixedFilamentPreview(
+    color = color.orEmpty(),
+    ramp = ramp?.toList().orEmpty(),
+    hasUnselected = hasUnselected,
+    mismatchedTypes = mismatched.orEmpty().map { it.names.orEmpty() },
+    mismatchedSlots = mismatched.orEmpty().map { it.components?.toList().orEmpty() },
+    recommendations = recommendations.orEmpty().map {
+        MixedFilamentRecommendation(
+            components = it.components?.toList().orEmpty(),
+            ratios = it.ratios?.toList().orEmpty(),
+            color = it.color.orEmpty(),
+            names = it.names.orEmpty(),
+        )
+    },
+)
 
 internal fun PresetChange.toParcel() = PresetChangeParcel().also {
     it.id = id
@@ -1149,6 +1960,49 @@ internal fun DirtyPresetsOutcome.toParcel() = DirtyPresetsParcel().also { parcel
     }
 }
 
+internal fun FilamentColorCodesOutcome.toParcel() = FilamentColorCodesParcel().also { parcel ->
+    when (this) {
+        is FilamentColorCodesOutcome.Failure -> parcel.error = message
+        is FilamentColorCodesOutcome.Success -> {
+            parcel.filamentType = codes.filamentType
+            parcel.official = codes.official
+            parcel.currentColors = codes.currentColors.toTypedArray()
+            parcel.currentType = codes.currentType.name
+            parcel.codes = codes.codes.map { code ->
+                FilamentColorCodeParcel().also {
+                    it.code = code.code
+                    it.colors = code.colors.toTypedArray()
+                    it.type = code.type.name
+                    it.nameLanguages = code.names.keys.toTypedArray()
+                    it.names = code.names.values.toTypedArray()
+                }
+            }.toTypedArray()
+            parcel.currentCode = codes.currentCode
+        }
+    }
+}
+
+internal fun FilamentColorCodesParcel.toFilamentColorCodesOutcome(): FilamentColorCodesOutcome {
+    error?.let { return FilamentColorCodesOutcome.Failure(it) }
+    return FilamentColorCodesOutcome.Success(
+        FilamentColorCodes(
+            filamentType = filamentType.orEmpty(),
+            official = official,
+            currentColors = currentColors.orEmpty().toList(),
+            currentType = FilamentColorType.valueOf(currentType ?: FilamentColorType.SINGLE.name),
+            codes = codes.orEmpty().map { code ->
+                FilamentColorCode(
+                    code = code.code.orEmpty(),
+                    colors = code.colors.orEmpty().toList(),
+                    type = FilamentColorType.valueOf(code.type),
+                    names = code.nameLanguages.orEmpty().zip(code.names.orEmpty()).toMap(),
+                )
+            },
+            currentCode = currentCode,
+        ),
+    )
+}
+
 internal fun DirtyPresetsParcel.toDirtyPresetsOutcome(): DirtyPresetsOutcome {
     error?.let { return DirtyPresetsOutcome.Failure(it) }
     return DirtyPresetsOutcome.Success(
@@ -1176,6 +2030,8 @@ internal fun PresetsParcel.toPresetsOutcome(): PresetsOutcome {
         tabPrinters = tabPrinters.toItems(),
         tabFilaments = tabFilaments.toItems(),
         filamentColors = filamentColors.orEmpty().toList(),
+        filamentMultiColors = filamentMultiColors.orEmpty().toList(),
+        filamentColorTypes = filamentColorTypes.orEmpty().toList(),
         filamentTypes = filamentTypes.orEmpty().toList(),
         filamentDisplayTypes = filamentDisplayTypes.orEmpty().toList(),
         nozzleDiameters = nozzleDiameters.orEmpty().toList(),
@@ -1192,6 +2048,34 @@ internal fun PresetsParcel.toPresetsOutcome(): PresetsOutcome {
         nozzleType = nozzleType.orEmpty(),
         extruderCount = extruderCount,
         pelletPrinter = pelletPrinter,
+        physicalFilaments = physicalFilaments,
+        mixedFilaments = mixedFilaments.orEmpty().map { slot ->
+            MixedFilamentSlot(
+                slot = slot.slot,
+                mix = slot.mix?.toMix() ?: MixedFilament(emptyList(), emptyList()),
+                broken = slot.broken,
+                ramp = slot.ramp?.toList().orEmpty(),
+            )
+        },
+        imexModes = imexModes.orEmpty().mapIndexed { index, name ->
+            ImexModeChoice(name, imexModeKinds?.getOrNull(index)?.let { kind -> ImexModeKind.entries.firstOrNull { it.name == kind } } ?: ImexModeKind.PRIMARY)
+        },
+        imexProcessMode = imexProcessMode.orEmpty(),
+        imexPhysicalExtruderMap = imexPhysicalExtruderMap?.toList().orEmpty(),
+        extruderCards = extruderCards.orEmpty().map { card ->
+            val flowTypes = card.flowTypes ?: IntArray(0)
+            ExtruderCard(
+                extruder = card.extruder,
+                title = card.title.orEmpty(),
+                diameters = card.diameters?.toList().orEmpty(),
+                diameter = card.diameter.orEmpty(),
+                flowTypes = flowTypes.indices.map { NozzleFlowType(flowTypes[it], card.flowLabels?.getOrNull(it).orEmpty()) },
+                flowType = card.flowType,
+                flowShown = card.flowShown,
+                ams4 = card.ams4,
+                ams1 = card.ams1,
+            )
+        },
     )
     if (!asksUnsavedChanges) {
         return PresetsOutcome.Success(presets)
@@ -1205,7 +2089,7 @@ internal fun PresetsParcel.toPresetsOutcome(): PresetsOutcome {
         saveNameCopySuffix = saveNameCopySuffix,
         saveCanOverwrite = saveCanOverwrite,
         presetName = changedPreset.orEmpty(),
-        transferDropsVariants = transferDropsVariants,
+        transferDropped = transferDropped.orEmpty().toList(),
         cancelSelects = cancelSelects,
     )
 }
@@ -1230,6 +2114,7 @@ internal fun PresetChoice.parcelKind(): String = when (this) {
     is PresetChoice.Printer -> "Printer"
     is PresetChoice.PrinterModel -> "PrinterModel"
     is PresetChoice.NozzleDiameter -> "NozzleDiameter"
+    is PresetChoice.ExtruderDiameters -> "ExtruderDiameters"
     is PresetChoice.Filament -> "Filament"
     is PresetChoice.Process -> "Process"
     is PresetChoice.SlotFilament -> "SlotFilament"
@@ -1240,6 +2125,8 @@ internal fun PresetChoice.parcelValue(): String = when (this) {
     is PresetChoice.Printer -> preset.value
     is PresetChoice.PrinterModel -> model
     is PresetChoice.NozzleDiameter -> diameter
+    // The left and right diameters, separated by commas as the engine reads them.
+    is PresetChoice.ExtruderDiameters -> diameters.joinToString(",")
     is PresetChoice.Filament -> preset.value
     is PresetChoice.Process -> preset.value
     is PresetChoice.SlotFilament -> preset.value
@@ -1250,6 +2137,7 @@ internal fun presetChoiceOf(kind: String, value: String): PresetChoice = when (k
     "Printer" -> PresetChoice.Printer(ProfileId(value))
     "PrinterModel" -> PresetChoice.PrinterModel(value)
     "NozzleDiameter" -> PresetChoice.NozzleDiameter(value)
+    "ExtruderDiameters" -> PresetChoice.ExtruderDiameters(value.split(","))
     "Filament" -> PresetChoice.Filament(ProfileId(value))
     "Process" -> PresetChoice.Process(ProfileId(value))
     "SlotFilament" -> PresetChoice.SlotFilament(ProfileId(value))
@@ -1362,6 +2250,9 @@ internal fun CalibrationPrinterOutcome.toParcel() = CalibrationPrinterParcel().a
             it.gcodeFlavor = printer.gcodeFlavor
             it.junctionDeviation = printer.junctionDeviation
             it.shaperTypes = printer.shaperTypes.toTypedArray()
+            it.beltPrinter = printer.beltPrinter
+            it.beltTilted = printer.beltTilted
+            it.beltTempTowers = printer.beltTempTowers.flatMap { (start, end) -> listOf(start, end) }.toIntArray()
         }
         is CalibrationPrinterOutcome.Failure -> {
             it.error = message
@@ -1372,7 +2263,16 @@ internal fun CalibrationPrinterOutcome.toParcel() = CalibrationPrinterParcel().a
 }
 
 internal fun CalibrationPrinterParcel.toOutcome(): CalibrationPrinterOutcome = error?.let { CalibrationPrinterOutcome.Failure(it) }
-    ?: CalibrationPrinterOutcome.Success(CalibrationPrinter(gcodeFlavor, junctionDeviation, shaperTypes.toList()))
+    ?: CalibrationPrinterOutcome.Success(
+        CalibrationPrinter(
+            gcodeFlavor,
+            junctionDeviation,
+            shaperTypes.toList(),
+            beltPrinter = beltPrinter,
+            beltTilted = beltTilted,
+            beltTempTowers = beltTempTowers?.toList().orEmpty().chunked(2) { it[0] to it[1] },
+        ),
+    )
 
 internal fun ObjectCut.toParcel() = CutParcel().also {
     it.instance = instance
@@ -1512,10 +2412,10 @@ internal fun PlateValidation.toParcel() = PlateValidationParcel().also { parcel 
     parcel.errorObject = error?.objectIndex ?: -1
     parcel.errorInstance = error?.instanceIndex ?: -1
     parcel.errorOption = error?.option
-    parcel.warningText = warning?.text
-    parcel.warningObject = warning?.objectIndex ?: -1
-    parcel.warningInstance = warning?.instanceIndex ?: -1
-    parcel.warningOption = warning?.option
+    parcel.warningTexts = warnings.map(PlateValidationMessage::text).toTypedArray()
+    parcel.warningObjects = warnings.map(PlateValidationMessage::objectIndex).toIntArray()
+    parcel.warningInstances = warnings.map(PlateValidationMessage::instanceIndex).toIntArray()
+    parcel.warningOptions = warnings.map(PlateValidationMessage::option).toTypedArray()
     parcel.clearanceCounts = clearance.map { it.size }.toIntArray()
     parcel.clearance = clearance.flatten().flatMap { listOf(it.x, it.y) }.toDoubleArray()
     parcel.clearanceFill = clearanceFill.flatMap { listOf(it.x, it.y) }.toDoubleArray()
@@ -1528,6 +2428,60 @@ internal fun PlateValidation.toParcel() = PlateValidationParcel().also { parcel 
     parcel.copyHullCounts = copyClearances.map { it.outline.size }.toIntArray()
     parcel.copyHulls = copyClearances.flatMap { copy -> copy.outline.flatMap { listOf(it.x, it.y) } }.toDoubleArray()
     parcel.copyTops = copyClearances.map(CopyClearance::top).toDoubleArray()
+    parcel.imexConflict = imexConflict
+    parcel.exclusionHeights = exclusionHeights.toDoubleArray()
+    parcel.exclusionIntersections = exclusionIntersections.flatMap { listOf(it.x, it.y, it.z) }.toDoubleArray()
+    parcel.exclusionCollidingObjects = exclusionColliding.map(CopyIndex::objectIndex).toIntArray()
+    parcel.exclusionCollidingInstances = exclusionColliding.map(CopyIndex::instanceIndex).toIntArray()
+    parcel.exclusionColors = exclusionColors.toComponents()
+}
+
+internal fun List<ObjectMass>.toObjectMassesParcel() = ObjectMassesParcel().also { parcel ->
+    val solids = flatMap(ObjectMass::solids)
+    parcel.assembly = map { if (it.assembly) 1 else 0 }.toIntArray()
+    parcel.solidCounts = map { it.solids.size }.toIntArray()
+    parcel.solids = solids.flatMap { solid -> listOf(solid.mass, solid.volume, solid.center.x, solid.center.y, solid.center.z) + solid.spread }.toDoubleArray()
+    parcel.hullCounts = solids.map { it.hull.size }.toIntArray()
+    parcel.hulls = solids.flatMap { solid -> solid.hull.flatMap { listOf(it.x, it.y) } }.toDoubleArray()
+    parcel.zRanges = solids.flatMap { listOf(it.zMin, it.zMax) }.toDoubleArray()
+}
+
+internal fun ObjectMassesParcel.toObjectMasses(): List<ObjectMass> {
+    val values = solids ?: DoubleArray(0)
+    val points = hulls ?: DoubleArray(0)
+    val ranges = zRanges ?: DoubleArray(0)
+    var solid = 0
+    var point = 0
+    return (solidCounts ?: IntArray(0)).mapIndexed { index, count ->
+        ObjectMass(
+            assembly = assembly?.getOrNull(index) == 1,
+            solids = List(count) {
+                val at = solid * 14
+                val hull = List(hullCounts?.getOrNull(solid) ?: 0) { Point2(points[(point + it) * 2], points[(point + it) * 2 + 1]) }
+                point += hull.size
+                SolidMass(
+                    mass = values[at],
+                    volume = values[at + 1],
+                    center = Vector3(values[at + 2], values[at + 3], values[at + 4]),
+                    spread = List(9) { values[at + 5 + it] },
+                    hull = hull,
+                    zMin = ranges[solid * 2],
+                    zMax = ranges[solid * 2 + 1],
+                ).also { solid++ }
+            },
+        )
+    }
+}
+
+internal fun List<List<String>>.toImexWarningsParcel() = ImexWarningsParcel().also {
+    it.counts = map { warnings -> warnings.size }.toIntArray()
+    it.texts = flatten().toTypedArray()
+}
+
+internal fun ImexWarningsParcel.toImexWarnings(): List<List<String>> {
+    val all = texts.orEmpty()
+    var at = 0
+    return (counts ?: IntArray(0)).map { count -> all.copyOfRange(at, (at + count).coerceAtMost(all.size)).toList().also { at += count } }
 }
 
 internal fun PlateValidationParcel.toPlateValidation(): PlateValidation {
@@ -1542,7 +2496,9 @@ internal fun PlateValidationParcel.toPlateValidation(): PlateValidation {
     }
     return PlateValidation(
         error = message(errorText, errorObject, errorInstance, errorOption),
-        warning = message(warningText, warningObject, warningInstance, warningOption),
+        warnings = warningTexts.orEmpty().indices.mapNotNull { index ->
+            message(warningTexts?.get(index), warningObjects?.getOrNull(index) ?: -1, warningInstances?.getOrNull(index) ?: -1, warningOptions?.getOrNull(index))
+        },
         clearance = outlines(clearanceCounts, clearance),
         clearanceFill = (clearanceFill ?: DoubleArray(0)).let { fill -> List(fill.size / 2) { Point2(fill[it * 2], fill[it * 2 + 1]) } },
         heightLimitFill = (heightFill ?: DoubleArray(0)).let { fill -> List(fill.size / 3) { Vector3(fill[it * 3], fill[it * 3 + 1], fill[it * 3 + 2]) } },
@@ -1550,6 +2506,15 @@ internal fun PlateValidationParcel.toPlateValidation(): PlateValidation {
         printObjects = (printObjects ?: IntArray(0)).mapIndexed { at, index -> PrintedObject(index, printZMin?.getOrNull(at) ?: 0.0) },
         notices = noticeKinds.orEmpty().zip(noticeTexts.orEmpty()) { kind, text -> PlateNotice(PlateNoticeKind.valueOf(kind), text) },
         copyClearances = outlines(copyHullCounts, copyHulls).mapIndexed { index, outline -> CopyClearance(outline, copyTops?.getOrNull(index) ?: 0.0) },
+        imexConflict = imexConflict,
+        exclusionHeights = (exclusionHeights ?: DoubleArray(0)).toList(),
+        exclusionIntersections = (exclusionIntersections ?: DoubleArray(0)).let { corners ->
+            List(corners.size / 3) { Vector3(corners[it * 3], corners[it * 3 + 1], corners[it * 3 + 2]) }
+        },
+        exclusionColliding = (exclusionCollidingObjects ?: IntArray(0)).mapIndexed { at, objectIndex ->
+            CopyIndex(objectIndex, exclusionCollidingInstances?.getOrNull(at) ?: 0)
+        },
+        exclusionColors = colorsOf(exclusionColors ?: FloatArray(0)),
     )
 }
 
@@ -1751,14 +2716,14 @@ internal fun BrimEarsOutcome.toParcel() = BrimEarsParcel().also {
         is BrimEarsOutcome.Failure -> it.error = message
         is BrimEarsOutcome.Success -> {
             it.detectionRadiusMax = setup.detectionRadiusMax
-            it.defaultHeadDiameter = setup.defaultHeadDiameter
+            it.defaultHeadRadius = setup.defaultHeadRadius
             it.painted = setup.painted
         }
     }
 }
 
 internal fun BrimEarsParcel.toBrimEarsOutcome(): BrimEarsOutcome = error?.let(BrimEarsOutcome::Failure)
-    ?: BrimEarsOutcome.Success(BrimEarsSetup(detectionRadiusMax, defaultHeadDiameter, painted))
+    ?: BrimEarsOutcome.Success(BrimEarsSetup(detectionRadiusMax, defaultHeadRadius, painted))
 
 /** The ray of a measuring call, as the service takes it; [assemblyMode] is the AssemblyMode's name, or empty. */
 internal fun measureRay(origin: DoubleArray, direction: DoubleArray, pointSelection: Boolean, onlySelectPlane: Boolean, sphereRadius: Double, assemblyMode: String?) =

@@ -81,4 +81,7 @@
     <string name="plate_locked">Tálca zárolva</string>
     <string name="post_process_skipped">A folyamat utófeldolgozó szkriptjei nem futottak le: Androidon nem futtathatók.</string>
     <string name="notification_minimize">Összecsukás</string>
+    <string name="obj_folder_title">Anyag- és textúrafájlok</string>
+    <string name="obj_folder_message">A(z) %1$s a mellette lévő fájlokat használja: %2$s. Az Android csak a kiválasztott fájlt adta át az alkalmazásnak. Válassza ki a mappáját, hogy azokat is betöltse.</string>
+    <string name="obj_folder_choose">Mappa kiválasztása</string>
 </resources>

@@ -42,8 +42,8 @@ class TabPortTest {
     }
 
     private fun assertLayoutMatches(upstreamSignature: String, portFile: String, portSignature: String) {
-        val expected = layoutOf(functionBody(upstream, upstreamSignature))
-        val actual = layoutOf(functionBody(adapter.resolve(portFile).readText(), portSignature))
+        val expected = layoutOf(functionBody(upstream, upstreamSignature)).filterNot(NOT_PORTED::contains)
+        val actual = layoutOf(functionBody(adapter.resolve(portFile).readText(), portSignature)).filterNot(WIDGET_OPTIONS::contains)
         assertTrue(expected.isNotEmpty(), "$upstreamSignature lays out nothing")
         assertEquals(expected, actual, "The port of $upstreamSignature differs from OrcaSlicer's")
     }
@@ -120,6 +120,32 @@ class TabPortTest {
     }
 
     private companion object {
+        /**
+         * What the port leaves out on purpose: the settings of OrcaSlicer's
+         * Python plugins, which the app does not run (slicing pipeline and
+         * printer connection plugins, and their configuration overrides).
+         */
+        val NOT_PORTED = setOf(
+            "group Slicing Pipeline Plugin",
+            "option slicing_pipeline_plugin",
+            "group Plugin Configuration",
+            "option print_plugin_config_overrides",
+            "option filament_plugin_config_overrides",
+            "option printer_plugin_config_overrides",
+            "option printer_agent",
+        )
+
+        /**
+         * What the port adds to a line whose widget reads and writes settings
+         * itself: TabPrinter's "Modes" (IMEXModesCtrl) has no option upstream,
+         * while the app's editor gets the modes table as the line's options.
+         */
+        val WIDGET_OPTIONS = setOf(
+            "option imex_mode_names",
+            "option imex_mode_active_tools",
+            "option imex_mode_gcodes",
+        )
+
         /**
          * The calls that lay a tab out; OrcaSlicer marks its texts for
          * translation with L(), which the port drops since the engine passes

@@ -30,6 +30,10 @@ class ResolveShortcutUseCase {
         if (context.typing) return null
         // Help's "Keyboard Shortcuts", whose accelerator is "?".
         if (press.key == ShortcutKey.QUESTION_MARK && !press.ctrl && !press.alt) return ShortcutAction.ShowShortcuts
+        // Shortcut::SpeedDial, a GLOBAL shortcut: Space alone on any page; a text field keeps it (focus_keeps_space()).
+        if (press.key == ShortcutKey.SPACE && !press.ctrl && !press.alt && !press.shift) {
+            return ShortcutAction.OpenSpeedDial.takeIf { press.repeat == 0 }
+        }
         if (context.page == ShortcutPage.OTHER) return null
         val prepare = context.page == ShortcutPage.PREPARE
         // GLCanvas3D::on_key(): the open gizmo's keys first (GLGizmosManager::on_key()).
@@ -202,6 +206,8 @@ class ResolveShortcutUseCase {
             ShortcutKey.L -> ShortcutAction.ToggleOneLayer.takeIf { preview && !press.shift && press.repeat == 0 }
             // GLCanvas3D::on_key(): Shift+G (Ctrl+G is the char hook's export) asks for a layer to go to.
             ShortcutKey.G -> ShortcutAction.GoToLayer.takeIf { preview && press.shift && press.repeat == 0 }
+            // Shortcut::ToggleBeltRawGcode, the preview's B: the raw G-code of a belt print or its designed view.
+            ShortcutKey.B -> ShortcutAction.ToggleBeltRawGcode.takeIf { preview && !press.shift && press.repeat == 0 }
             else -> press.key.digit?.let { digit -> ShortcutAction.FilamentDigit(digit).takeIf { view3D && press.repeat == 0 } }
         }
     }

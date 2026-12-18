@@ -81,4 +81,7 @@
     <string name="plate_locked">Placa travada</string>
     <string name="post_process_skipped">Os scripts de pós-processamento do processo não foram executados: o Android não consegue executá-los.</string>
     <string name="notification_minimize">Minimizar</string>
+    <string name="obj_folder_title">Arquivos de materiais e texturas</string>
+    <string name="obj_folder_message">%1$s usa arquivos que estão ao lado dele: %2$s. O Android deu ao aplicativo apenas o arquivo escolhido. Escolha a pasta em que ele está para carregá-los também.</string>
+    <string name="obj_folder_choose">Escolher pasta</string>
 </resources>

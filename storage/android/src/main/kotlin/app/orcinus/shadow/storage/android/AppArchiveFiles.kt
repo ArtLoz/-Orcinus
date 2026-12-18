@@ -9,6 +9,7 @@ import app.orcinus.shadow.core.model.ModelPath
 import app.orcinus.shadow.core.model.OrcaText
 import app.orcinus.shadow.storage.api.ArchiveExtraction
 import app.orcinus.shadow.storage.api.ArchiveFiles
+import app.orcinus.shadow.storage.api.ObjCompanions
 import java.io.File
 import java.io.IOException
 import java.util.zip.ZipException
@@ -19,7 +20,10 @@ import kotlinx.coroutines.withContext
 /**
  * The ZIP archives of Plater::preview_zip_archive(): the document is copied
  * into the app's cache, where its central directory is read as miniz reads it,
- * and the files picked are unzipped into a folder of app storage.
+ * and the files picked are unzipped into a folder of app storage. An OBJ file
+ * that names MTL files goes into a folder of its own, with the files it names
+ * that the archive holds beside it, where they were beside it in the archive
+ * (ObjCompanions): the desktop app unzips the OBJ file alone.
  */
 class AppArchiveFiles(context: Context) : ArchiveFiles {
     private val applicationContext = context.applicationContext
@@ -54,12 +58,17 @@ class AppArchiveFiles(context: Context) : ArchiveFiles {
         try {
             ZipFile(file).use { zip ->
                 val unzipped = mutableListOf<ModelPath>()
-                for (wanted in entries) {
+                for ((index, wanted) in entries.withIndex()) {
                     // The path and the size together find the file, as the desktop app finds it.
                     val entry = zip.entries().asSequence().firstOrNull { it.name.replace('\\', '/') == wanted.path && it.size == wanted.size } ?: continue
-                    val target = uniqueFile(folder, wanted.path.substringAfterLast('/'))
+                    val fileName = wanted.path.substringAfterLast('/')
+                    val withCompanions = fileName.endsWith(OBJ, ignoreCase = true) &&
+                        zip.getInputStream(entry).buffered().use(ObjCompanions::materialLibraries).isNotEmpty()
+                    val target = if (withCompanions) File(File(folder, "$OBJ_FOLDER$index"), fileName) else uniqueFile(folder, fileName)
                     try {
+                        target.parentFile?.mkdirs()
                         zip.getInputStream(entry).use { input -> target.outputStream().use { input.copyTo(it) } }
+                        if (withCompanions) ObjCompanions.complete(target, ObjCompanions.fromZip(zip, entry.name))
                     } catch (error: IOException) {
                         // TRN: First argument = path to file, second argument = error description
                         return@withContext ArchiveExtraction.Failure(OrcaText("Failed to unzip file to %1%: %2%", listOf(target.path, error.message.orEmpty())))
@@ -123,6 +132,8 @@ class AppArchiveFiles(context: Context) : ArchiveFiles {
 
     private companion object {
         const val UNZIPPED_FOLDER = "unzipped"
+        const val OBJ = ".obj"
+        const val OBJ_FOLDER = "obj-"
         const val ARCHIVE_COPY = "archive.zip"
     }
 }

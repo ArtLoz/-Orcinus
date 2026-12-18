@@ -45,7 +45,8 @@ function Invoke-Adb {
 Invoke-Adb @('shell', "rm -rf $deviceDir/data $deviceDir/tmp $deviceDir/orca && mkdir -p $deviceDir/tmp $deviceDir/orca/data $deviceDir/orca/resources")
 Invoke-Adb @('push', $testData, "$deviceDir/")
 
-if ($Suite -contains 'orca_engine_adapter_tests') {
+# OrcaSlicer's own G-code tests read vendor profiles from PROFILES_DIR too.
+if ($Suite -contains 'orca_engine_adapter_tests' -or $Suite -contains 'fff_print_tests') {
     # Same layout the app materializes: every vendor profile and the runtime
     # tables in resources; the engine installs vendor bundles into data/system.
     # The 12 000 profile files go over adb as one archive. calib holds the
@@ -57,7 +58,7 @@ if ($Suite -contains 'orca_engine_adapter_tests') {
     $images = Get-ChildItem -LiteralPath (Join-Path $orcaResources 'images') -File |
         Where-Object { $_.Name -like 'bbl_bed_*.svg' -or $_.Name -eq 'orca_bed_pct_left.svg' -or $_.Name -like '*_extruder_only_area*.svg' -or $_.Name -eq 'bbl_cali_lines.svg' } |
         ForEach-Object { "images/$($_.Name)" }
-    & "$env:SystemRoot\System32\tar.exe" -cf $archive -C $orcaResources profiles profiles_template info flush printers handy_models calib @images
+    & "$env:SystemRoot\System32\tar.exe" -cf $archive -C $orcaResources profiles profiles_template info flush printers handy_models calib textures filament_mixing @images
     if ($LASTEXITCODE -ne 0) {
         throw 'Unable to archive the Orca resources'
     }

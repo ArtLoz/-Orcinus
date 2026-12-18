@@ -30,6 +30,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import app.orcinus.shadow.core.designsystem.component.OrcaIconButton
+import app.orcinus.shadow.core.model.AppConfigKeys
+import app.orcinus.shadow.core.model.ExtruderSyncOutcome
 import app.orcinus.shadow.core.model.FilamentTemperatureWarning
 import app.orcinus.shadow.core.model.PresetSave
 import app.orcinus.shadow.core.model.SearchCatalogOutcome
@@ -86,6 +88,7 @@ import app.orcinus.shadow.domain.plate.ObservePlateUseCase
 import app.orcinus.shadow.domain.plate.PresetSettingsTabs
 import app.orcinus.shadow.domain.plate.SetBedShapeUseCase
 import app.orcinus.shadow.domain.plate.SelectPresetUseCase
+import app.orcinus.shadow.domain.preferences.AppPreferences
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
@@ -112,6 +115,8 @@ class PresetSettingsViewModel(
     private val settingsTabs: PresetSettingsTabs,
     private val setBedShape: SetBedShapeUseCase,
     private val bedShapeFiles: BedShapeFilesUseCase? = null,
+    /** The app configuration, whose imex_pre_slice_warnings the printer tab's check box shows and sets. */
+    private val preferences: AppPreferences? = null,
 ) : ViewModel() {
     private val plate: StateFlow<PlateState> = observePlate()
 
@@ -161,9 +166,9 @@ class PresetSettingsViewModel(
         if (kind == PresetKind.FILAMENT) selectPreset.finishFilamentEdit()
     }
 
-    fun resolvePresetChange(action: PresetChangeAction) = selectPreset.resolve(action)
+    fun resolvePresetChange(action: PresetChangeAction, unticked: List<String>) = selectPreset.resolve(action, unticked)
 
-    fun savePresetChange(save: PresetSave) = selectPreset.save(save)
+    fun savePresetChange(save: PresetSave, unticked: List<String>) = selectPreset.save(save, unticked)
 
     fun cancelPresetChange() = selectPreset.cancelPresetChange()
 
@@ -190,7 +195,18 @@ class PresetSettingsViewModel(
     /** BedShapeDialog: the printable area of the edited printer, and the shape it is set to. */
     suspend fun bedShape(): BedShapeOutcome = settingsTabs.bedShape()
 
+    /** Tab::m_extruder_sync's button: what its dialog offers. */
+    suspend fun extruderSync(kind: PresetKind): ExtruderSyncOutcome = settingsTabs.extruderSync(kind)
+
     suspend fun setBedShape(shape: BedShape) = setBedShape.invoke(shape)
+
+    /** TabPrinter's "Pre-slice warnings": on unless the app configuration says "false". */
+    fun imexPreSliceWarnings(): Boolean = preferences?.values?.value?.get(AppConfigKeys.IMEX_PRE_SLICE_WARNINGS) != "false"
+
+    fun setImexPreSliceWarnings(enabled: Boolean) {
+        val preferences = preferences ?: return
+        viewModelScope.launch { preferences.set(AppConfigKeys.IMEX_PRE_SLICE_WARNINGS, if (enabled) "true" else "false") }
+    }
 
     /** BedShapeDialog's files and drawing. */
     val bedFiles: BedShapeFileActions = bedShapeFiles?.let { use ->
@@ -256,8 +272,11 @@ fun PresetSettingsRoute(
             bedShapeFiles = viewModel.bedFiles,
             gcodePlaceholders = viewModel::gcodePlaceholders,
             gcodePlaceholder = viewModel::gcodePlaceholder,
+            extruderSync = viewModel::extruderSync,
             filamentTemperatureWarning = viewModel::filamentTemperatureWarning,
             suppressFilamentTemperatureWarning = viewModel::suppressFilamentTemperatureWarning,
+            imexPreSliceWarnings = viewModel::imexPreSliceWarnings,
+            setImexPreSliceWarnings = viewModel::setImexPreSliceWarnings,
         ),
         presetChange = PresetChangeActions(
             resolve = viewModel::resolvePresetChange,

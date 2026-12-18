@@ -29,6 +29,8 @@ parcelable PresetSettingsParcel {
     /** Tab::m_variant_combo: the extruder variants of the filament tab, and the shown one. */
     @nullable String[] variants;
     int variant;
+    /** Tab::m_extruder_sync beside the switch: whether it is enabled. */
+    boolean extruderSync;
     @nullable SettingStateParcel[] settings;
     @nullable String saveName;
     boolean saveNameCopySuffix;

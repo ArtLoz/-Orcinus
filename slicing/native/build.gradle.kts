@@ -125,8 +125,14 @@ val prepareOrcaAssets = tasks.register<PrepareOrcaAssets>("prepareOrcaAssets") {
         orcaResourcesDirectory.dir("profiles_template").asFileTree.matching { include("**/*.json") },
         // MenuFactory::append_submenu_add_handy_model()
         orcaResourcesDirectory.dir("handy_models").asFileTree.matching { include("*.drc", "*.3mf") },
-        // The models of the Calibration menu (Plater::calib_*).
-        orcaResourcesDirectory.dir("calib").asFileTree.matching { include("**/*.drc", "**/*.3mf") },
+        // The models of the Calibration menu (Plater::calib_*), with the belt temperature
+        // towers' provini of every range (belt_temp_tower_asset()).
+        orcaResourcesDirectory.dir("calib").asFileTree.matching { include("**/*.drc", "**/*.3mf", "temperature_tower/belt_temp_tower_*.stl") },
+        // ColorDecomposeRecipe's standard_color_recipes.json: the recipes of Decompose Color
+        // and the one-click auto-mix, and FilamentMixer's measured blends.
+        orcaResourcesDirectory.dir("filament_mixing"),
+        // TextureLibrary's shipped height maps (GLGizmoTextureDisplacement).
+        orcaResourcesDirectory.dir("textures/displacement").asFileTree.matching { include("*.png") },
         // The pictures PartPlate::render_logo() lays on a Bambu Lab plate: its
         // plate type's, the extruders' own areas and the calibration lines.
         orcaResourcesDirectory.dir("images").asFileTree.matching {
@@ -136,7 +142,7 @@ val prepareOrcaAssets = tasks.register<PrepareOrcaAssets>("prepareOrcaAssets") {
         // (Sidebar::update_all_preset_comboboxes()), with what it loads, and
         // Elegoo's LAN page of a Centauri Carbon 2 (ElegooLink::get_print_host_webui()).
         orcaResourcesDirectory.dir("web").asFileTree.matching {
-            include("orca/**", "data/text.js", "homepage/js/jquery-3.6.0.min.js", "homepage/js/json2.js", "homepage/js/globalapi.js", "homepage/js/home.js")
+            include("orca/**", "include/i18n.js", "include/jquery-3.6.0.min.js", "homepage/js/json2.js", "homepage/js/globalapi.js", "homepage/js/home.js")
             include("elegoolink/**")
         },
     )

@@ -12,12 +12,15 @@ import app.orcinus.shadow.core.model.AssemblyAction
 import app.orcinus.shadow.core.model.BedPreview
 import app.orcinus.shadow.core.model.BedShape
 import app.orcinus.shadow.core.model.BedShapeOutcome
+import app.orcinus.shadow.core.model.BeltPurgeTowerOutcome
 import app.orcinus.shadow.core.model.BrimEarHit
 import app.orcinus.shadow.core.model.BrimEarsOutcome
 import app.orcinus.shadow.core.model.BrimPoint
 import app.orcinus.shadow.core.model.CalibrationParams
 import app.orcinus.shadow.core.model.CalibrationPrinterOutcome
 import app.orcinus.shadow.core.model.ClippingPlane
+import app.orcinus.shadow.core.model.ColorDecomposeMode
+import app.orcinus.shadow.core.model.ColorDecomposition
 import app.orcinus.shadow.core.model.ComparedPresets
 import app.orcinus.shadow.core.model.ConfigExportKind
 import app.orcinus.shadow.core.model.ConfigExportOptionsOutcome
@@ -37,10 +40,14 @@ import app.orcinus.shadow.core.model.CutPartsOutcome
 import app.orcinus.shadow.core.model.CutPlaneOutcome
 import app.orcinus.shadow.core.model.DirtyPresetsOutcome
 import app.orcinus.shadow.core.model.EmbossPlacement
+import app.orcinus.shadow.core.model.EmbossTransform
 import app.orcinus.shadow.core.model.EmbossVolumeOutcome
 import app.orcinus.shadow.core.model.EngineStatus
 import app.orcinus.shadow.core.model.ExportedMesh
+import app.orcinus.shadow.core.model.ExtruderCopy
+import app.orcinus.shadow.core.model.ExtruderSyncOutcome
 import app.orcinus.shadow.core.model.FilamentPresetChoice
+import app.orcinus.shadow.core.model.FilamentColorCodesOutcome
 import app.orcinus.shadow.core.model.FilamentPresetsOutcome
 import app.orcinus.shadow.core.model.FilamentTemperatureWarning
 import app.orcinus.shadow.core.model.FlatteningPlanesOutcome
@@ -55,15 +62,17 @@ import app.orcinus.shadow.core.model.LayerEditingOutcome
 import app.orcinus.shadow.core.model.LayerGcode
 import app.orcinus.shadow.core.model.LayerHeightEdit
 import app.orcinus.shadow.core.model.Manipulation
+import app.orcinus.shadow.core.model.MeasureEditOutcome
 import app.orcinus.shadow.core.model.MeasureHoverOutcome
 import app.orcinus.shadow.core.model.MeasureOutcome
 import app.orcinus.shadow.core.model.MeasureRay
 import app.orcinus.shadow.core.model.MeasureReset
-import app.orcinus.shadow.core.model.MeasureEditOutcome
 import app.orcinus.shadow.core.model.MeasuredVolume
 import app.orcinus.shadow.core.model.MeshBooleanOperation
 import app.orcinus.shadow.core.model.MeshExportOutcome
 import app.orcinus.shadow.core.model.MeshFormat
+import app.orcinus.shadow.core.model.MixedFilament
+import app.orcinus.shadow.core.model.MixedFilamentPreview
 import app.orcinus.shadow.core.model.ModelInspectionOutcome
 import app.orcinus.shadow.core.model.ModelLoad
 import app.orcinus.shadow.core.model.ModelLoadOutcome
@@ -72,9 +81,9 @@ import app.orcinus.shadow.core.model.ModelSettings
 import app.orcinus.shadow.core.model.ModelSettingsOutcome
 import app.orcinus.shadow.core.model.ModelSettingsRequest
 import app.orcinus.shadow.core.model.ModelSource
-import app.orcinus.shadow.core.model.ObjColorChoice
 import app.orcinus.shadow.core.model.ObjectCut
 import app.orcinus.shadow.core.model.ObjectEdit
+import app.orcinus.shadow.core.model.ObjectMass
 import app.orcinus.shadow.core.model.OrcaText
 import app.orcinus.shadow.core.model.OutputPath
 import app.orcinus.shadow.core.model.PaintKind
@@ -92,6 +101,7 @@ import app.orcinus.shadow.core.model.PlateValidation
 import app.orcinus.shadow.core.model.Point2
 import app.orcinus.shadow.core.model.PresetBundlesOutcome
 import app.orcinus.shadow.core.model.PresetChangeAction
+import app.orcinus.shadow.core.model.PresetChangeAnswer
 import app.orcinus.shadow.core.model.PresetChoice
 import app.orcinus.shadow.core.model.PresetComparisonOutcome
 import app.orcinus.shadow.core.model.PresetCreationOutcome
@@ -126,12 +136,21 @@ import app.orcinus.shadow.core.model.SliceRequest
 import app.orcinus.shadow.core.model.SliceStage
 import app.orcinus.shadow.core.model.SlicedPlates
 import app.orcinus.shadow.core.model.SlicingProfileSelection
+import app.orcinus.shadow.core.model.StandardRecipe
 import app.orcinus.shadow.core.model.StepMeshOptions
 import app.orcinus.shadow.core.model.SvgFileEdit
 import app.orcinus.shadow.core.model.SvgPreviewOutcome
 import app.orcinus.shadow.core.model.TextStyle
 import app.orcinus.shadow.core.model.TextStylesOutcome
-import app.orcinus.shadow.core.model.EmbossTransform
+import app.orcinus.shadow.core.model.TextureDisplacementOutcome
+import app.orcinus.shadow.core.model.TextureDisplacementPreviewOutcome
+import app.orcinus.shadow.core.model.TextureImportChoice
+import app.orcinus.shadow.core.model.TextureImportOutcome
+import app.orcinus.shadow.core.model.TextureJob
+import app.orcinus.shadow.core.model.TextureLayerEdit
+import app.orcinus.shadow.core.model.TextureLibraryEntry
+import app.orcinus.shadow.core.model.TexturePaintingOutcome
+import app.orcinus.shadow.core.model.TexturePaintingRequest
 import app.orcinus.shadow.core.model.ThumbnailImage
 import app.orcinus.shadow.core.model.ThumbnailSizesOutcome
 import app.orcinus.shadow.core.model.Transform3
@@ -156,6 +175,7 @@ import app.orcinus.shadow.slicing.api.PresetSettingsEditor
 import app.orcinus.shadow.slicing.api.ProfileUpdater
 import app.orcinus.shadow.slicing.api.SliceProgressListener
 import app.orcinus.shadow.slicing.api.SlicerEngine
+import app.orcinus.shadow.slicing.api.TextureDisplacementEditor
 import app.orcinus.shadow.slicing.api.Troubleshooting
 import app.orcinus.shadow.slicing.api.profilesOverviewOf
 import kotlinx.coroutines.CancellationException
@@ -178,7 +198,7 @@ import kotlinx.coroutines.withContext
 class RemoteSlicerEngine(
     context: Context,
     private val serviceClass: Class<out SlicerService<*>>,
-) : SlicerEngine, PlateInspector, PresetManager, PresetSettingsEditor, AppConfigStore, LayerHeightEditor, EmbossEditor, PlateMeasurer, BrimEarsEditor, ProfileUpdater, Troubleshooting {
+) : SlicerEngine, PlateInspector, PresetManager, PresetSettingsEditor, AppConfigStore, LayerHeightEditor, EmbossEditor, PlateMeasurer, BrimEarsEditor, TextureDisplacementEditor, ProfileUpdater, Troubleshooting {
     private val applicationContext = context.applicationContext
     private val lock = Any()
 
@@ -267,7 +287,7 @@ class RemoteSlicerEngine(
         chosen: Boolean,
         stepMeshes: Map<Int, StepMeshOptions>,
         askMulti: Boolean,
-        objColors: Map<Int, ObjColorChoice>,
+        textures: Map<Int, TextureImportChoice>,
         progress: (percent: Int, file: String) -> Unit,
     ): ModelLoadOutcome {
         // One-way calls may arrive after the load answered; those are dropped.
@@ -291,8 +311,9 @@ class RemoteSlicerEngine(
                     chosen,
                     stepMeshes.toArray(sources.size),
                     askMulti,
-                    objColors.toCounts(sources.size),
-                    objColors.toFilaments(sources.size),
+                    textures.toAnswers(sources.size),
+                    textures.toCounts(sources.size),
+                    textures.toFilaments(sources.size),
                     listener,
                 ).toModelLoadOutcome()
             }
@@ -615,8 +636,8 @@ class RemoteSlicerEngine(
         }
     }
 
-    override suspend fun generateBrimEars(points: List<BrimPoint>, maxAngle: Double, detectionRadius: Double, headDiameter: Double): List<BrimPoint> =
-        remote({ points }) { BrimPoint.of(generateBrimEars(with(BrimPoint) { points.values() }, maxAngle, detectionRadius, headDiameter) ?: DoubleArray(0)) }
+    override suspend fun generateBrimEars(points: List<BrimPoint>, maxAngle: Double, detectionRadius: Double, headRadius: Double): List<BrimPoint> =
+        remote({ points }) { BrimPoint.of(generateBrimEars(with(BrimPoint) { points.values() }, maxAngle, detectionRadius, headRadius) ?: DoubleArray(0)) }
 
     override suspend fun checkBrimEars(points: List<BrimPoint>): List<Int> =
         remote({ emptyList() }) { checkBrimEars(with(BrimPoint) { points.values() })?.toList().orEmpty() }
@@ -801,7 +822,6 @@ class RemoteSlicerEngine(
         source: ModelPath,
         profiles: SlicingProfileSelection,
         prefix: ScenePath,
-        objColor: ObjColorChoice?,
     ): ModelLoadOutcome = remote({ ModelLoadOutcome.Failure(it) }) {
         reloadVolumes(
             plate.toParcels(),
@@ -810,7 +830,6 @@ class RemoteSlicerEngine(
             source.value,
             profiles.toParcel(),
             prefix.value,
-            objColor?.clusterFilaments?.toIntArray(),
         ).toModelLoadOutcome()
     }
 
@@ -834,13 +853,123 @@ class RemoteSlicerEngine(
 
     override suspend fun releaseStepFile() = remote({}) { releaseStepFile() }
 
-    override suspend fun objColorClusters(source: ModelPath, count: Int): List<String> =
-        remote({ emptyList() }) { objColorClusters(source.value, count).toList() }
+    override suspend fun texturePainting(
+        source: ModelPath,
+        request: TexturePaintingRequest,
+        prefix: ScenePath,
+        progress: (percent: Int) -> Unit,
+    ): TexturePaintingOutcome {
+        // One-way calls may arrive after the computation answered; those are dropped.
+        val running = Any()
+        var open = true
+        val listener = object : IModelLoadProgress.Stub() {
+            override fun onProgress(percent: Int, file: String) = synchronized(running) {
+                if (open) progress(percent)
+            }
+        }
+        return try {
+            remote({ TexturePaintingOutcome.Failed }) {
+                texturePainting(source.value, request.colorCount, request.smooth, request.repair.name, prefix.value, listener).toOutcome()
+            }
+        } finally {
+            synchronized(running) { open = false }
+        }
+    }
 
-    override suspend fun releaseObjColors() = remote({}) { releaseObjColors() }
+    @OptIn(ExperimentalCoroutinesApi::class)
+    override fun cancelTexturePainting() {
+        val current = synchronized(lock) { connected?.takeIf { it.isCompleted } } ?: return
+        try {
+            current.getCompleted().cancelTexturePainting()
+        } catch (_: RemoteException) {
+            // The engine process is gone, and the computation with it.
+        }
+    }
 
-    override suspend fun objColorPreview(source: ModelPath, choice: ObjColorChoice, prefix: ScenePath): ModelLoadOutcome =
-        remote({ ModelLoadOutcome.Failure(it) }) { objColorPreview(source.value, choice.clusterFilaments.toIntArray(), prefix.value).toModelLoadOutcome() }
+    override suspend fun releaseTextures() = remote({}) { releaseTextures() }
+
+    override suspend fun textureDisplacement(plateObject: PlacedModel, profiles: SlicingProfileSelection, prefix: ScenePath): TextureDisplacementOutcome =
+        remote({ TextureDisplacementOutcome.Failure(it) }) {
+            textureDisplacement(listOf(plateObject).toParcels().first(), profiles.toParcel(), prefix.value).toTextureDisplacementOutcome()
+        }
+
+    override suspend fun editTextureDisplacement(
+        plateObject: PlacedModel,
+        edit: TextureLayerEdit,
+        profiles: SlicingProfileSelection,
+        prefix: ScenePath,
+    ): TextureDisplacementOutcome = remote({ TextureDisplacementOutcome.Failure(it) }) {
+        editTextureDisplacement(listOf(plateObject).toParcels().first(), edit.toParcel(), profiles.toParcel(), prefix.value).toTextureDisplacementOutcome()
+    }
+
+    override suspend fun previewTextureDisplacement(
+        plateObject: PlacedModel,
+        profiles: SlicingProfileSelection,
+        prefix: ScenePath,
+        progress: (percent: Int) -> Unit,
+        job: TextureJob,
+    ): TextureDisplacementPreviewOutcome {
+        // One-way calls may arrive after the preview answered; those are dropped.
+        val running = Any()
+        var open = true
+        val listener = object : IModelLoadProgress.Stub() {
+            override fun onProgress(percent: Int, file: String) = synchronized(running) {
+                if (open) progress(percent)
+            }
+        }
+        return try {
+            remote({ TextureDisplacementPreviewOutcome.Failure(it) }) {
+                previewTextureDisplacement(listOf(plateObject).toParcels().first(), profiles.toParcel(), prefix.value, listener, job.toParcel())
+                    .toTextureDisplacementPreviewOutcome()
+            }
+        } finally {
+            synchronized(running) { open = false }
+        }
+    }
+
+    override suspend fun bakeTextureDisplacement(
+        plate: List<PlacedModel>,
+        index: Int,
+        profiles: SlicingProfileSelection,
+        prefix: ScenePath,
+        progress: (percent: Int) -> Unit,
+        job: TextureJob,
+    ): ModelLoadOutcome {
+        // One-way calls may arrive after the bake answered; those are dropped.
+        val running = Any()
+        var open = true
+        val listener = object : IModelLoadProgress.Stub() {
+            override fun onProgress(percent: Int, file: String) = synchronized(running) {
+                if (open) progress(percent)
+            }
+        }
+        return try {
+            remote({ ModelLoadOutcome.Failure(it) }) {
+                bakeTextureDisplacement(plate.toParcels(), index, profiles.toParcel(), prefix.value, listener, job.toParcel()).toModelLoadOutcome()
+            }
+        } finally {
+            synchronized(running) { open = false }
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    override fun cancelTextureDisplacement() {
+        // As cancelLoad(): never starts the engine process, and does not wait.
+        val current = synchronized(lock) { connected?.takeIf { it.isCompleted } } ?: return
+        try {
+            current.getCompleted().cancelTextureDisplacement()
+        } catch (_: RemoteException) {
+            // The engine process is gone, and the preview or bake with it.
+        }
+    }
+
+    override suspend fun textureLibrary(): List<TextureLibraryEntry> =
+        remote({ emptyList() }) { textureLibrary()?.map { it.toEntry() }.orEmpty() }
+
+    override suspend fun importTexture(source: String, name: String): TextureImportOutcome =
+        remote({ TextureImportOutcome.Failure(it) }) { importTexture(source, name).toTextureImportOutcome() }
+
+    override suspend fun removeUserTexture(path: String): String? = remote({ it }) { removeUserTexture(path) }
 
     override suspend fun addPrimitive(
         plate: List<PlacedModel>,
@@ -848,8 +977,9 @@ class RemoteSlicerEngine(
         name: String,
         profiles: SlicingProfileSelection,
         prefix: ScenePath,
+        size: List<Double>,
     ): ModelLoadOutcome = remote({ ModelLoadOutcome.Failure(it) }) {
-        addPrimitive(plate.toParcels(), shape, name, profiles.toParcel(), prefix.value).toModelLoadOutcome()
+        addPrimitive(plate.toParcels(), shape, name, profiles.toParcel(), prefix.value, size.toDoubleArray()).toModelLoadOutcome()
     }
 
     override suspend fun prepareCalibration(
@@ -1036,6 +1166,19 @@ class RemoteSlicerEngine(
             }
         }
 
+    override suspend fun shiftPaintedFilaments(
+        plateObject: PlacedModel,
+        firstFilament: Int,
+        profiles: SlicingProfileSelection,
+        outputPrefix: ScenePath,
+    ): PaintingOutcome = withContext(Dispatchers.IO) {
+        try {
+            service().shiftPaintedFilaments(listOf(plateObject).toParcels().first(), firstFilament, profiles.toParcel(), outputPrefix.value).toOutcome()
+        } catch (_: RemoteException) {
+            PaintingOutcome.Failure(PROCESS_DIED)
+        }
+    }
+
     override suspend fun renumberPaintedFilaments(
         plateObject: PlacedModel,
         filamentCount: Int,
@@ -1074,6 +1217,7 @@ class RemoteSlicerEngine(
                 placement.instance,
                 placement.assemblyView,
                 placement.explosionRatio,
+                placement.textureSlot,
             ).toOutcome()
         } catch (_: RemoteException) {
             PaintingOutcome.Failure(PROCESS_DIED)
@@ -1103,6 +1247,15 @@ class RemoteSlicerEngine(
     ): ScenePath? = remote({ null }) {
         paintingSection(listOf(plateObject).toParcels().first(), profiles.toParcel(), placement.columns.toDoubleArray(), plane.values(), meshPath.value)
             ?.let(::ScenePath)
+    }
+
+    override suspend fun sectionViewCut(
+        plate: List<PlacedModel>,
+        profiles: SlicingProfileSelection,
+        plane: ClippingPlane,
+        meshPath: ScenePath,
+    ): ScenePath? = remote({ null }) {
+        sectionViewCut(plate.toParcels(), profiles.toParcel(), plane.values(), meshPath.value)?.let(::ScenePath)
     }
 
     override suspend fun paint(stroke: PaintStroke, meshPrefix: ScenePath): PaintingOutcome = withContext(Dispatchers.IO) {
@@ -1175,6 +1328,16 @@ class RemoteSlicerEngine(
         }
     }
 
+    override suspend fun ensureBeltPurgeTower(
+        plate: List<PlacedModel>,
+        profiles: SlicingProfileSelection,
+        plateSettings: ModelSettings,
+        signatures: List<Long>,
+        prefix: ScenePath,
+    ): BeltPurgeTowerOutcome = remote({ BeltPurgeTowerOutcome.Failure(it) }) {
+        ensureBeltPurgeTower(plate.toParcels(), profiles.toParcel(), plateSettings.toParcel(), signatures.toLongArray(), prefix.value).toOutcome()
+    }
+
     override suspend fun flatteningPlanes(
         plateObject: PlacedModel,
         profiles: SlicingProfileSelection,
@@ -1206,8 +1369,10 @@ class RemoteSlicerEngine(
         type: VolumeType,
         profiles: SlicingProfileSelection,
         mesh: ScenePath,
+        size: List<Double>,
     ): ModelInspectionOutcome = remote(ModelInspectionOutcome::Failure) {
-        addObjectPart(listOf(plateObject).toParcels().first(), shape, type.name, profiles.toParcel(), mesh.value).toInspectionOutcome()
+        addObjectPart(listOf(plateObject).toParcels().first(), shape, type.name, profiles.toParcel(), mesh.value, size.toDoubleArray())
+            .toInspectionOutcome()
     }
 
     override suspend fun presets(): PresetsOutcome = remote(PresetsOutcome::Failure) { presets().toPresetsOutcome() }
@@ -1238,13 +1403,22 @@ class RemoteSlicerEngine(
 
     override suspend fun selectBedType(value: String): PresetsOutcome = remote(PresetsOutcome::Failure) { selectBedType(value).toPresetsOutcome() }
 
-    override suspend fun resetProjectPresets(): PresetsOutcome = remote(PresetsOutcome::Failure) { resetProjectPresets().toPresetsOutcome() }
+    override suspend fun selectNozzleVolumeType(extruder: Int, volumeType: Int): PresetsOutcome =
+        remote(PresetsOutcome::Failure) { selectNozzleVolumeType(extruder, volumeType).toPresetsOutcome() }
+
+    override suspend fun setExtruderAmsCount(extruder: Int, ams4: Int, ams1: Int): PresetsOutcome =
+        remote(PresetsOutcome::Failure) { setExtruderAmsCount(extruder, ams4, ams1).toPresetsOutcome() }
+
+    override suspend fun resetProjectPresets(kept: Map<PresetKind, List<String>>?): PresetsOutcome = remote(PresetsOutcome::Failure) {
+        val unticked = kept.orEmpty().entries.flatMap { (kind, ids) -> ids.map { kind to it } }
+        resetProjectPresets(kept != null, unticked.map { it.first.name }.toTypedArray(), unticked.map { it.second }.toTypedArray()).toPresetsOutcome()
+    }
 
     override suspend fun updateSavedPresets() = remote({ }) { updateSavedPresets() }
 
-    override suspend fun selectPreset(choice: PresetChoice, answers: List<PresetChangeAction>): PresetsOutcome =
+    override suspend fun selectPreset(choice: PresetChoice, answers: List<PresetChangeAnswer>): PresetsOutcome =
         remote(PresetsOutcome::Failure) {
-            selectPreset(choice.parcelKind(), choice.parcelValue(), answers.map(PresetChangeAction::name).toTypedArray()).toPresetsOutcome()
+            selectPreset(choice.parcelKind(), choice.parcelValue(), answers.toParcels()).toPresetsOutcome()
         }
 
     override suspend fun setupPrinters(): SetupPrintersOutcome =
@@ -1256,8 +1430,17 @@ class RemoteSlicerEngine(
     override suspend fun setupChangesInstallation(models: List<String>, filaments: List<String>): Boolean =
         remote({ false }) { setupChangesInstallation(models.toTypedArray(), filaments.toTypedArray()) }
 
-    override suspend fun applySetup(models: List<String>, filaments: List<String>, keepChanges: Boolean): PresetsOutcome =
-        remote(PresetsOutcome::Failure) { applySetup(models.toTypedArray(), filaments.toTypedArray(), keepChanges).toPresetsOutcome() }
+    override suspend fun applySetup(models: List<String>, filaments: List<String>, keepChanges: Boolean, unticked: Map<PresetKind, List<String>>): PresetsOutcome =
+        remote(PresetsOutcome::Failure) {
+            val changes = unticked.entries.flatMap { (kind, ids) -> ids.map { kind to it } }
+            applySetup(
+                models.toTypedArray(),
+                filaments.toTypedArray(),
+                keepChanges,
+                changes.map { it.first.name }.toTypedArray(),
+                changes.map { it.second }.toTypedArray(),
+            ).toPresetsOutcome()
+        }
 
     override suspend fun applyDefaultSetup(): PresetsOutcome = remote(PresetsOutcome::Failure) { applyDefaultSetup().toPresetsOutcome() }
 
@@ -1411,7 +1594,8 @@ class RemoteSlicerEngine(
             addFilamentPreset(filamentId, printer, preset, answers.keys.toTypedArray(), answers.values.toBooleanArray()).toPresetCreationOutcome()
         }
 
-    override suspend fun addFilament(color: String?): PresetsOutcome = remote(PresetsOutcome::Failure) { addFilament(color).toPresetsOutcome() }
+    override suspend fun addFilament(color: String?, preset: String?): PresetsOutcome =
+        remote(PresetsOutcome::Failure) { addFilament(color, preset).toPresetsOutcome() }
 
     override suspend fun removeFilament(index: Int): PresetsOutcome =
         remote(PresetsOutcome::Failure) { removeFilament(index).toPresetsOutcome() }
@@ -1429,8 +1613,26 @@ class RemoteSlicerEngine(
     override suspend fun selectFilament(index: Int, name: ProfileId, action: PresetChangeAction): PresetsOutcome =
         remote(PresetsOutcome::Failure) { selectFilament(index, name.value, action.name).toPresetsOutcome() }
 
-    override suspend fun setFilamentColor(index: Int, color: String): PresetsOutcome =
-        remote(PresetsOutcome::Failure) { setFilamentColor(index, color).toPresetsOutcome() }
+    override suspend fun setFilamentColor(index: Int, colors: List<String>, gradient: Boolean): PresetsOutcome =
+        remote(PresetsOutcome::Failure) { setFilamentColor(index, colors.toTypedArray(), gradient).toPresetsOutcome() }
+
+    override suspend fun addMixedFilament(mix: MixedFilament): PresetsOutcome =
+        remote(PresetsOutcome::Failure) { addMixedFilament(mix.toParcel()).toPresetsOutcome() }
+
+    override suspend fun editMixedFilament(slot: Int, mix: MixedFilament): PresetsOutcome =
+        remote(PresetsOutcome::Failure) { editMixedFilament(slot, mix.toParcel()).toPresetsOutcome() }
+
+    override suspend fun previewMixedFilament(mix: MixedFilament): MixedFilamentPreview? =
+        remote({ null }) { previewMixedFilament(mix.toParcel())?.toPreview() }
+
+    override suspend fun filamentColorCodes(index: Int): FilamentColorCodesOutcome =
+        remote(FilamentColorCodesOutcome::Failure) { filamentColorCodes(index).toFilamentColorCodesOutcome() }
+
+    override suspend fun decomposeColor(slot: Int, target: String, preferredType: String): ColorDecomposition? =
+        remote({ null }) { decomposeColor(slot, target, preferredType)?.toDecomposition() }
+
+    override suspend fun standardRecipes(colors: List<String>, mode: ColorDecomposeMode): List<StandardRecipe?>? =
+        remote({ null }) { standardRecipes(colors.toTypedArray(), mode.ordinal)?.map { it.toRecipe() } }
 
     override suspend fun printerConnection(): PrinterConnectionOutcome =
         remote(PrinterConnectionOutcome::Failure) { printerConnection().toPrinterConnectionOutcome() }
@@ -1500,6 +1702,19 @@ class RemoteSlicerEngine(
         setRammingParameters(kind.name, page, parameters, answers.keys.toTypedArray(), answers.values.toBooleanArray()).toPresetSettingsOutcome()
     }
 
+    override suspend fun setImexModes(
+        kind: PresetKind,
+        page: String,
+        names: List<String>,
+        tools: List<String>,
+        gcodes: List<String>,
+        answers: Map<String, Boolean>,
+    ): PresetSettingsOutcome = remote(PresetSettingsOutcome::Failure) {
+        setImexModes(
+            kind.name, page, names.toTypedArray(), tools.toTypedArray(), gcodes.toTypedArray(), answers.keys.toTypedArray(), answers.values.toBooleanArray(),
+        ).toPresetSettingsOutcome()
+    }
+
     override suspend fun bedShape(): BedShapeOutcome = remote(BedShapeOutcome::Failure) { bedShape().toBedShapeOutcome() }
 
     override suspend fun loadBedShape(path: ModelPath): BedShapeOutcome =
@@ -1559,14 +1774,40 @@ class RemoteSlicerEngine(
             ).toPresetSettingsOutcome()
         }
 
+    override suspend fun extruderSync(kind: PresetKind, page: String): ExtruderSyncOutcome =
+        remote(ExtruderSyncOutcome::Failure) { extruderSync(kind.name, page).toExtruderSyncOutcome() }
+
+    override suspend fun syncExtruders(
+        kind: PresetKind,
+        page: String,
+        copies: List<ExtruderCopy>,
+        answers: Map<String, Boolean>,
+    ): PresetSettingsOutcome =
+        remote(PresetSettingsOutcome::Failure) {
+            syncExtruders(
+                kind.name,
+                page,
+                copies.map(ExtruderCopy::key).toTypedArray(),
+                copies.map(ExtruderCopy::index).toIntArray(),
+                answers.keys.toTypedArray(),
+                answers.values.toBooleanArray(),
+            ).toPresetSettingsOutcome()
+        }
+
     override suspend fun settingTooltip(kind: PresetKind, id: String): List<OrcaText> =
         remote({ emptyList() }) { settingTooltip(kind.name, id).toTexts() }
 
     override suspend fun checkPresetName(kind: PresetKind, name: String): PresetNameOutcome =
         remote(PresetNameOutcome::Failure) { checkPresetName(kind.name, name).toPresetNameOutcome() }
 
-    override suspend fun savePreset(kind: PresetKind, name: String, detach: Boolean, saveToProject: Boolean): PresetSettingsOutcome =
-        remote(PresetSettingsOutcome::Failure) { savePreset(kind.name, name, detach, saveToProject).toPresetSettingsOutcome() }
+    override suspend fun savePreset(
+        kind: PresetKind,
+        name: String,
+        detach: Boolean,
+        saveToProject: Boolean,
+        unticked: List<String>,
+    ): PresetSettingsOutcome =
+        remote(PresetSettingsOutcome::Failure) { savePreset(kind.name, name, detach, saveToProject, unticked.toTypedArray()).toPresetSettingsOutcome() }
 
     override suspend fun filamentTemperatureWarning(): FilamentTemperatureWarning? =
         remote({ null }) { filamentTemperatureWarning().takeIf { it.size == 2 }?.let { FilamentTemperatureWarning(it[0], it[1]) } }
@@ -1692,8 +1933,20 @@ class RemoteSlicerEngine(
     override suspend fun validatePlate(plate: List<PlacedModel>, profiles: SlicingProfileSelection, plateSettings: ModelSettings): PlateValidation? =
         remote({ null }) { validatePlate(plate.toParcels(), profiles.toParcel(), plateSettings.toParcel()) }?.toPlateValidation()
 
+    override suspend fun imexPreSliceWarnings(
+        plate: List<PlacedModel>,
+        profiles: SlicingProfileSelection,
+        plateSettings: List<ModelSettings>,
+        plates: List<Int>,
+    ): List<List<String>> = remote({ plates.map { emptyList() } }) {
+        imexPreSliceWarnings(plate.toParcels(), profiles.toParcel(), plateSettings.map { it.toParcel() }.toTypedArray(), plates.toIntArray()).toImexWarnings()
+    }
+
     override suspend fun overhangNormalZ(profiles: SlicingProfileSelection): Float? =
         remote({ Double.NaN }) { overhangNormalZ(profiles.toParcel()) }.takeUnless(Double::isNaN)?.toFloat()
+
+    override suspend fun objectMasses(plate: List<PlacedModel>, profiles: SlicingProfileSelection): List<ObjectMass>? =
+        remote({ null }) { objectMasses(plate.toParcels(), profiles.toParcel()) }?.toObjectMasses()
 
     override suspend fun thumbnailSizes(profiles: SlicingProfileSelection): ThumbnailSizesOutcome =
         remote(ThumbnailSizesOutcome::Failure) { thumbnailSizes(profiles.toParcel()).toThumbnailSizesOutcome() }

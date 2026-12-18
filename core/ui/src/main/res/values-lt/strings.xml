@@ -81,4 +81,7 @@
     <string name="plate_locked">Plokštė užrakinta</string>
     <string name="post_process_skipped">Proceso nustatymuose nurodyti papildomo apdorojimo scenarijai nebuvo vykdyti: Android jų paleisti negali.</string>
     <string name="notification_minimize">Sumažinti</string>
+    <string name="obj_folder_title">Medžiagų ir tekstūrų failai</string>
+    <string name="obj_folder_message">%1$s naudoja šalia esančius failus: %2$s. Android programai suteikė tik pasirinktą failą. Pasirinkite aplanką, kuriame jis yra, kad būtų įkelti ir jie.</string>
+    <string name="obj_folder_choose">Pasirinkti aplanką</string>
 </resources>

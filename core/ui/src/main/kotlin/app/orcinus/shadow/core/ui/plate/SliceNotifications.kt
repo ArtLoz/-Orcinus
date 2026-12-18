@@ -57,7 +57,7 @@ fun ProvideOrcaNotificationLabels(content: @Composable () -> Unit) {
 
 /**
  * SlicingProgressNotification's completed state: the complete icon and
- * "Slice ok." in bold, for three seconds (get_duration()) after every slice
+ * "Slice complete" in bold, for three seconds (get_duration()) after every slice
  * that went through ([completions] counts them), with its close button. A
  * slice that finished before the canvas showed is not announced again. It
  * stays composed while a slice runs ([sliceRunning]), when the progress takes
@@ -70,7 +70,7 @@ fun SliceCompletedNotification(completions: Int, sliceRunning: Boolean = false, 
     SliceEndedNotification(completions, sliceRunning, tips) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Image(painterResource(DesignR.drawable.orca_notification_slicing_complete), contentDescription = null, modifier = Modifier.size(24.dp))
-            Row(Modifier.padding(start = 6.dp)) { OrcaNotificationText(orcaString("Slice ok."), emphasized = true) }
+            Row(Modifier.padding(start = 6.dp)) { OrcaNotificationText(orcaString("Slice complete"), emphasized = true) }
         }
     }
 
@@ -168,7 +168,7 @@ fun ExportFinishedNotification(name: String, onClose: () -> Unit) {
 @Composable
 fun SeqPrintInfoNotification(onClose: () -> Unit) {
     OrcaNotification(onClose = onClose) {
-        OrcaNotificationText(orcaString("Print By Object: \nSuggest to use auto-arrange to avoid collisions when printing."))
+        OrcaNotificationText(orcaString("Print By Object:\nWe suggest using auto-arrange to avoid collisions when printing."))
     }
 }
 
@@ -227,15 +227,15 @@ fun UpdatedItemsInfoNotification(count: Int, loads: Int) {
 }
 
 /**
- * NotificationType::PresetUpdateAvailable: "Configuration can update now.",
- * whose "Detail." opens MsgUpdateConfig ([onDetail]) and closes it. It stays
+ * NotificationType::PresetUpdateAvailable: "A new configuration is available. Update now?",
+ * whose "More" opens MsgUpdateConfig ([onDetail]) and closes it. It stays
  * until then or its close button.
  */
 @Composable
 fun ProfileUpdateAvailableNotification(onDetail: () -> Unit, onClose: () -> Unit) {
     OrcaNotification(onClose = onClose) {
-        OrcaNotificationText(orcaString("Configuration can update now."))
-        OrcaNotificationLink(orcaString("Detail."), onClick = onDetail)
+        OrcaNotificationText(orcaString("A new configuration is available. Update now?"))
+        OrcaNotificationLink(orcaString("More"), onClick = onDetail)
     }
 }
 
@@ -247,7 +247,7 @@ fun ProfileUpdateAvailableNotification(onDetail: () -> Unit, onClose: () -> Unit
 @Composable
 fun ProfileUpdateFinishedNotification(vendor: String, version: String, onClose: () -> Unit) {
     OrcaNotification(onClose = onClose) {
-        OrcaNotificationText(orcaString("Configuration package: ") + vendor + orcaString(" updated to ") + version)
+        OrcaNotificationText(orcaText(OrcaText("Configuration package: %1% updated to %2%", listOf(vendor, version))))
     }
 }
 

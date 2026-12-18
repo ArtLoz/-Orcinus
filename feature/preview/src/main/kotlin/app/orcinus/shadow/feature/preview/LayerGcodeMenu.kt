@@ -39,7 +39,9 @@ import app.orcinus.shadow.core.designsystem.theme.OrcaTheme
 import app.orcinus.shadow.core.model.LayerGcode
 import app.orcinus.shadow.core.model.LayerGcodeRules
 import app.orcinus.shadow.core.model.LayerGcodeType
+import app.orcinus.shadow.core.model.OrcaText
 import app.orcinus.shadow.core.ui.orca.orcaString
+import app.orcinus.shadow.core.ui.orca.orcaText
 import java.util.Locale
 
 /** What the layer slider's menu does to the layer at a height. */
@@ -113,7 +115,7 @@ internal fun LayerGcodeSheet(
                             run { actions.addTemplate(printZ) },
                         )
                     }
-                    SheetItem(orcaString("Jump to Layer"), null, true, run(onJumpToLayer))
+                    SheetItem(orcaString("Jump to layer"), null, true, run(onJumpToLayer))
                     FilamentItems(filamentColors, enabled && rules.canChangeFilament, current = null) { filament -> onDismiss(); actions.changeFilament(printZ, filament) }
                 }
                 LayerGcodeType.PAUSE_PRINT -> SheetItem(orcaString("Delete Pause"), null, true, run { actions.delete(printZ) })
@@ -154,7 +156,7 @@ private fun FilamentItems(filamentColors: List<Color>, enabled: Boolean, current
         ) {
             OrcaFilamentSlot(number = filament, color = color, modifier = Modifier.size(24.dp))
             Text(
-                text = orcaString("Filament ") + filament,
+                text = orcaText(OrcaText("Filament %d", listOf(filament.toString()))),
                 color = if (enabled) OrcaTheme.colors.text else OrcaTheme.colors.textDisabled,
                 style = if (filament == current) OrcaTheme.typography.head14 else OrcaTheme.typography.body14,
                 modifier = Modifier.padding(start = 12.dp),
@@ -227,10 +229,10 @@ internal fun JumpToLayerDialog(layerCount: Int, onDismiss: () -> Unit, onJump: (
         onDismissRequest = onDismiss,
         confirmButton = { OrcaButton(orcaString("OK"), onClick = { number?.let { onJump(it - 1) } }, enabled = number != null) },
         dismissButton = { OrcaButton(orcaString("Cancel"), onClick = onDismiss, style = OrcaButtonStyle.Regular) },
-        title = { Text(orcaString("Jump to Layer"), style = OrcaTheme.typography.head16) },
+        title = { Text(orcaString("Jump to layer"), style = OrcaTheme.typography.head16) },
         text = {
             Column(Modifier.fillMaxWidth()) {
-                Text(orcaString("Please enter the layer number") + " (1 - $layerCount):", style = OrcaTheme.typography.body14)
+                Text(orcaString("Please enter the layer number.") + " (1 - $layerCount):", style = OrcaTheme.typography.body14)
                 OrcaTextField(
                     value = text,
                     onValueChange = { value -> text = value.filter(Char::isDigit).take(6) },

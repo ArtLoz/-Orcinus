@@ -22,7 +22,9 @@
 #include <array>
 #include <cfloat>
 #include <cmath>
+#include <cstddef>
 #include <exception>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -35,7 +37,58 @@ constexpr const char* LOG_TAG = "OrcinusToolpaths";
 struct ToolpathsData {
     libvgcode::GCodeInputData input;
     orcinus::toolpaths::Statistics statistics;
+    orcinus::toolpaths::Belt belt;
+    std::vector<orcinus::toolpaths::Mass> masses;
 };
+
+// GCodeProcessorResult::ObjectMass::transform(): a mass into the model's frame by a
+// belt print's G-code back-transform [m], column-major; mass and volume stay as
+// printed, and the box is the moves' box under the transform's linear part
+// (belt_box), moved by its translation.
+void transform(orcinus::toolpaths::Mass& mass, const std::array<double, 16>& m)
+{
+    const auto linear = [&m](std::size_t row, std::size_t column) { return m[column * 4 + row]; };
+    const std::array<double, 3> translation{m[12], m[13], m[14]};
+    for (std::array<double, 11>& sum : mass.printed_up_to_layer) {
+        const double weight = sum[0];
+        // The sum of m x x^T, from the second moments and the cross ones (xy, xz, yz).
+        const double second[3][3] = {{sum[5], sum[8], sum[9]}, {sum[8], sum[6], sum[10]}, {sum[9], sum[10], sum[7]}};
+        std::array<double, 3> moment{};
+        for (std::size_t row = 0; row < 3; ++row) {
+            for (std::size_t k = 0; k < 3; ++k) {
+                moment[row] += linear(row, k) * sum[2 + k];
+            }
+        }
+        double sums[3][3] = {};
+        for (std::size_t row = 0; row < 3; ++row) {
+            for (std::size_t column = 0; column < 3; ++column) {
+                double value = 0.0;
+                for (std::size_t i = 0; i < 3; ++i) {
+                    for (std::size_t j = 0; j < 3; ++j) {
+                        value += linear(row, i) * second[i][j] * linear(column, j);
+                    }
+                }
+                sums[row][column] = value + moment[row] * translation[column] + translation[row] * moment[column] +
+                    weight * translation[row] * translation[column];
+            }
+        }
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            sum[2 + axis] = moment[axis] + weight * translation[axis];
+            sum[5 + axis] = sums[axis][axis];
+        }
+        sum[8] = sums[0][1];
+        sum[9] = sums[0][2];
+        sum[10] = sums[1][2];
+    }
+    mass.box_defined = mass.belt_box_defined;
+    mass.box = mass.belt_box;
+    if (mass.box_defined) {
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            mass.box[axis] += translation[axis];
+            mass.box[axis + 3] += translation[axis];
+        }
+    }
+}
 
 libvgcode::Viewer& viewer_of(jlong viewer)
 {
@@ -90,6 +143,20 @@ jbooleanArray boolean_array(JNIEnv* env, const std::vector<jboolean>& values)
     return array;
 }
 
+libvgcode::Vec3 to_vec3(JNIEnv* env, jfloatArray values)
+{
+    libvgcode::Vec3 vector{};
+    env->GetFloatArrayRegion(values, 0, static_cast<jsize>(vector.size()), vector.data());
+    return vector;
+}
+
+// boost::hash_combine(), which GCodeViewer::shadow_casters_signature() folds its values with.
+template<typename T>
+void hash_combine(std::size_t& seed, const T& value)
+{
+    seed ^= std::hash<T>{}(value) + 0x9e3779b9 + (seed << 6) + (seed >> 2);
+}
+
 // The view types whose legend is a colour range (GCodeViewer::render_legend()'s append_range()).
 bool has_color_range(libvgcode::EViewType type)
 {
@@ -118,16 +185,34 @@ bool has_color_range(libvgcode::EViewType type)
 extern "C" {
 
 JNIEXPORT jlong JNICALL
-Java_app_orcinus_shadow_render_gcode_NativeToolpaths_read(JNIEnv* env, jobject, jstring path, jfloatArray bounds)
+Java_app_orcinus_shadow_render_gcode_NativeToolpaths_read(JNIEnv* env, jobject, jstring path, jfloatArray bounds, jboolean designed)
 {
     auto data = std::make_unique<ToolpathsData>();
     try {
-        if (!orcinus::toolpaths::read_file(to_string(env, path), data->input, data->statistics)) {
+        if (!orcinus::toolpaths::read_file(to_string(env, path), data->input, data->statistics, data->belt, data->masses)) {
             return 0;
         }
     } catch (const std::exception& error) {
         __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, "Unable to read toolpaths: %s", error.what());
         return 0;
+    }
+    // GCodeViewer::load_as_gcode(): the designed (upright) view of a belt G-code maps
+    // every vertex's display position by the belt back-transform, as libvgcode::convert()
+    // does with belt_xform; the raw view keeps the machine-frame positions.
+    if (designed == JNI_TRUE && data->belt.designed) {
+        const std::array<double, 16>& m = data->belt.transform;
+        for (libvgcode::PathVertex& vertex : data->input.vertices) {
+            const double x = vertex.position[0];
+            const double y = vertex.position[1];
+            const double z = vertex.position[2];
+            for (std::size_t row = 0; row < 3; ++row) {
+                vertex.position[row] = static_cast<float>(m[row] * x + m[4 + row] * y + m[8 + row] * z + m[12 + row]);
+            }
+        }
+        // GCodeViewer::load(): the masses into the toolpaths' frame.
+        for (orcinus::toolpaths::Mass& mass : data->masses) {
+            transform(mass, m);
+        }
     }
     // Every move but no-ops, as Viewer::get_bounding_box() takes them.
     std::array<float, 6> box{FLT_MAX, FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX, -FLT_MAX};
@@ -209,6 +294,64 @@ Java_app_orcinus_shadow_render_gcode_NativeToolpaths_statistics(JNIEnv* env, job
     );
 }
 
+JNIEXPORT jobject JNICALL
+Java_app_orcinus_shadow_render_gcode_NativeToolpaths_belt(JNIEnv* env, jobject, jlong data)
+{
+    // GCodeViewer::is_belt_view(): belt G-code with a tilt; null for any other.
+    const orcinus::toolpaths::Belt& belt = reinterpret_cast<ToolpathsData*>(data)->belt;
+    if (!belt.enabled || belt.angle <= 0.0f) {
+        return nullptr;
+    }
+    const jclass type = env->FindClass("app/orcinus/shadow/render/gcode/NativeToolpathsBelt");
+    const jmethodID constructor = env->GetMethodID(type, "<init>", "(FZ[F[F)V");
+    return env->NewObject(
+        type,
+        constructor,
+        belt.angle,
+        belt.designed ? JNI_TRUE : JNI_FALSE,
+        float_array(env, std::vector<float>(belt.nozzle_axis.begin(), belt.nozzle_axis.end())),
+        float_array(env, belt.layer_zs)
+    );
+}
+
+JNIEXPORT jobject JNICALL
+Java_app_orcinus_shadow_render_gcode_NativeToolpaths_masses(JNIEnv* env, jobject, jlong data)
+{
+    // The masses of the center of mass markers; null for a file of none.
+    const std::vector<orcinus::toolpaths::Mass>& masses = reinterpret_cast<ToolpathsData*>(data)->masses;
+    if (masses.empty()) {
+        return nullptr;
+    }
+    std::vector<jint> kinds;
+    std::vector<jboolean> assembly;
+    std::vector<jboolean> box_defined;
+    std::vector<jdouble> boxes;
+    std::vector<jint> layer_counts;
+    std::vector<jdouble> sums;
+    for (const orcinus::toolpaths::Mass& mass : masses) {
+        kinds.push_back(mass.kind);
+        assembly.push_back(mass.assembly ? JNI_TRUE : JNI_FALSE);
+        box_defined.push_back(mass.box_defined ? JNI_TRUE : JNI_FALSE);
+        boxes.insert(boxes.end(), mass.box.begin(), mass.box.end());
+        layer_counts.push_back(static_cast<jint>(mass.printed_up_to_layer.size()));
+        for (const std::array<double, 11>& sum : mass.printed_up_to_layer) {
+            sums.insert(sums.end(), sum.begin(), sum.end());
+        }
+    }
+    const jclass type = env->FindClass("app/orcinus/shadow/render/gcode/NativeToolpathsMasses");
+    const jmethodID constructor = env->GetMethodID(type, "<init>", "([I[Z[Z[D[I[D)V");
+    return env->NewObject(
+        type,
+        constructor,
+        int_array(env, kinds),
+        boolean_array(env, assembly),
+        boolean_array(env, box_defined),
+        double_array(env, boxes),
+        int_array(env, layer_counts),
+        double_array(env, sums)
+    );
+}
+
 JNIEXPORT void JNICALL
 Java_app_orcinus_shadow_render_gcode_NativeToolpaths_destroyData(JNIEnv*, jobject, jlong data)
 {
@@ -260,6 +403,37 @@ Java_app_orcinus_shadow_render_gcode_NativeToolpaths_render(JNIEnv* env, jobject
     glDisable(GL_DEPTH_TEST);
 }
 
+// GCodeViewer::render_translucent_toolpaths(): the toolpaths of the translucent
+// filaments render() left out, drawn over the scene once everything opaque is.
+JNIEXPORT void JNICALL
+Java_app_orcinus_shadow_render_gcode_NativeToolpaths_renderTranslucent(JNIEnv* env, jobject, jlong viewer, jfloatArray view, jfloatArray projection)
+{
+    glEnable(GL_DEPTH_TEST);
+    try {
+        viewer_of(viewer).render_translucent(to_matrix(env, view), to_matrix(env, projection));
+    } catch (const std::exception& error) {
+        __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, "Unable to draw translucent toolpaths: %s", error.what());
+    }
+    glDisable(GL_DEPTH_TEST);
+}
+
+// Viewer::has_translucent_toolpaths(): the last render() left out some toolpaths for renderTranslucent().
+JNIEXPORT jboolean JNICALL
+Java_app_orcinus_shadow_render_gcode_NativeToolpaths_hasTranslucent(JNIEnv*, jobject, jlong viewer)
+{
+    return viewer_of(viewer).has_translucent_toolpaths() ? JNI_TRUE : JNI_FALSE;
+}
+
+// GCodeViewer::load(): "preview_translucent_filaments", "preview_dim_previous_layers" and its brightness.
+JNIEXPORT void JNICALL
+Java_app_orcinus_shadow_render_gcode_NativeToolpaths_setDisplay(JNIEnv*, jobject, jlong viewer, jboolean translucent, jboolean dim, jfloat brightness)
+{
+    libvgcode::Viewer& shown = viewer_of(viewer);
+    shown.set_translucent_filaments(translucent == JNI_TRUE);
+    shown.set_dim_previous_layers(dim == JNI_TRUE);
+    shown.set_dim_previous_layers_brightness(brightness);
+}
+
 JNIEXPORT void JNICALL
 Java_app_orcinus_shadow_render_gcode_NativeToolpaths_destroyViewer(JNIEnv*, jobject, jlong viewer)
 {
@@ -303,6 +477,102 @@ Java_app_orcinus_shadow_render_gcode_NativeToolpaths_setSegmentBudget(JNIEnv*, j
     const size_t count = shown.get_enabled_segments_count();
     const size_t stride = budget <= 0 ? 1 : std::max<size_t>(1, (count + static_cast<size_t>(budget) - 1) / static_cast<size_t>(budget));
     shown.set_segments_stride(static_cast<uint32_t>(stride));
+}
+
+// GCodeViewer::set_clipping_plane(): the section view's plane, as the shaders take it.
+JNIEXPORT void JNICALL
+Java_app_orcinus_shadow_render_gcode_NativeToolpaths_setClippingPlane(JNIEnv*, jobject, jlong viewer, jfloat a, jfloat b, jfloat c, jfloat d)
+{
+    viewer_of(viewer).set_clipping_plane({ a, b, c, d });
+}
+
+// GCodeViewer::load_as_gcode()'s m_paths_bounding_box: the box of the extrusions of the
+// editor's roles, min x, y, z then max x, y, z into bounds; its minimum is above its maximum
+// when there are none.
+JNIEXPORT void JNICALL
+Java_app_orcinus_shadow_render_gcode_NativeToolpaths_pathsBoundingBox(JNIEnv* env, jobject, jlong viewer, jfloatArray bounds)
+{
+    const libvgcode::AABox box = viewer_of(viewer).get_extrusion_bounding_box({
+        libvgcode::EGCodeExtrusionRole::Perimeter, libvgcode::EGCodeExtrusionRole::ExternalPerimeter, libvgcode::EGCodeExtrusionRole::OverhangPerimeter,
+        libvgcode::EGCodeExtrusionRole::InternalInfill, libvgcode::EGCodeExtrusionRole::SolidInfill, libvgcode::EGCodeExtrusionRole::TopSolidInfill,
+        libvgcode::EGCodeExtrusionRole::Ironing, libvgcode::EGCodeExtrusionRole::BridgeInfill, libvgcode::EGCodeExtrusionRole::GapFill,
+        libvgcode::EGCodeExtrusionRole::Skirt, libvgcode::EGCodeExtrusionRole::SupportMaterial, libvgcode::EGCodeExtrusionRole::SupportMaterialInterface,
+        libvgcode::EGCodeExtrusionRole::WipeTower,
+        // ORCA
+        libvgcode::EGCodeExtrusionRole::BottomSurface, libvgcode::EGCodeExtrusionRole::InternalBridgeInfill, libvgcode::EGCodeExtrusionRole::Brim,
+        libvgcode::EGCodeExtrusionRole::SupportTransition, libvgcode::EGCodeExtrusionRole::Mixed
+    });
+    const std::array<float, 6> values{ box[0][0], box[0][1], box[0][2], box[1][0], box[1][1], box[1][2] };
+    env->SetFloatArrayRegion(bounds, 0, static_cast<jsize>(values.size()), values.data());
+}
+
+// GCodeViewer::shadow_casters_signature(): changes whenever the toolpaths casting shadows do,
+// with the paths' box and the section's plane, which the app keeps, and the segments' budget
+// (setSegmentBudget()), every n-th of which cast too.
+JNIEXPORT jlong JNICALL
+Java_app_orcinus_shadow_render_gcode_NativeToolpaths_shadowCastersSignature(JNIEnv* env, jobject, jlong viewer, jfloatArray paths_bounds, jfloatArray clipping_plane, jint budget)
+{
+    const libvgcode::Viewer& source = viewer_of(viewer);
+    std::size_t hash = source.get_vertices_count();
+    const libvgcode::Interval& visible = source.get_view_visible_range();
+    const libvgcode::Interval& layers = source.get_layers_view_range();
+    for (std::size_t value : { std::size_t(visible[0]), std::size_t(visible[1]), std::size_t(layers[0]), std::size_t(layers[1]) })
+        hash_combine(hash, value);
+    std::array<float, 6> bounds{};
+    env->GetFloatArrayRegion(paths_bounds, 0, static_cast<jsize>(bounds.size()), bounds.data());
+    for (float value : bounds)
+        hash_combine(hash, static_cast<double>(value));
+    hash_combine(hash, source.is_top_layer_only_view_range());
+    for (std::size_t i = 0; i < libvgcode::GCODE_EXTRUSION_ROLES_COUNT; ++i)
+        hash_combine(hash, source.is_extrusion_role_visible(libvgcode::EGCodeExtrusionRole(i)));
+    hash_combine(hash, source.is_option_visible(libvgcode::EOptionType::Travels));
+    hash_combine(hash, source.is_option_visible(libvgcode::EOptionType::Wipes));
+    std::array<float, 4> plane{};
+    env->GetFloatArrayRegion(clipping_plane, 0, static_cast<jsize>(plane.size()), plane.data());
+    for (float value : plane)
+        hash_combine(hash, value);
+    hash_combine(hash, static_cast<int>(budget));
+    return static_cast<jlong>(hash);
+}
+
+// GCodeViewer::render_shadow_casters(): the toolpaths as the light sees them, depth only,
+// into the shadow map the caller has bound, with its state.
+JNIEXPORT void JNICALL
+Java_app_orcinus_shadow_render_gcode_NativeToolpaths_renderShadowCasters(JNIEnv* env, jobject, jlong viewer, jfloatArray view, jfloatArray projection, jfloatArray light_position)
+{
+    try {
+        viewer_of(viewer).render_shadow_casters(to_matrix(env, view), to_matrix(env, projection), to_vec3(env, light_position));
+    } catch (const std::exception& error) {
+        __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, "Unable to draw the toolpaths' shadows: %s", error.what());
+    }
+}
+
+// GCodeViewer::set_shadow_map(): the shadow map the toolpaths sample, in the given texture unit.
+JNIEXPORT void JNICALL
+Java_app_orcinus_shadow_render_gcode_NativeToolpaths_setShadowMap(JNIEnv* env, jobject, jlong viewer, jint texture_unit, jfloatArray light_view_projection, jfloat intensity, jfloat texel_size)
+{
+    viewer_of(viewer).set_shadow_map(texture_unit, to_matrix(env, light_view_projection), intensity, texel_size);
+}
+
+// GCodeViewer::set_tone()
+JNIEXPORT void JNICALL
+Java_app_orcinus_shadow_render_gcode_NativeToolpaths_setTone(JNIEnv*, jobject, jlong viewer, jfloat exposure, jfloat saturation)
+{
+    viewer_of(viewer).set_tone(exposure, saturation);
+}
+
+// GCodeViewer::set_light_top_dir()
+JNIEXPORT void JNICALL
+Java_app_orcinus_shadow_render_gcode_NativeToolpaths_setLightTopDir(JNIEnv* env, jobject, jlong viewer, jfloatArray direction)
+{
+    viewer_of(viewer).set_light_top_dir(to_vec3(env, direction));
+}
+
+// GCodeViewer::set_gloss()
+JNIEXPORT void JNICALL
+Java_app_orcinus_shadow_render_gcode_NativeToolpaths_setGloss(JNIEnv*, jobject, jlong viewer, jboolean gloss)
+{
+    viewer_of(viewer).set_gloss(gloss == JNI_TRUE);
 }
 
 JNIEXPORT void JNICALL
@@ -380,8 +650,9 @@ Java_app_orcinus_shadow_render_gcode_NativeToolpaths_snapshot(JNIEnv* env, jobje
     }
 
     std::vector<jint> tool_colors;
-    for (const libvgcode::Color& color : source.get_tool_colors()) {
-        tool_colors.push_back(to_rgb(color));
+    // ARGB: the legend shows a translucent filament over a checkerboard (GCodeViewer::shown_filament_color()).
+    for (const libvgcode::ColorWithAlpha& color : source.get_tool_colors()) {
+        tool_colors.push_back(static_cast<jint>((static_cast<uint32_t>(color[3]) << 24) | static_cast<uint32_t>(to_rgb({color[0], color[1], color[2]}))));
     }
     std::vector<jint> used_extruders;
     for (const std::uint8_t extruder : source.get_used_extruders_ids()) {

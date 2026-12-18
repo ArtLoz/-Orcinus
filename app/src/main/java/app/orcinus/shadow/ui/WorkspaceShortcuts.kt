@@ -15,8 +15,9 @@ import app.orcinus.shadow.core.ui.shortcuts.ShortcutHandler
 /**
  * What MainFrame and the plater do with the shortcuts of the window itself:
  * the tab bar's Ctrl+Tab, the canvases' Tab and Shift+Tab, the char hook's
- * Ctrl+R and Ctrl+P, and "?" with Help's "Keyboard Shortcuts", which opens
- * KBShortcutsDialog. [page] is the tab shown, which the keys go by.
+ * Ctrl+R and Ctrl+P, "?" with Help's "Keyboard Shortcuts", which opens
+ * KBShortcutsDialog, and Space, which opens the Speed Dial. [page] is the tab
+ * shown, which the keys go by.
  */
 @Composable
 internal fun WorkspaceShortcuts(
@@ -31,6 +32,10 @@ internal fun WorkspaceShortcuts(
     sliceEnabled: Boolean,
     onSlicePlate: () -> Unit,
     onOpenPreferences: () -> Unit,
+    /** "Open the Speed Dial from the keyboard" (enable_speed_dial), without which Space goes on to the views. */
+    speedDialEnabled: Boolean = false,
+    /** GUI_App::open_speed_dial() */
+    onOpenSpeedDial: () -> Unit = {},
 ) {
     val shortcuts = LocalKeyboardShortcuts.current
     SideEffect { shortcuts?.page = page }
@@ -44,6 +49,8 @@ internal fun WorkspaceShortcuts(
             ShortcutAction.SlicePlate -> if (sliceEnabled) onSlicePlate()
             ShortcutAction.Preferences -> onOpenPreferences()
             ShortcutAction.ShowShortcuts -> shown = true
+            // MainFrame's Shortcut::SpeedDial, while the Preferences let Space open it.
+            ShortcutAction.OpenSpeedDial -> if (speedDialEnabled) onOpenSpeedDial() else return@ShortcutHandler false
             else -> return@ShortcutHandler false
         }
         true

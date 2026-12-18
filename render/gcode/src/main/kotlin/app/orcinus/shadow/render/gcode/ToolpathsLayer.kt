@@ -2,9 +2,14 @@ package app.orcinus.shadow.render.gcode
 
 import android.os.Handler
 import android.os.Looper
+import app.orcinus.shadow.core.model.CenterOfMassKind
+import app.orcinus.shadow.core.model.ClippingPlane
+import app.orcinus.shadow.core.model.MassSum
+import app.orcinus.shadow.core.model.PrintedMass
 import app.orcinus.shadow.core.model.ScenePath
 import app.orcinus.shadow.core.model.Vector3
 import app.orcinus.shadow.render.scene.LayerBounds
+import app.orcinus.shadow.render.scene.LayerShadowCasters
 import app.orcinus.shadow.render.scene.PlateLayer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -37,6 +42,18 @@ class ToolpathsLayer private constructor(
     val statistics: ToolpathsStatistics,
     /** What the page keeps from the G-code before, and keeps for the next one. */
     private val memory: ToolpathsMemory,
+    /** The preview's preferences when the G-code was loaded. */
+    private var display: ToolpathsDisplay,
+    /** A belt G-code shows its designed (upright) view, else its raw machine-frame G-code. */
+    private val designed: Boolean,
+    /** GCodeViewer::is_belt_view(): the belt view of a belt G-code; null for any other. */
+    val belt: ToolpathsBelt?,
+    /**
+     * GCodeViewer's masses of the center of mass markers (m_plate_mass,
+     * m_object_masses, m_support_masses, m_body_masses), in the toolpaths'
+     * frame; the plate's alone for a G-code file the app opened.
+     */
+    val masses: List<PrintedMass> = emptyList(),
 ) : PlateLayer {
     private var viewer = 0L
 
@@ -60,12 +77,15 @@ class ToolpathsLayer private constructor(
     private var appliedTimeMode: ToolpathsTimeMode? = null
     private var appliedLayerRange: Pair<Int, Int>? = null
     private var appliedVisibleMoves: Pair<Int, Int>? = null
+    private var appliedDisplay: ToolpathsDisplay? = null
+    private var clippingPlane: ClippingPlane? = null
 
     private val mutableView = MutableStateFlow<ToolpathsView?>(null)
 
     // The view the last frame was drawn from, and the frame of the whole print once the view keeps still.
     private var drawnView: FloatArray? = null
     private var drawnProjection: FloatArray? = null
+    private var drawnClippingPlane: ClippingPlane? = null
     private val settler = Handler(Looper.getMainLooper())
     private val settle = Runnable { synchronized(requests) { onChanged }?.invoke() }
 
@@ -121,11 +141,31 @@ class ToolpathsLayer private constructor(
         if (moves.isNotEmpty()) visibleMoves = moves.first() to moves[index.coerceIn(0, moves.lastIndex)]
     }
 
+    /**
+     * The preview's preferences, which the Preferences dialog applies at once
+     * to the loaded preview; the view type it opens with waits for the next
+     * G-code.
+     */
+    fun setDisplay(display: ToolpathsDisplay) = request { this.display = display }
+
     /** The legend's toggle of a feature type. */
     fun setRoleVisible(role: ToolpathsRole, visible: Boolean) = request { roleVisibility[role] = visible }
 
     /** The legend's toggle of a move option. */
     fun setOptionVisible(option: ToolpathsOption, visible: Boolean) = request { optionVisibility[option] = visible }
+
+    /**
+     * GCodeViewer::set_clipping_plane() of the canvas's section view, null for
+     * none: a uniform of the shaders, so it waits for no [applyRequests].
+     */
+    fun setClippingPlane(plane: ClippingPlane?) {
+        val listener = synchronized(requests) {
+            if (plane == clippingPlane) return
+            clippingPlane = plane
+            onChanged
+        }
+        listener?.invoke()
+    }
 
     private fun request(change: () -> Unit) {
         val listener = synchronized(requests) {
@@ -158,27 +198,73 @@ class ToolpathsLayer private constructor(
         destroyViewer()
     }
 
+    /** [prepare] readied the frame [draw] draws next, and whether it moves. */
+    private var prepared = false
+    private var moving = false
+
+    /** The plane the viewer clips with (a, b, c, d), as setClippingPlane() last gave it. */
+    private val appliedClippingPlane = floatArrayOf(0f, 0f, 0f, 1f)
+
+    /** The segments drawn at most, 0 for all, as setSegmentBudget() last gave it; the shadow casters are the same. */
+    private var segmentBudget = 0
+
+    /** GCodeViewer::m_paths_bounding_box of the loaded G-code, min x, y, z then max x, y, z. */
+    private var pathsBounds: FloatArray? = null
+
+    /** The viewer's state after the requests last applied, which the shadow casters are told from. */
+    private var applied: NativeToolpathsSnapshot? = null
+
     @Synchronized
-    override fun draw(view: FloatArray, projection: FloatArray) {
+    override fun prepare(view: FloatArray, projection: FloatArray) {
+        prepared = true
         if (viewer == 0L) {
-            if (data == 0L) data = NativeToolpaths.read(path.value, FloatArray(BOUNDS_SIZE))
+            if (data == 0L) data = NativeToolpaths.read(path.value, FloatArray(BOUNDS_SIZE), designed)
             if (data == 0L) return
             viewer = NativeToolpaths.createViewer()
             if (viewer == 0L) return
             NativeToolpaths.load(viewer, data)
             data = 0L
+            // GCodeViewer::load_as_gcode(): the box of the extrusions, found once.
+            pathsBounds = FloatArray(BOUNDS_SIZE).also { NativeToolpaths.pathsBoundingBox(viewer, it) }
             synchronized(requests) { dirty = true }
         }
         val rangesMoved = synchronized(requests) { dirty.also { dirty = false } } && applyRequests()
-        // While the camera moves, or the layers or the moves shown do, a print of
-        // millions of segments draws one in so many, MOVING_SEGMENTS at most,
-        // which a phone's GPU turns smoothly, where it draws the whole print a
-        // frame a second.
-        val moving = held || rangesMoved || !view.contentEquals(drawnView) || !projection.contentEquals(drawnProjection)
+        // GCodeViewer::set_clipping_plane(): the normal flipped to match
+        // ClippingPlane::distance(), so the side it points to, the camera's, is
+        // cut away; none clips nothing.
+        val plane = synchronized(requests) { clippingPlane }
+        if (plane == null) {
+            appliedClippingPlane[0] = 0f
+            appliedClippingPlane[1] = 0f
+            appliedClippingPlane[2] = 0f
+            appliedClippingPlane[3] = 1f
+        } else {
+            appliedClippingPlane[0] = -plane.normal.x.toFloat()
+            appliedClippingPlane[1] = -plane.normal.y.toFloat()
+            appliedClippingPlane[2] = -plane.normal.z.toFloat()
+            appliedClippingPlane[3] = plane.offset.toFloat()
+        }
+        NativeToolpaths.setClippingPlane(viewer, appliedClippingPlane[0], appliedClippingPlane[1], appliedClippingPlane[2], appliedClippingPlane[3])
+        // While the camera moves, or the layers, the moves shown or the section do,
+        // a print of millions of segments draws one in so many, MOVING_SEGMENTS at
+        // most, which a phone's GPU turns smoothly, where it draws the whole print
+        // a frame a second.
+        moving = held || rangesMoved || plane != drawnClippingPlane ||
+            !view.contentEquals(drawnView) || !projection.contentEquals(drawnProjection)
         drawnView = view.copyOf()
         drawnProjection = projection.copyOf()
-        NativeToolpaths.setSegmentBudget(viewer, if (moving) MOVING_SEGMENTS else 0)
+        drawnClippingPlane = plane
+        segmentBudget = if (moving) MOVING_SEGMENTS else 0
+        NativeToolpaths.setSegmentBudget(viewer, segmentBudget)
+    }
+
+    @Synchronized
+    override fun draw(view: FloatArray, projection: FloatArray) {
+        if (!prepared) prepare(view, projection)
+        prepared = false
+        if (viewer == 0L) return
         NativeToolpaths.render(viewer, view, projection)
+        hasTranslucent = NativeToolpaths.hasTranslucent(viewer)
         drawnInPart = moving
         // While a finger holds the view the whole print waits for it to let go;
         // a change without one, as of the layer slider or the mouse wheel, for
@@ -187,6 +273,59 @@ class ToolpathsLayer private constructor(
             settler.removeCallbacks(settle)
             settler.postDelayed(settle, SETTLE_MILLIS)
         }
+    }
+
+    /** GCodeViewer::has_data(), and what the toolpaths it has cast for GLCanvas3D::_render_shadows(). */
+    @Synchronized
+    override fun shadowCasters(): LayerShadowCasters? {
+        val state = applied ?: return null
+        val bounds = pathsBounds ?: return null
+        if (viewer == 0L || state.roles.isEmpty()) return null
+        return LayerShadowCasters(
+            pathsBounds = LayerBounds(
+                min = Vector3(bounds[0].toDouble(), bounds[1].toDouble(), bounds[2].toDouble()),
+                max = Vector3(bounds[3].toDouble(), bounds[4].toDouble(), bounds[5].toDouble()),
+            ),
+            layerZs = state.layersZs,
+            layersRange = state.layersRange,
+            beltView = belt != null,
+            signature = NativeToolpaths.shadowCastersSignature(viewer, bounds, appliedClippingPlane, segmentBudget),
+        )
+    }
+
+    @Synchronized
+    override fun drawShadowCasters(lightView: FloatArray, lightProjection: FloatArray, lightPosition: FloatArray) {
+        if (viewer != 0L) NativeToolpaths.renderShadowCasters(viewer, lightView, lightProjection, lightPosition)
+    }
+
+    @Synchronized
+    override fun setShadowMap(textureUnit: Int, lightViewProjection: FloatArray, intensity: Float, texelSize: Float) {
+        if (viewer != 0L) NativeToolpaths.setShadowMap(viewer, textureUnit, lightViewProjection, intensity, texelSize)
+    }
+
+    @Synchronized
+    override fun setTone(exposure: Float, saturation: Float) {
+        if (viewer != 0L) NativeToolpaths.setTone(viewer, exposure, saturation)
+    }
+
+    @Synchronized
+    override fun setLightTopDir(direction: FloatArray) {
+        if (viewer != 0L) NativeToolpaths.setLightTopDir(viewer, direction)
+    }
+
+    @Synchronized
+    override fun setGloss(gloss: Boolean) {
+        if (viewer != 0L) NativeToolpaths.setGloss(viewer, gloss)
+    }
+
+    /** The last [draw] left out the toolpaths of translucent filaments, which [drawTranslucent] draws. */
+    private var hasTranslucent = false
+
+    override fun hasTranslucent(): Boolean = hasTranslucent
+
+    @Synchronized
+    override fun drawTranslucent(view: FloatArray, projection: FloatArray) {
+        if (viewer != 0L && hasTranslucent) NativeToolpaths.renderTranslucent(viewer, view, projection)
     }
 
     /** What is requested of the viewer when the GL thread applies it. */
@@ -202,22 +341,20 @@ class ToolpathsLayer private constructor(
         var rangesMoved = false
         if (!loaded) {
             loaded = true
-            val first = NativeToolpaths.snapshot(viewer)
-            // GCodeViewer::load(): a print of several filaments shows in their
-            // colours (ColorPrint) and a print of one by the feature type, once
-            // the count of filaments changes; within the same count the user's
-            // view type stays.
+            val first = snapshot()
+            // GCodeViewer::load(): the view type the preview opens with.
             synchronized(requests) {
                 synchronized(memory) {
-                    val count = if (first.usedExtruders.size > 1) 2 else 1
-                    if (memory.lastExtruderCountDefaultApplied != count) {
-                        viewType = if (count == 2) ToolpathsViewType.ColorPrint else ToolpathsViewType.FeatureType
-                        memory.lastExtruderCountDefaultApplied = count
-                    }
+                    applyDefaultViewType(first.usedExtruders.size > 1)
                     // update_layers_slider(): the span stays at its heights while the top height does.
                     if (layerRange == null) layerRange = spanAfterReload(memory.span, first.layersZs.toList())
                 }
             }
+        }
+        val shownDisplay = synchronized(requests) { display }
+        if (appliedDisplay != shownDisplay) {
+            NativeToolpaths.setDisplay(viewer, shownDisplay.translucentFilaments, shownDisplay.dimPreviousLayers, 0.01f * shownDisplay.dimBrightness)
+            appliedDisplay = shownDisplay
         }
         val (type, mode) = synchronized(requests) { viewType to timeMode }
         if (appliedViewType != type) {
@@ -228,7 +365,7 @@ class ToolpathsLayer private constructor(
             NativeToolpaths.setTimeMode(viewer, mode.ordinal)
             appliedTimeMode = mode
         }
-        var snapshot = NativeToolpaths.snapshot(viewer)
+        var snapshot = snapshot()
         val requested = synchronized(requests) {
             if (resetVisible) {
                 resetVisible = false
@@ -266,15 +403,49 @@ class ToolpathsLayer private constructor(
             rangesMoved = rangesMoved || moves != appliedVisibleMoves
             appliedVisibleMoves = moves
         }
-        snapshot = NativeToolpaths.snapshot(viewer)
+        snapshot = snapshot()
+        applied = snapshot
         remember(snapshot)
         // GCodeViewer::render(): m_show_marker stays on from the first time the
         // visible moves end before the last, until the G-code is loaded again.
         markerShown = markerShown || !snapshot.atEnd
         // The widget keeps the data it was last given (set_actual_speed_data()).
         snapshot.speedProfile()?.let { speedProfile = it }
-        mutableView.value = snapshot.toView(markerShown).copy(speedProfile = speedProfile)
+        mutableView.value = snapshot.toView(markerShown, shownDisplay.translucentFilaments).copy(speedProfile = speedProfile)
         return rangesMoved
+    }
+
+    /**
+     * The viewer's state; a belt G-code's layers are told by their print Z
+     * (GCodeViewer::get_layers_zs() returns m_belt_layer_zs), which the slider
+     * labels and the codes on the layers use, while there is one per layer.
+     */
+    private fun snapshot(): NativeToolpathsSnapshot = NativeToolpaths.snapshot(viewer).also { snapshot ->
+        val zs = belt?.layerZs
+        if (zs != null && zs.isNotEmpty() && zs.size == snapshot.layersZs.size) snapshot.layersZs = zs.toFloatArray()
+    }
+
+    /**
+     * GCodeViewer::apply_default_view_type(), with the requests and the memory
+     * locked: a fixed view type, the one picked last ("last"), or Filament for
+     * a print of several filaments and Line Type for one ("auto"); applied only
+     * when it changes, so a view type picked by hand survives a reslice.
+     */
+    private fun applyDefaultViewType(multiMaterial: Boolean) {
+        val preference = display.defaultViewType
+        var key = preference
+        val type = if (preference == "last") {
+            viewTypeOfConfigName(display.lastViewType) ?: ToolpathsViewType.FeatureType
+        } else {
+            // "auto", or an unknown value written by a newer version.
+            viewTypeOfConfigName(preference) ?: run {
+                key = if (multiMaterial) "auto_multi_material" else "auto_single_material"
+                if (multiMaterial) ToolpathsViewType.ColorPrint else ToolpathsViewType.FeatureType
+            }
+        }
+        if (memory.appliedDefaultViewTypeKey == key) return
+        memory.appliedDefaultViewTypeKey = key
+        viewType = type
     }
 
     /** What the next G-code starts from: the viewer's settings and the slider's span now. */
@@ -314,6 +485,11 @@ class ToolpathsLayer private constructor(
         appliedTimeMode = null
         appliedLayerRange = null
         appliedVisibleMoves = null
+        appliedDisplay = null
+        applied = null
+        pathsBounds = null
+        prepared = false
+        hasTranslucent = false
         synchronized(requests) { dirty = true }
     }
 
@@ -329,12 +505,19 @@ class ToolpathsLayer private constructor(
         /**
          * Reads the toolpaths the engine wrote to [path], which start from what
          * [memory] kept of the G-code before; null when the file cannot be read.
+         * A belt G-code shows its designed view while [designed], else its raw
+         * machine-frame G-code (the View menu's "Show raw G-code (belt only)").
          */
-        suspend fun load(path: ScenePath, memory: ToolpathsMemory = ToolpathsMemory()): ToolpathsLayer? {
+        suspend fun load(
+            path: ScenePath,
+            memory: ToolpathsMemory = ToolpathsMemory(),
+            display: ToolpathsDisplay = ToolpathsDisplay(),
+            designed: Boolean = true,
+        ): ToolpathsLayer? {
             // The read finishes even when the caller is cancelled, so the data is freed here, not lost.
             val layer = withContext(Dispatchers.IO + NonCancellable) {
                 val box = FloatArray(BOUNDS_SIZE)
-                val data = NativeToolpaths.read(path.value, box)
+                val data = NativeToolpaths.read(path.value, box, designed)
                 if (data == 0L) {
                     null
                 } else {
@@ -347,6 +530,17 @@ class ToolpathsLayer private constructor(
                         ),
                         statistics = NativeToolpaths.statistics(data).toStatistics(),
                         memory = memory,
+                        display = display,
+                        designed = designed,
+                        belt = NativeToolpaths.belt(data)?.let { belt ->
+                            ToolpathsBelt(
+                                angle = belt.angle,
+                                designedShown = designed && belt.designed,
+                                nozzleAxis = Vector3(belt.nozzleAxis[0].toDouble(), belt.nozzleAxis[1].toDouble(), belt.nozzleAxis[2].toDouble()),
+                                layerZs = belt.layerZs.toList(),
+                            )
+                        },
+                        masses = NativeToolpaths.masses(data)?.toMasses().orEmpty(),
                     )
                 }
             }
@@ -356,8 +550,32 @@ class ToolpathsLayer private constructor(
                 layer?.release()
                 throw cancellation
             }
+            if (layer != null) synchronized(memory) { memory.beltView = layer.belt != null }
             return layer
         }
+    }
+}
+
+private fun NativeToolpathsMasses.toMasses(): List<PrintedMass> {
+    var layer = 0
+    return kinds.indices.map { index ->
+        val box = index * 6
+        PrintedMass(
+            kind = CenterOfMassKind.entries[kinds[index]],
+            printedUpToLayer = List(layerCounts[index]) {
+                val at = (layer + it) * 11
+                MassSum(
+                    mass = sums[at],
+                    volume = sums[at + 1],
+                    moment = Vector3(sums[at + 2], sums[at + 3], sums[at + 4]),
+                    second = Vector3(sums[at + 5], sums[at + 6], sums[at + 7]),
+                    cross = Vector3(sums[at + 8], sums[at + 9], sums[at + 10]),
+                )
+            }.also { layer += layerCounts[index] },
+            boxMin = Vector3(boxes[box], boxes[box + 1], boxes[box + 2]).takeIf { boxDefined[index] },
+            boxMax = Vector3(boxes[box + 3], boxes[box + 4], boxes[box + 5]).takeIf { boxDefined[index] },
+            assembly = assembly[index],
+        )
     }
 }
 
@@ -394,7 +612,7 @@ private fun NativeToolpathsStatistics.toStatistics(): ToolpathsStatistics {
     )
 }
 
-private fun NativeToolpathsSnapshot.toView(markerShown: Boolean): ToolpathsView {
+private fun NativeToolpathsSnapshot.toView(markerShown: Boolean, translucentFilaments: Boolean): ToolpathsView {
     // GCodeViewer::render_legend()'s append_range(): highest value first.
     val range = when {
         rangeValues.isEmpty() || rangePalette.isEmpty() -> emptyList()
@@ -420,7 +638,8 @@ private fun NativeToolpathsSnapshot.toView(markerShown: Boolean): ToolpathsView 
         range = range,
         moves = moves.toList(),
         lastVisibleMove = lastVisibleMove,
-        toolColors = toolColors.toList(),
+        // GCodeViewer::shown_filament_color(): opaque unless the filaments are drawn translucent.
+        toolColors = toolColors.map { if (translucentFilaments) it else it or OPAQUE },
         usedExtruders = usedExtruders.toList(),
         currentLine = currentLine,
         marker = markerPosition.takeIf { markerShown && it.size == 3 }?.let { Vector3(it[0].toDouble(), it[1].toDouble(), it[2].toDouble()) },
@@ -466,6 +685,9 @@ private fun NativeToolpathsSnapshot.speedProfile(): ActualSpeedProfile? {
         levels = speedLevels.indices.map { speedLevels[it] to speedLevelColors.getOrElse(it) { 0 } },
     )
 }
+
+/** The alpha of an opaque ARGB colour. */
+private const val OPAQUE = 0xFF000000.toInt()
 
 private const val VERTEX_VALUES = 15
 private const val VERTEX_KINDS = 6

@@ -81,4 +81,7 @@
     <string name="plate_locked">ฐานพิมพ์ถูกล็อค</string>
     <string name="post_process_skipped">ไม่ได้รันสคริปต์หลังการประมวลผลของกระบวนการ: Android ไม่สามารถรันสคริปต์เหล่านี้ได้</string>
     <string name="notification_minimize">ย่อ</string>
+    <string name="obj_folder_title">ไฟล์วัสดุและเท็กซ์เจอร์</string>
+    <string name="obj_folder_message">%1$s ใช้ไฟล์ที่อยู่ข้างกัน: %2$s Android ให้แอปอ่านได้เฉพาะไฟล์ที่เลือกเท่านั้น เลือกโฟลเดอร์ที่ไฟล์นั้นอยู่เพื่อโหลดไฟล์เหล่านี้ด้วย</string>
+    <string name="obj_folder_choose">เลือกโฟลเดอร์</string>
 </resources>

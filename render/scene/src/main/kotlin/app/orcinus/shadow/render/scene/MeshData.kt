@@ -201,7 +201,7 @@ internal object MeshFiles {
 
     /**
      * GLModel::init_from(const indexed_triangle_set&): a vertex per corner,
-     * with the face's normal, or in the realistic view with "Smooth normals"
+     * with the face's normal, or with "Smooth normals"
      * ([smooth]) the corner's normal of igl::per_corner_normals() at 5 degrees.
      * The triangles are read and the corners written [TRIANGLES_PER_READ] at a
      * time: Android reads and writes each number of a direct buffer with a

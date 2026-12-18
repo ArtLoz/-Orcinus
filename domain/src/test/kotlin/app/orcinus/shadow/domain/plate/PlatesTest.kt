@@ -1,6 +1,23 @@
 package app.orcinus.shadow.domain.plate
 
 import app.orcinus.shadow.core.model.BoundingSphere
+import app.orcinus.shadow.core.model.Imex
+import app.orcinus.shadow.core.model.ImexModeChoice
+import app.orcinus.shadow.core.model.ImexModeKind
+import app.orcinus.shadow.core.model.Presets
+import app.orcinus.shadow.core.model.ProfileId
+import app.orcinus.shadow.core.model.SlicingProfileSelection
+import app.orcinus.shadow.core.model.effectiveImexMode
+import app.orcinus.shadow.core.model.imexMode
+import app.orcinus.shadow.core.model.ImexModeRow
+import app.orcinus.shadow.core.model.ImexModesTable
+import app.orcinus.shadow.core.model.ImexRole
+import app.orcinus.shadow.core.model.ImexSavedModes
+import app.orcinus.shadow.core.model.imexGhostTooltip
+import app.orcinus.shadow.core.model.parseImexHeadFilamentMap
+import app.orcinus.shadow.core.model.resolveFilamentForHead
+import app.orcinus.shadow.core.model.nextImexMode
+import app.orcinus.shadow.core.model.withImexMode
 import app.orcinus.shadow.core.model.PlateSettingsChoice
 import app.orcinus.shadow.core.model.LayerSequence
 import app.orcinus.shadow.core.model.WipeTower
@@ -259,6 +276,145 @@ class PlatesTest {
         assertEquals(PlateSlice(PlateSliceState.SLICING, 0.4f), slicing.plateSlices()[1])
         // With objects on one plate alone there is no item.
         assertNull(state(listOf(first), plates = 2, current = 0).allPlatesStats())
+    }
+
+    @Test
+    fun `the plate's IDEX mode is the process preset's on Primary, and its icon cycles the printer's modes`() {
+        // set_imex_mode(): Primary erases the key, so the process preset's mode reaches the slicer.
+        val copy = ModelSettings(mapOf("wipe_tower_x" to "10.000")).withImexMode("copy")
+        assertEquals("copy", copy.values["imex_parallel_mode"])
+        assertEquals(ModelSettings(mapOf("wipe_tower_x" to "10.000")), copy.withImexMode(Imex.PRIMARY))
+        assertEquals("copy", copy.effectiveImexMode("mirror"))
+        assertEquals("mirror", ModelSettings().effectiveImexMode("mirror"))
+        assertEquals(Imex.PRIMARY, ModelSettings().effectiveImexMode(""))
+
+        val modes = listOf(ImexModeChoice(Imex.PRIMARY, ImexModeKind.PRIMARY), ImexModeChoice("copy", ImexModeKind.COPY), ImexModeChoice("mirror", ImexModeKind.MIRROR))
+        val presets = Presets(
+            selection = SlicingProfileSelection(ProfileId("printer"), ProfileId("filament"), ProfileId("process")),
+            setupRequired = false,
+            printers = emptyList(),
+            filaments = emptyList(),
+            processes = emptyList(),
+            nozzleDiameters = emptyList(),
+            nozzleDiameter = "",
+            imexModes = modes,
+        )
+        val repository = FakeRepository(state(listOf(cubeAt(175.0, 175.0)), plates = 2, current = 0).copy(presets = presets))
+        val useCase = SetPlateImexModeUseCase(repository)
+
+        // A plate that is not the current one is left alone.
+        useCase.cycle(1)
+        assertEquals(Imex.PRIMARY, repository.state.value.plateSettings.imexMode())
+        useCase.cycle(0)
+        assertEquals("copy", repository.state.value.plateSettings.imexMode())
+        assertEquals(1, repository.state.value.history.undo.size)
+        useCase.cycle(0)
+        useCase.cycle(0)
+        assertEquals(ModelSettings(), repository.state.value.plateSettings)
+        useCase("mirror")
+        assertEquals("mirror", repository.state.value.plateSettings.imexMode())
+        // A mode the table lost cycles to the first.
+        assertEquals(Imex.PRIMARY, modes.nextImexMode("gone"))
+    }
+
+    @Test
+    fun `the IDEX modes editor cycles roles, names rows and reports a deleted row's names`() {
+        // load_from_config(): the Primary row first; a legacy bare index is Primary (roles_for_mode()).
+        val table = ImexModesTable.load(
+            names = listOf("copy", Imex.PRIMARY, "copy"),
+            tools = listOf("0,1", "0:P"),
+            gcodes = listOf("COPY"),
+            columns = 2,
+            gantries = 2,
+            layout = 0,
+        )
+        assertEquals(listOf(Imex.PRIMARY, "copy", "copy"), table.rows.map(ImexModeRow::name))
+        assertEquals(mapOf(0 to ImexRole.PRIMARY, 1 to ImexRole.COPY), table.rows[1].roles)
+        // A row the tools array is too short for takes tool 1 as Primary.
+        assertEquals(mapOf(0 to ImexRole.PRIMARY), table.rows[2].roles)
+        assertEquals(Triple(listOf(Imex.PRIMARY, "copy", "copy"), listOf("0:P", "0:P,1:C", "0:P"), listOf("", "COPY", "")), table.modeData())
+
+        // The tile cycle: Copy -> Mirror -> Span (a second gantry, the primary's row) -> Inactive.
+        var cycled = table.cycleTile(1, 1)
+        assertEquals(ImexRole.MIRROR, cycled.rows[1].roles[1])
+        cycled = cycled.cycleTile(1, 1)
+        assertEquals(ImexRole.SPAN, cycled.rows[1].roles[1])
+        cycled = cycled.cycleTile(1, 1)
+        assertNull(cycled.rows[1].roles[1])
+        // Span is not offered off the primary's gantry, Primary not while a tile holds it.
+        assertEquals(ImexRole.COPY, table.cycleTile(1, 2).rows[1].roles[2])
+        assertEquals(ImexRole.MIRROR, table.cycleTile(1, 2).cycleTile(1, 2).rows[1].roles[2])
+        assertNull(table.cycleTile(1, 2).cycleTile(1, 2).cycleTile(1, 2).rows[1].roles[2])
+        // The Primary row and the tile that holds Primary take no tap.
+        assertEquals(table, table.cycleTile(0, 1))
+        assertEquals(table, table.cycleTile(1, 0))
+        // Rows are laid out rear first, tool 1 at the front left.
+        assertEquals(listOf(listOf(2, 3), listOf(0, 1)), table.gridRows())
+        assertEquals(listOf(listOf(1, 0), listOf(3, 2)), table.copy(layout = 3).gridRows())
+
+        // fix_row_name(): a duplicate takes the next free number, the reserved name a generated one.
+        assertEquals("copy 2", table.fixedRowName(2))
+        assertNull(table.fixedRowName(0))
+        val renamed = table.copy(rows = table.rows.mapIndexed { at, row -> if (at == 2) row.copy(name = "Primary") else row })
+        assertEquals("Mode 2", renamed.fixedRowName(2))
+        // suggested_mode_names(): the four-tool grid's names that no other row takes.
+        assertEquals(listOf("mirror", "iq-copy", "iq-mirror", "mc-copy", "mc-mirror"), table.suggestedModeNames(skip = 2))
+        assertEquals("Mode 2", table.withAddedRow().rows.last().name)
+
+        // remove_row(): both names the row had, less one another row still carries.
+        val edited = table.copy(rows = table.rows.mapIndexed { at, row -> if (at == 1) row.copy(name = "mc-copy") else row })
+        val (remaining, removed) = edited.withoutRow(1)
+        assertEquals(2, remaining.rows.size)
+        assertEquals(listOf("mc-copy"), removed)
+        assertEquals(table to emptyList<String>(), table.withoutRow(0))
+
+        // row_differs_from_parent() and reset_row_to_parent() against the saved table.
+        val saved = ImexSavedModes(listOf(Imex.PRIMARY, "copy"), listOf("0:P", "0:P,1:C"), listOf("", "COPY"))
+        assertEquals(false, table.rowDiffersFromSaved(1, saved))
+        assertEquals(true, cycled.rowDiffersFromSaved(1, saved))
+        assertEquals(false, cycled.rowDiffersFromSaved(2, saved))
+        val reset = cycled.withRowReset(1, saved).rows[1]
+        assertEquals(table.rows[1].roles, reset.roles)
+        assertEquals("COPY", reset.gcode)
+        // The saved name yields to the row that carries it now (fix_row_name()).
+        assertEquals("copy 2", reset.name)
+    }
+
+    @Test
+    fun `a ghost's filament picker routes the plate's head, erasing the printer's own routing`() {
+        // parse_imex_head_filament_map() and resolve_filament_for_head(): an override outside the
+        // nozzle map falls back to the printer's routing.
+        assertEquals(mapOf(1 to 3), parseImexHeadFilamentMap(" 1:3, x:2, 2:0"))
+        val pem = listOf(0, 1, 1)
+        assertEquals(1, resolveFilamentForHead(emptyMap(), pem, 1))
+        assertEquals(2, resolveFilamentForHead(mapOf(1 to 3), pem, 1))
+        assertEquals(1, resolveFilamentForHead(mapOf(1 to 9), pem, 1))
+        assertEquals(-1, resolveFilamentForHead(emptyMap(), pem, 2))
+        val tooltip = imexGhostTooltip(1, pem, emptyMap(), listOf("#FF0000", "#00FF00", "#0000FF"))
+        assertEquals(2, tooltip.slot)
+        assertEquals(listOf(2, 3), tooltip.lanes)
+        assertEquals(2, tooltip.selected)
+        assertEquals(true, tooltip.picks)
+        assertEquals(-1, imexGhostTooltip(2, pem, emptyMap(), emptyList()).slot)
+
+        val presets = Presets(
+            selection = SlicingProfileSelection(ProfileId("printer"), ProfileId("filament"), ProfileId("process")),
+            setupRequired = false,
+            printers = emptyList(),
+            filaments = emptyList(),
+            processes = emptyList(),
+            nozzleDiameters = emptyList(),
+            nozzleDiameter = "",
+            imexPhysicalExtruderMap = pem,
+        )
+        val repository = FakeRepository(state(listOf(cubeAt(175.0, 175.0)), plates = 1, current = 0).copy(presets = presets))
+        val useCase = SetImexHeadFilamentUseCase(repository)
+        useCase(1, 3)
+        assertEquals("1:3", repository.state.value.plateSettings.values[Imex.HEAD_FILAMENT_MAP])
+        assertEquals(1, repository.state.value.history.undo.size)
+        // The printer's own lane for the head leaves no override behind.
+        useCase(1, 2)
+        assertEquals(ModelSettings(), repository.state.value.plateSettings)
     }
 
     private class FakeRepository(initial: PlateState) : PlateRepository {

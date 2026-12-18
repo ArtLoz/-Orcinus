@@ -899,6 +899,12 @@ Slic3r::ModelVolumeType volume_type_of(VolumeType type)
     case VolumeType::modifier: return Slic3r::ModelVolumeType::PARAMETER_MODIFIER;
     case VolumeType::support_blocker: return Slic3r::ModelVolumeType::SUPPORT_BLOCKER;
     case VolumeType::support_enforcer: return Slic3r::ModelVolumeType::SUPPORT_ENFORCER;
+    case VolumeType::precise_seam_center: return Slic3r::ModelVolumeType::PRECISE_SEAM_CENTER;
+    case VolumeType::precise_seam_left: return Slic3r::ModelVolumeType::PRECISE_SEAM_LEFT;
+    case VolumeType::precise_seam_right: return Slic3r::ModelVolumeType::PRECISE_SEAM_RIGHT;
+    case VolumeType::precise_seam_enforced: return Slic3r::ModelVolumeType::PRECISE_SEAM_ENFORCED;
+    case VolumeType::precise_seam_blocked: return Slic3r::ModelVolumeType::PRECISE_SEAM_BLOCKED;
+    case VolumeType::precise_seam_neutral: return Slic3r::ModelVolumeType::PRECISE_SEAM_NEUTRAL;
     case VolumeType::part:
     default: return Slic3r::ModelVolumeType::MODEL_PART;
     }
@@ -911,6 +917,12 @@ VolumeType volume_type_from(Slic3r::ModelVolumeType type)
     case Slic3r::ModelVolumeType::PARAMETER_MODIFIER: return VolumeType::modifier;
     case Slic3r::ModelVolumeType::SUPPORT_BLOCKER: return VolumeType::support_blocker;
     case Slic3r::ModelVolumeType::SUPPORT_ENFORCER: return VolumeType::support_enforcer;
+    case Slic3r::ModelVolumeType::PRECISE_SEAM_CENTER: return VolumeType::precise_seam_center;
+    case Slic3r::ModelVolumeType::PRECISE_SEAM_LEFT: return VolumeType::precise_seam_left;
+    case Slic3r::ModelVolumeType::PRECISE_SEAM_RIGHT: return VolumeType::precise_seam_right;
+    case Slic3r::ModelVolumeType::PRECISE_SEAM_ENFORCED: return VolumeType::precise_seam_enforced;
+    case Slic3r::ModelVolumeType::PRECISE_SEAM_BLOCKED: return VolumeType::precise_seam_blocked;
+    case Slic3r::ModelVolumeType::PRECISE_SEAM_NEUTRAL: return VolumeType::precise_seam_neutral;
     default: return VolumeType::part;
     }
 }
@@ -1364,7 +1376,7 @@ void synchronize_instances(Slic3r::ModelObject& object, const Slic3r::ModelInsta
         Transform3d new_inst_trafo_j = other->get_matrix();
         const Transform3d old_inst_trafo_j = new_inst_trafo_j;
         new_inst_trafo_j.linear() = (old_inst_trafo_j.linear() * old_instance.linear().inverse()) * curr_inst_trafo_i.linear();
-        if (!other->auto_drop) {
+        if (!object.auto_drop) {
             new_inst_trafo_j.translation().z() = curr_inst_trafo_i.translation().z();
         }
         other->set_transformation(Geometry::Transformation(new_inst_trafo_j));

@@ -10,16 +10,25 @@
 #include <set>
 #include <sstream>
 #include <unordered_set>
+#include <boost/algorithm/string/join.hpp>
 #include <boost/algorithm/string/predicate.hpp>
+#include <boost/algorithm/string/split.hpp>
+#include <boost/algorithm/string/classification.hpp>
 #include <boost/filesystem.hpp>
+#include <boost/nowide/fstream.hpp>
+#include <nlohmann/json.hpp>
 
 #include "engine_context.hpp"
 #include "libslic3r/AppConfig.hpp"
+#include "libslic3r/FilamentMixer.hpp"
+#include "libslic3r/LocalesUtils.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Utils.hpp"
+#include "mixed_filaments.hpp"
 #include "settings_tab.hpp"
 #include "setup_catalog.hpp"
+#include "tab_printer.hpp"
 
 namespace orcinus::orca {
 
@@ -448,6 +457,234 @@ void update_bed_type(Slic3r::PresetBundle& bundle)
     }
 }
 
+// PresetBundle::export_selections(), after what the sidebar does first: a
+// printer it shows anew takes its plate type (update_all_preset_comboboxes()
+// runs from on_presets_changed()), so that the entry exported for the printer
+// keeps the plate type remembered for it instead of the last printer's.
+void export_selections(Slic3r::PresetBundle& bundle)
+{
+    const std::string printer = bundle.printers.get_selected_preset_name();
+    if (engine().bed_type_printer != printer) {
+        engine().bed_type_printer = printer;
+        update_bed_type(bundle);
+    }
+    bundle.export_selections(*engine().config);
+}
+
+// MAIN_EXTRUDER_ID and DEPUTY_EXTRUDER_ID of DeviceCore/DevDefs.h: the roles
+// a printer type's file names its tool heads by.
+constexpr int MAIN_EXTRUDER_ID = 0;
+constexpr int DEPUTY_EXTRUDER_ID = 1;
+
+}  // namespace
+
+namespace detail {
+
+// DevPrinterConfigUtil::get_toolhead_display_name() of a nozzle: the name
+// tool_head_display_names of the printer type's file
+// (resources/printers/<type>.json, DevPrinterConfigUtil::get_value_from_config())
+// gives the role in name_case, or the "Left Nozzle" / "Right Nozzle" Orca falls back to.
+std::string toolhead_nozzle_name(const std::string& type_str, const int ext_id, const int name_case)
+{
+    std::string result;
+    const std::string config_file = Slic3r::resources_dir() + "/printers/" + type_str + ".json";
+    boost::nowide::ifstream json_file(config_file.c_str());
+    try {
+        nlohmann::json jj;
+        if (json_file.is_open()) {
+            json_file >> jj;
+            if (jj.contains("00.00.00.00") && jj["00.00.00.00"].contains("tool_head_display_names")) {
+                const nlohmann::json& names_json = jj["00.00.00.00"]["tool_head_display_names"];
+                const std::string role_key = std::to_string(ext_id); // "0" or "1"
+                // ToolHeadComponent::Nozzle
+                if (names_json.contains(role_key) && names_json[role_key].contains("nozzle")) {
+                    const nlohmann::json& arr = names_json[role_key]["nozzle"];
+                    if (arr.is_array() && name_case < static_cast<int>(arr.size())) {
+                        result = arr[name_case].get<std::string>();
+                    }
+                }
+            }
+        }
+    } catch (...) {
+        // there are file errors
+    }
+    // Orca: models that ship no tool_head_display_names (e.g. H2D/H2S) must still get distinct
+    // per-extruder labels, so fall back to the previous programmatic Left/Right construction.
+    if (result.empty()) {
+        const std::string side = ext_id == DEPUTY_EXTRUDER_ID ? "Left" : "Right";
+        result = side + " Nozzle";
+        // ToolHeadNameCase::SentenceCase and LowerCase
+        if (name_case == 1)
+            result[side.size() + 1] = static_cast<char>(std::tolower(static_cast<unsigned char>(result[side.size() + 1])));
+        else if (name_case == 2)
+            std::transform(result.begin(), result.end(), result.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    }
+    return result;
+}
+
+}  // namespace detail
+
+namespace {
+
+// is_skip_high_flow_printer() of Plater.cpp
+bool is_skip_high_flow_printer(const std::string& printer)
+{
+    static const std::set<std::string> invalidate_list = {
+        "Bambu Lab X1E"
+    };
+    return invalidate_list.count(printer);
+}
+
+// Sidebar::priv::layout_printer() and Sidebar::update_presets() of the printer:
+// the extruder cards the sidebar shows, as it fills them.
+std::vector<ExtruderCard> extruder_cards(Slic3r::PresetBundle& preset_bundle)
+{
+    using namespace Slic3r;
+    std::vector<ExtruderCard> cards;
+    Preset& printer_preset = preset_bundle.printers.get_edited_preset();
+    if (printer_preset.printer_technology() != ptFFF) {
+        return cards;
+    }
+
+    // Update dual extrudes
+    auto* nozzle_diameter = dynamic_cast<const ConfigOptionFloats*>(printer_preset.config.option("nozzle_diameter"));
+    auto extruder_variants = printer_preset.config.option<ConfigOptionStrings>("extruder_variant_list");
+    auto extruders_def = printer_preset.config.def()->get("extruder_type");
+    auto extruders = printer_preset.config.option<ConfigOptionEnumsGeneric>("extruder_type");
+    auto nozzle_volumes_def = preset_bundle.project_config.def()->get("nozzle_volume_type");
+    auto nozzle_volumes = preset_bundle.project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
+    auto extruder_max_nozzle_count = printer_preset.config.option<ConfigOptionIntsNullable>("extruder_max_nozzle_count");
+    if (nozzle_diameter == nullptr || extruder_variants == nullptr || extruders_def == nullptr || extruders == nullptr ||
+        nozzle_volumes_def == nullptr || nozzle_volumes == nullptr) {
+        return cards;
+    }
+    std::string printer_model = printer_preset.config.opt_string("printer_model");
+
+    bool isBBL = preset_bundle.is_bbl_vendor();
+    bool is_dual_extruder = extruder_variants->size() == 2;
+    // layout_printer(..., isBBL && is_dual_extruder): the left and right cards.
+    const bool isDual = isBBL && is_dual_extruder;
+
+    auto diameters = preset_bundle.printers.diameters_of_selected_printer();
+    auto diameter = printer_preset.config.opt_string("printer_variant");
+    const bool has_flow_variant = preset_bundle.support_different_extruders();
+    auto update_extruder_variant = [&](ExtruderCard& extruder, int index) {
+        extruder.flow_types.clear();
+        extruder.flow_labels.clear();
+        extruder.flow_type = -1;
+        // A profile may leave the per-extruder lists shorter than the nozzle count (they are
+        // padded when the printer is loaded, but a hand-written preset need not be).
+        if (index >= int(extruder_variants->values.size()) || index >= int(extruders->values.size()) ||
+            index >= int(nozzle_volumes->values.size())) {
+            extruder.flow_shown = false;
+            return;
+        }
+        auto type = extruders_def->enum_labels[extruders->values[index]];
+        int select = -1;
+        for (size_t i = 0; i < nozzle_volumes_def->enum_labels.size(); ++i) {
+            const int max_nozzle_count = extruder_max_nozzle_count == nullptr ? 1 : extruder_max_nozzle_count->get_at(index);
+            // get_at falls back to the first entry when a profile defines no per-extruder value,
+            // so extruders without an explicit sub-nozzle count never offer Hybrid. A nullable-int
+            // nil is INT_MAX (> 1) and would otherwise falsely pass the gate, so exclude it too.
+            if (boost::algorithm::contains(extruder_variants->values[index], type + " " + nozzle_volumes_def->enum_labels[i]) ||
+                (max_nozzle_count > 1 && max_nozzle_count != ConfigOptionIntsNullable::nil_value() &&
+                 nozzle_volumes_def->enum_keys_map->at(nozzle_volumes_def->enum_values[i]) == nvtHybrid)) {
+                auto cur_volume_type = NozzleVolumeType(nozzle_volumes_def->enum_keys_map->at(nozzle_volumes_def->enum_values[i]));
+                // Defensive: profiles restrict E3D to 0.4 / 0.6; keep it out elsewhere.
+                if (cur_volume_type == NozzleVolumeType::nvtE3DHighFlow && diameter != "0.4" && diameter != "0.6")
+                    continue;
+                if (cur_volume_type == NozzleVolumeType::nvtHighFlow && (diameter == "0.2" ||
+                    is_skip_high_flow_printer(printer_model)))
+                    continue;
+                // The client data is the enum value, not the label position: E3D High Flow is 5
+                // but sits at position 4, and a position would write an invalid type.
+                if (nozzle_volumes->values[index] == cur_volume_type)
+                    select = int(extruder.flow_types.size());
+                extruder.flow_types.push_back(int(cur_volume_type));
+                extruder.flow_labels.push_back(nozzle_volumes_def->enum_labels[i]);
+            }
+        }
+        if (select == -1)
+            select = int(extruder.flow_types.size()) - 1;
+        extruder.flow_type = select >= 0 ? extruder.flow_types[std::size_t(select)] : -1;
+        // No flow variant for this printer or extruder: the diameter keeps the whole row.
+        extruder.flow_shown = has_flow_variant && !extruder.flow_types.empty();
+    };
+
+    auto update_extruder_diameter = [&diameters, &nozzle_diameter, &diameter](int extruder_index, ExtruderCard& extruder) {
+        extruder.diameters.clear();
+        extruder.diameter.clear();
+        if (extruder_index >= int(nozzle_diameter->values.size()))
+            return;
+        int select = -1;
+        // ORCA get the actual nozzle diameter from printer config
+        auto nozzle_dia = diameter_string(float(nozzle_diameter->values[extruder_index]));
+        // Named variants such as "0.4HS" and "0.4 High Flow" share a physical diameter.
+        // Retain the variant selection unless the diameter was customized.
+        const bool keep_variant = diameter.substr(0, diameter.find_first_not_of("0123456789.")) == nozzle_dia &&
+                                  std::find(diameters.begin(), diameters.end(), diameter) != diameters.end();
+        const std::string& selected_variant = keep_variant ? diameter : nozzle_dia;
+        // ORCA try to add nozzle diameter from config if list is empty. fixes blank nozzle combo box when preset has no alias
+        if (!diameters.empty() && diameters[0].empty() && !nozzle_dia.empty()) {
+            diameters[0] = nozzle_dia;
+        }
+        // Orca: Check if the actual nozzle diameter exists in the list, if not add it as a custom option
+        if (std::find(diameters.begin(), diameters.end(), nozzle_dia) == diameters.end() && !nozzle_dia.empty()) {
+            diameters.push_back(nozzle_dia);
+        }
+        for (size_t i = 0; i < diameters.size(); ++i) {
+            if (diameters[i] == selected_variant)
+                select = int(extruder.diameters.size());
+            extruder.diameters.push_back(diameters[i]);
+        }
+        extruder.diameter = select >= 0 ? extruder.diameters[std::size_t(select)] : std::string();
+    };
+
+    // AMSCountPopupWindow::UpdateAMSCount(): a count the bundle has not set is none.
+    const auto ams_count = [&preset_bundle](ExtruderCard& extruder, const std::size_t index) {
+        if (index < preset_bundle.extruder_ams_counts.size()) {
+            const std::map<int, int>& ams_map = preset_bundle.extruder_ams_counts[index];
+            extruder.ams4 = ams_map.count(4) > 0 ? ams_map.at(4) : 0;
+            extruder.ams1 = ams_map.count(1) > 0 ? ams_map.at(1) : 0;
+        }
+    };
+
+    if (isDual) {
+        // Update nozzle titles from printer config (e.g. "Main Nozzle" / "Auxiliary Nozzle" for N6)
+        // UI left = DEPUTY_EXTRUDER_ID(1), UI right = MAIN_EXTRUDER_ID(0)
+        std::string printer_type = printer_preset.get_printer_type(&preset_bundle);
+        ExtruderCard& left_extruder = cards.emplace_back();
+        left_extruder.extruder = 0;
+        left_extruder.title = detail::toolhead_nozzle_name(printer_type, DEPUTY_EXTRUDER_ID);
+        ExtruderCard& right_extruder = cards.emplace_back();
+        right_extruder.extruder = 1;
+        right_extruder.title = detail::toolhead_nozzle_name(printer_type, MAIN_EXTRUDER_ID);
+        for (ExtruderCard& extruder : cards) {
+            ams_count(extruder, std::size_t(extruder.extruder));
+            update_extruder_variant(extruder, extruder.extruder);
+            update_extruder_diameter(extruder.extruder, extruder);
+        }
+        return cards;
+    }
+
+    // Single nozzle & non ams: the card is shown when there are flow variants
+    // to choose; with them, or with extruders of different diameters, a
+    // printer that is not a Bambu Lab one and has several extruders lists one
+    // row per tool, which the app does not show yet.
+    int extruder_count = 0;
+    const bool has_flow = printer_preset.config.support_different_extruders(extruder_count);
+    const bool multi_extruder_rows = !isBBL && extruder_count > 1;
+    if (!has_flow || multi_extruder_rows) {
+        return cards;
+    }
+    // The card reads the nozzle out (label_nozzle_type's row of the app), and
+    // its flow combo edits extruder 0.
+    ExtruderCard& single_extruder = cards.emplace_back();
+    single_extruder.title = "Nozzle";
+    update_extruder_variant(single_extruder, 0);
+    return cards;
+}
+
 PresetState preset_state(Slic3r::PresetBundle& bundle)
 {
     PresetState state;
@@ -463,6 +700,12 @@ PresetState preset_state(Slic3r::PresetBundle& bundle)
         state.filament_colors = colors->values;
     }
     state.filament_colors.resize(bundle.filament_presets.size());
+    if (const auto* multi = bundle.project_config.option<Slic3r::ConfigOptionStrings>("filament_multi_colour"); multi != nullptr) {
+        state.filament_multi_colors = multi->values;
+    }
+    if (const auto* types = bundle.project_config.option<Slic3r::ConfigOptionStrings>("filament_colour_type"); types != nullptr) {
+        state.filament_colour_types = types->values;
+    }
     for (const std::string& name : bundle.filament_presets) {
         const Slic3r::Preset* const filament = bundle.filaments.find_preset(name, false);
         const auto* const types = filament == nullptr ? nullptr : filament->config.option<Slic3r::ConfigOptionStrings>("filament_type");
@@ -474,6 +717,8 @@ PresetState preset_state(Slic3r::PresetBundle& bundle)
         }
         state.filament_display_types.push_back(displayed);
     }
+    state.physical_filaments = bundle.physical_filament_config_indices().size();
+    state.mixed_filaments = detail::describe_mixed_filaments(bundle);
     state.printers = plater_combo_items(bundle, Slic3r::Preset::TYPE_PRINTER);
     state.filaments = plater_combo_items(bundle, Slic3r::Preset::TYPE_FILAMENT);
     state.processes = tab_combo_items(bundle, bundle.prints);
@@ -547,7 +792,56 @@ PresetState preset_state(Slic3r::PresetBundle& bundle)
     }
     state.extruder_count = bundle.get_printer_extruder_count();
     state.pellet_printer = printer.opt_bool("pellet_modded_printer");
+    // The IDEX/IQEX mode icon of the plates and the process preset's mode.
+    detail::describe_imex_modes(bundle, state);
+    state.extruder_cards = extruder_cards(bundle);
     return state;
+}
+
+// Sidebar::priv::switch_diameter_to(): whether the edited printer already is
+// the one of diameter, which it then keeps.
+bool keeps_printer_for_diameter(Slic3r::PresetBundle& bundle, const std::string& diameter)
+{
+    // ORCA: Check if the selected diameter matches the current nozzle diameter in the config
+    Slic3r::Preset& printer_preset = bundle.printers.get_edited_preset();
+    auto* nozzle_diameter = dynamic_cast<const Slic3r::ConfigOptionFloats*>(printer_preset.config.option("nozzle_diameter"));
+    // ORCA: the left/right combos of a BBL multi-nozzle printer set the nozzles apart without leaving
+    // the preset (see switch_diameter), so there the preset is only kept while every nozzle matches.
+    const bool nozzles_apart = nozzle_diameter && nozzle_diameter->size() > 1 && bundle.is_bbl_vendor() &&
+        std::any_of(nozzle_diameter->values.begin(), nozzle_diameter->values.end(),
+                    [&diameter](double value) { return diameter_string(float(value)) != diameter; });
+    // The combo lists printer variants, and the variant of a mixed-nozzle machine ("0.4+0.6") is no
+    // single extruder's diameter, so the preset's own variant answers first.
+    const auto* variant_option = printer_preset.config.option<Slic3r::ConfigOptionString>("printer_variant");
+    const std::string printer_variant = variant_option == nullptr ? std::string() : variant_option->value;
+    if (printer_variant == diameter && !nozzles_apart) {
+        return true;
+    }
+    // A named variant ("0.4 High Flow") shares its diameter with the standard profile, which selecting
+    // the plain diameter switches back to, so only a preset naming no variant is kept by its diameter.
+    if (printer_variant.empty() && nozzle_diameter && nozzle_diameter->size() > 0) {
+        auto current_nozzle_dia = diameter_string(float(nozzle_diameter->values[0]));
+        // If the selected diameter is the same as current nozzle, don't switch profiles
+        if (current_nozzle_dia == diameter) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// wxString::ToCDouble() of a combo box's text: the whole text is a number.
+bool diameter_value(const std::string& text, double& value)
+{
+    if (text.empty()) {
+        return false;
+    }
+    std::size_t end = 0;
+    try {
+        value = Slic3r::string_to_double_decimal_point(text, &end);
+    } catch (...) {
+        return false;
+    }
+    return end == text.size();
 }
 
 // Tab::select_preset() of the printer tab with the default preferences, whose
@@ -672,6 +966,7 @@ PresetKind choice_kind(const PresetChoice choice)
     case PresetChoice::printer:
     case PresetChoice::printer_model:
     case PresetChoice::nozzle_diameter:
+    case PresetChoice::extruder_diameters:
     default:
         return PresetKind::printer;
     }
@@ -818,7 +1113,9 @@ PresetState ask_about_changes(Slic3r::PresetBundle& bundle, const ChangesQuestio
     result.changed_preset = asked_presets.get_edited_preset().name;
     result.unsaved_changes = detail::preset_changes(question.kind);
     result.can_transfer = question.can_transfer;
-    result.transfer_drops_variants = question.can_transfer && question.no_transfer_variant && detail::transfer_drops_variants(question.kind);
+    if (question.can_transfer && question.no_transfer_variant) {
+        result.transfer_dropped = detail::transfer_dropped(question.kind);
+    }
     result.cancel_selects = question.dependent && question.new_preset_compatible;
     result.save_name = detail::save_preset_name(asked_presets.get_selected_preset(), result.save_name_copy_suffix);
     result.save_can_overwrite = asked_presets.get_edited_preset().can_overwrite();
@@ -831,7 +1128,7 @@ PresetState ask_about_changes(Slic3r::PresetBundle& bundle, const ChangesQuestio
 
 }  // namespace
 
-PresetState select_preset(const PresetChoice choice, const std::string& value, const std::vector<PresetChangeAction>& answers)
+PresetState select_preset(const PresetChoice choice, const std::string& value, const std::vector<PresetChangeAnswer>& answers)
 {
     const std::lock_guard<std::mutex> engine_lock(engine().mutex);
     if (engine().bundle == nullptr) {
@@ -874,14 +1171,44 @@ PresetState select_preset(const PresetChoice choice, const std::string& value, c
             preset_name = preset->name;
             break;
         }
-        case PresetChoice::nozzle_diameter: {
-            // Sidebar::priv::switch_diameter(): "If the selected diameter is the
-            // same as current nozzle, don't switch profiles".
-            const auto* nozzle_diameter = bundle.printers.get_edited_preset().config.option<Slic3r::ConfigOptionFloats>("nozzle_diameter");
-            if (nozzle_diameter != nullptr && !nozzle_diameter->values.empty() && diameter_string(float(nozzle_diameter->values.front())) == value) {
+        case PresetChoice::nozzle_diameter:
+        case PresetChoice::extruder_diameters: {
+            std::string diameter = value;
+            if (choice == PresetChoice::extruder_diameters) {
+                // Sidebar::priv::switch_diameter(false): the values of the left
+                // and right combo boxes.
+                std::vector<std::string> values;
+                boost::algorithm::split(values, value, boost::algorithm::is_any_of(","));
+                if (values.size() != 2) {
+                    return preset_failure(SceneStatus::profile_not_found, "Two nozzle diameters expected: " + value);
+                }
+                const std::string& diameter_left = values[0];
+                const std::string& diameter_right = values[1];
+                if (diameter_left != diameter_right) {
+                    double left_value = 0.0, right_value = 0.0;
+                    if (!diameter_value(diameter_left, left_value) || !diameter_value(diameter_right, right_value))
+                        return preset_state(bundle);
+
+                    Slic3r::DynamicPrintConfig new_conf = bundle.printers.get_edited_preset().config;
+                    auto* nozzle_diameter_opt = new_conf.option<Slic3r::ConfigOptionFloats>("nozzle_diameter");
+                    if (nozzle_diameter_opt == nullptr || nozzle_diameter_opt->size() < 2)
+                        return preset_state(bundle);
+
+                    nozzle_diameter_opt->values[0] = left_value;
+                    nozzle_diameter_opt->values[1] = right_value;
+                    // printer_tab->load_config(new_conf): the edited printer has
+                    // the nozzles as an unsaved change.
+                    detail::run_on_tab(PresetKind::printer, [&new_conf](detail::Tab& printer_tab) { printer_tab.load_config(new_conf); });
+                    return preset_state(bundle);
+                }
+                diameter = diameter_left;
+            }
+            // Sidebar::priv::switch_diameter_to(): the printer that offers the
+            // diameter, unless the edited one already is it.
+            if (keeps_printer_for_diameter(bundle, diameter)) {
                 return preset_state(bundle);
             }
-            Slic3r::Preset* preset = bundle.get_similar_printer_preset({}, value);
+            Slic3r::Preset* preset = bundle.get_similar_printer_preset({}, diameter);
             if (preset == nullptr) {
                 return preset_failure(SceneStatus::profile_not_found, "Configuration incompatible");
             }
@@ -910,7 +1237,7 @@ PresetState select_preset(const PresetChoice choice, const std::string& value, c
         const PresetKind kind = choice_kind(choice);
         const std::vector<ChangesQuestion> questions = changes_questions(bundle, kind, preset_name);
         for (std::size_t i = 0; i < questions.size(); ++i) {
-            const PresetChangeAction answer = i < answers.size() ? answers[i] : PresetChangeAction::ask;
+            const PresetChangeAction answer = i < answers.size() ? answers[i].action : PresetChangeAction::ask;
             if (answer == PresetChangeAction::ask) {
                 return ask_about_changes(bundle, questions[i]);
             }
@@ -926,8 +1253,9 @@ PresetState select_preset(const PresetChoice choice, const std::string& value, c
         for (std::size_t i = 0; i < questions.size(); ++i) {
             const ChangesQuestion& question = questions[i];
             current_dirty = current_dirty || !question.dependent;
-            if (answers[i] == PresetChangeAction::transfer) {
-                detail::cache_preset_changes(question.kind, question.dependent && question.no_transfer_variant);
+            // dlg.transfer_changes(): the changes whose box is ticked (get_selected_options()).
+            if (answers[i].action == PresetChangeAction::transfer) {
+                detail::cache_preset_changes(question.kind, question.dependent && question.no_transfer_variant, answers[i].unselected);
             }
         }
         // The preset will be switched to a different, compatible preset, or the '-- default --'.
@@ -950,6 +1278,7 @@ PresetState select_preset(const PresetChoice choice, const std::string& value, c
         case PresetChoice::printer:
         case PresetChoice::printer_model:
         case PresetChoice::nozzle_diameter:
+        case PresetChoice::extruder_diameters:
             select_printer(bundle, preset_name);
             break;
         case PresetChoice::filament:
@@ -982,7 +1311,7 @@ PresetState select_preset(const PresetChoice choice, const std::string& value, c
         for (const PresetKind dependent : dependent_tabs) {
             detail::reload_tab_after_selection(dependent);
         }
-        bundle.export_selections(*engine().config);
+        export_selections(bundle);
         save_config(engine());
         return preset_state(bundle);
     } catch (const std::exception& error) {
@@ -990,11 +1319,20 @@ PresetState select_preset(const PresetChoice choice, const std::string& value, c
     }
 }
 
+PresetState select_preset(const PresetChoice choice, const std::string& value, const std::vector<PresetChangeAction>& actions)
+{
+    std::vector<PresetChangeAnswer> answers;
+    for (const PresetChangeAction action : actions) {
+        answers.push_back({action, {}});
+    }
+    return select_preset(choice, value, answers);
+}
+
 PresetState select_preset(const PresetChoice choice, const std::string& value, const PresetChangeAction action)
 {
-    std::vector<PresetChangeAction> answers;
+    std::vector<PresetChangeAnswer> answers;
     if (action != PresetChangeAction::ask) {
-        answers.push_back(action);
+        answers.push_back({action, {}});
     }
     return select_preset(choice, value, answers);
 }
@@ -1021,6 +1359,89 @@ PresetState select_bed_type(const std::string& value)
         return preset_failure(SceneStatus::profile_not_found, error.what());
     }
 }
+
+PresetState select_nozzle_volume_type(const int extruder, const int volume_type)
+{
+    const std::lock_guard<std::mutex> engine_lock(engine().mutex);
+    if (engine().bundle == nullptr) {
+        return preset_failure(SceneStatus::engine_not_ready, "OrcaSlicer profiles are not loaded");
+    }
+    try {
+        Slic3r::PresetBundle& bundle = *engine().bundle;
+        follow_config(engine());
+        const auto& volume_types = Slic3r::ConfigOptionEnum<Slic3r::NozzleVolumeType>::get_enum_values();
+        if (std::none_of(volume_types.begin(), volume_types.end(), [volume_type](const auto& entry) { return entry.second == volume_type; })) {
+            return preset_failure(SceneStatus::profile_not_found, "Unknown nozzle volume type: " + std::to_string(volume_type));
+        }
+        // ExtruderGroup::create_nozzle_row()'s combo_flow: the printer tab sets
+        // the type. Plater::update_filament_volume_map() then rewrites the
+        // plates' filament volume maps of the extruder, which the app's plates
+        // do not keep; update_machine_sync_status() follows a connected printer.
+        detail::run_on_tab(PresetKind::printer, [extruder, volume_type](detail::Tab& printer_tab) {
+            static_cast<detail::TabPrinter&>(printer_tab).set_extruder_volume_type(extruder, Slic3r::NozzleVolumeType(volume_type));
+        });
+        save_config(engine());
+        return preset_state(bundle);
+    } catch (const std::exception& error) {
+        return preset_failure(SceneStatus::profile_not_found, error.what());
+    }
+}
+
+PresetState set_extruder_ams_count(const int extruder, const int ams4, const int ams1)
+{
+    const std::lock_guard<std::mutex> engine_lock(engine().mutex);
+    if (engine().bundle == nullptr) {
+        return preset_failure(SceneStatus::engine_not_ready, "OrcaSlicer profiles are not loaded");
+    }
+    try {
+        Slic3r::PresetBundle& preset_bundle = *engine().bundle;
+        follow_config(engine());
+        if (extruder < 0 || extruder > 1 || ams4 < 0 || ams1 < 0) {
+            return preset_failure(SceneStatus::profile_not_found, "No AMS count for extruder " + std::to_string(extruder));
+        }
+        // AMSCountPopupWindow::SetAMSCount()
+        preset_bundle.extruder_ams_counts.resize(2);
+        auto& ams_map = preset_bundle.extruder_ams_counts[std::size_t(extruder)];
+        ams_map[4] = ams4;
+        ams_map[1] = ams1;
+
+        std::vector<std::string> extruder_ams_count = Slic3r::save_extruder_ams_count_to_string(preset_bundle.extruder_ams_counts);
+        std::string extruder_ams_count_str = boost::algorithm::join(extruder_ams_count, ",");
+        engine().config->set("presets", "extruder_ams_count", extruder_ams_count_str);
+        // wxGetApp().plater()->update() slices again, which the app does once
+        // the sidebar has the count. The desktop app writes the count of the
+        // printer into its configuration with the selections it exports next
+        // (Sidebar::update_presets(), closing); the app may be stopped any time.
+        export_selections(preset_bundle);
+        save_config(engine());
+        return preset_state(preset_bundle);
+    } catch (const std::exception& error) {
+        return preset_failure(SceneStatus::profile_not_found, error.what());
+    }
+}
+
+namespace {
+
+// GUI_App::check_and_keep_current_preset_changes()'s Transfer, with
+// postponed_apply_of_keeped_changes as both its callers here pass it: the tab
+// of every preset with unsaved changes (dlg.get_names_and_types()) keeps those
+// whose box was ticked, all but unselected's of its kind, for the preset it
+// shows next; nothing is discarded. The kinds that kept changes.
+std::vector<PresetKind> keep_dirty_preset_changes(Slic3r::PresetBundle& bundle, const UnselectedOptions& unselected)
+{
+    std::vector<PresetKind> kept;
+    for (const PresetKind kind : {PresetKind::print, PresetKind::filament, PresetKind::printer}) {
+        if (!preset_collection(bundle, kind).current_is_dirty()) {
+            continue;
+        }
+        const auto options = unselected.find(kind);
+        detail::keep_preset_changes(kind, options != unselected.end() ? options->second : std::vector<std::string>{});
+        kept.push_back(kind);
+    }
+    return kept;
+}
+
+}  // namespace
 
 DirtyPresets dirty_presets()
 {
@@ -1076,7 +1497,7 @@ PresetState discard_preset_changes()
     }
 }
 
-PresetState reset_project_presets()
+PresetState reset_project_presets(const UnselectedOptions* kept)
 {
     const std::lock_guard<std::mutex> engine_lock(engine().mutex);
     if (engine().bundle == nullptr) {
@@ -1085,12 +1506,18 @@ PresetState reset_project_presets()
     try {
         Slic3r::PresetBundle& bundle = *engine().bundle;
         follow_config(engine());
+        // GUI_App::check_and_keep_current_preset_changes() of Plater::new_project() with
+        // "Transfer", whose changes Plater::priv::reset(apply_presets_change) applies.
+        if (kept != nullptr) {
+            keep_dirty_preset_changes(bundle, *kept);
+        }
         //BBS: reset all project embedded presets
         bundle.reset_project_embedded_presets();
+        // apply_keeped_preset_modifications(), or load_current_presets()
         for (const PresetKind kind : {PresetKind::print, PresetKind::filament, PresetKind::printer}) {
             detail::reload_tab(kind);
         }
-        bundle.export_selections(*engine().config);
+        export_selections(bundle);
         save_config(engine());
         return preset_state(bundle);
     } catch (const std::exception& error) {
@@ -1170,7 +1597,7 @@ const std::vector<std::string>& filament_palette()
     return colors;
 }
 
-PresetState add_filament(const std::string& custom_color)
+PresetState add_filament(const std::string& custom_color, const std::string& preset_name)
 {
     const std::lock_guard<std::mutex> engine_lock(engine().mutex);
     if (engine().bundle == nullptr) {
@@ -1183,12 +1610,45 @@ PresetState add_filament(const std::string& custom_color)
         if (bundle.filament_presets.size() >= MAXIMUM_EXTRUDER_NUMBER) {
             return preset_failure(SceneStatus::profile_not_found, "A plate prints with at most 64 filaments");
         }
-        const std::size_t count = bundle.filament_presets.size() + 1;
         const std::string color =
             custom_color.empty() ? filament_palette()[engine().next_filament_color++ % filament_palette().size()] : custom_color;
-        bundle.set_num_filaments(unsigned(count), color);
+        // Sidebar::add_custom_filament(): mixed-color slots are kept at the tail of the
+        // filament arrays, so a new physical filament goes just after the last physical
+        // one rather than at the end. The app moves the objects and painting of the
+        // mixed slots up by one (PlateFilamentRenumbering).
+        const std::size_t insert_pos = bundle.num_physical_filaments();
+        const std::size_t total = insert_pos + bundle.num_mixed_filaments();
+        bundle.set_num_filaments(unsigned(total + 1), color);
+        if (insert_pos < total) {
+            auto& presets = bundle.filament_presets;
+            std::rotate(presets.begin() + insert_pos, presets.begin() + total, presets.end());
+            Slic3r::DynamicPrintConfig& project_config = bundle.project_config;
+            const auto rotate = [&](auto* opt) {
+                if (opt != nullptr && opt->values.size() > total) {
+                    std::rotate(opt->values.begin() + insert_pos, opt->values.begin() + total, opt->values.end());
+                }
+            };
+            for (const char* key : {"filament_colour", "filament_multi_colour", "filament_colour_type", "filament_mixed_components",
+                                    "filament_mixed_sublayer_ratios", "filament_mixed_gradient_range", "filament_mixed_gradient_curve"}) {
+                rotate(project_config.option<Slic3r::ConfigOptionStrings>(key));
+            }
+            for (const char* key : {"filament_map", "filament_nozzle_map", "filament_volume_map"}) {
+                rotate(project_config.option<Slic3r::ConfigOptionInts>(key));
+            }
+            for (const char* key : {"filament_is_mixed", "filament_mixed_gradient", "filament_mixed_gradient_per_part"}) {
+                rotate(project_config.option<Slic3r::ConfigOptionBools>(key));
+            }
+            auto& ams_mc = bundle.ams_multi_color_filment;
+            if (ams_mc.size() > total) {
+                std::rotate(ams_mc.begin() + insert_pos, ams_mc.begin() + total, ams_mc.end());
+            }
+        }
+        // The preset TextureImportDialog chose for a filament it adds.
+        if (!preset_name.empty() && bundle.filaments.find_preset(preset_name, false) != nullptr && insert_pos < bundle.filament_presets.size()) {
+            bundle.filament_presets[insert_pos] = preset_name;
+        }
         detail::reload_tab_after_selection(PresetKind::print);
-        bundle.export_selections(*engine().config);
+        export_selections(bundle);
         save_config(engine());
         return preset_state(bundle);
     } catch (const std::exception& error) {
@@ -1219,11 +1679,88 @@ PresetState remove_filament(const std::int64_t index)
         }
         bundle.update_num_filaments(unsigned(index));
         detail::reload_tab_after_selection(PresetKind::print);
-        bundle.export_selections(*engine().config);
+        export_selections(bundle);
         save_config(engine());
         return preset_state(bundle);
     } catch (const std::exception& error) {
         return preset_failure(SceneStatus::profile_not_found, error.what());
+    }
+}
+
+PresetState add_mixed_filament(const MixedFilament& mix)
+{
+    const std::lock_guard<std::mutex> engine_lock(engine().mutex);
+    if (engine().bundle == nullptr) {
+        return preset_failure(SceneStatus::engine_not_ready, "OrcaSlicer profiles are not loaded");
+    }
+    try {
+        Slic3r::PresetBundle& bundle = *engine().bundle;
+        follow_config(engine());
+        // create_mixed_filament_from_result()
+        const detail::PhysicalFilaments physical = detail::physical_filaments(bundle);
+        if (physical.slots.size() < 2 || !detail::valid_mix(mix, physical.slots.size())) {
+            return preset_failure(SceneStatus::profile_not_found, "A mixed filament takes two or three of the physical filaments");
+        }
+        if (bundle.filament_presets.size() >= std::size_t(Slic3r::EnforcerBlockerType::ExtruderMax)) {
+            return preset_failure(SceneStatus::profile_not_found, "A plate prints with at most 64 filaments");
+        }
+        const std::size_t new_idx = bundle.filament_presets.size();
+        bundle.set_num_filaments(unsigned(new_idx + 1), detail::blend_mixed_color(mix.components, mix.ratios, physical.colors));
+        detail::write_mixed_filament(bundle.project_config, new_idx, mix, physical.colors);
+        // The slot prints with its first component's preset.
+        const std::size_t first = physical.slots[std::size_t(mix.components.front()) - 1];
+        if (first < bundle.filament_presets.size() && new_idx < bundle.filament_presets.size()) {
+            bundle.filament_presets[new_idx] = bundle.filament_presets[first];
+        }
+        detail::reload_tab_after_selection(PresetKind::print);
+        export_selections(bundle);
+        save_config(engine());
+        return preset_state(bundle);
+    } catch (const std::exception& error) {
+        return preset_failure(SceneStatus::profile_not_found, error.what());
+    }
+}
+
+PresetState edit_mixed_filament(const std::int64_t slot, const MixedFilament& mix)
+{
+    const std::lock_guard<std::mutex> engine_lock(engine().mutex);
+    if (engine().bundle == nullptr) {
+        return preset_failure(SceneStatus::engine_not_ready, "OrcaSlicer profiles are not loaded");
+    }
+    try {
+        Slic3r::PresetBundle& bundle = *engine().bundle;
+        follow_config(engine());
+        // Sidebar::edit_mixed_filament() after the dialog's OK
+        if (slot < 0 || !bundle.is_mixed_filament(std::size_t(slot))) {
+            return preset_failure(SceneStatus::profile_not_found, "No such mixed filament");
+        }
+        const detail::PhysicalFilaments physical = detail::physical_filaments(bundle);
+        if (!detail::valid_mix(mix, physical.slots.size())) {
+            return preset_failure(SceneStatus::profile_not_found, "A mixed filament takes two or three of the physical filaments");
+        }
+        detail::write_mixed_filament(bundle.project_config, std::size_t(slot), mix, physical.colors);
+        export_selections(bundle);
+        save_config(engine());
+        return preset_state(bundle);
+    } catch (const std::exception& error) {
+        return preset_failure(SceneStatus::profile_not_found, error.what());
+    }
+}
+
+MixedFilamentPreview preview_mixed_filament(const MixedFilament& mix)
+{
+    MixedFilamentPreview preview;
+    const std::lock_guard<std::mutex> engine_lock(engine().mutex);
+    if (engine().bundle == nullptr) {
+        preview.message = "OrcaSlicer profiles are not loaded";
+        return preview;
+    }
+    try {
+        return detail::preview_mixed_filament(*engine().bundle, mix);
+    } catch (const std::exception& error) {
+        preview.status = SceneStatus::profile_not_found;
+        preview.message = error.what();
+        return preview;
     }
 }
 
@@ -1258,7 +1795,7 @@ PresetState select_filament(const std::int64_t index, const std::string& name, c
         take_default_colour(bundle, std::size_t(index), name);
         bundle.set_filament_preset(std::size_t(index), name);
         bundle.update_multi_material_filament_presets();
-        bundle.export_selections(*engine().config);
+        export_selections(bundle);
         save_config(engine());
         return preset_state(bundle);
     } catch (const std::exception& error) {
@@ -1272,7 +1809,7 @@ void finish_filament_edit()
     engine().editing_filament = -1;
 }
 
-PresetState set_filament_color(const std::int64_t index, const std::string& color)
+PresetState set_filament_color(const std::int64_t index, const std::vector<std::string>& colors, const bool gradient)
 {
     const std::lock_guard<std::mutex> engine_lock(engine().mutex);
     if (engine().bundle == nullptr) {
@@ -1281,27 +1818,29 @@ PresetState set_filament_color(const std::int64_t index, const std::string& colo
     try {
         Slic3r::PresetBundle& bundle = *engine().bundle;
         follow_config(engine());
-        auto* colors = bundle.project_config.option<Slic3r::ConfigOptionStrings>("filament_colour");
-        if (colors == nullptr || index < 0 || std::size_t(index) >= bundle.filament_presets.size()) {
+        auto* colour_opt = bundle.project_config.option<Slic3r::ConfigOptionStrings>("filament_colour");
+        if (colour_opt == nullptr || colors.empty() || index < 0 || std::size_t(index) >= bundle.filament_presets.size()) {
             return preset_failure(SceneStatus::profile_not_found, "No such filament slot");
         }
-        if (colors->values.size() < bundle.filament_presets.size()) {
-            colors->values.resize(bundle.filament_presets.size(), color);
+        // PlaterPresetComboBox::sync_colour_config(): the slot's colours, space
+        // separated, its first colour, and "0" for a gradient, "1" otherwise.
+        auto* multi_colour_opt = bundle.project_config.option<Slic3r::ConfigOptionStrings>("filament_multi_colour", true);
+        auto* colour_type_opt = bundle.project_config.option<Slic3r::ConfigOptionStrings>("filament_colour_type", true);
+        const std::size_t slot = std::size_t(index);
+        for (Slic3r::ConfigOptionStrings* option : {multi_colour_opt, colour_type_opt, colour_opt}) {
+            if (slot >= option->values.size()) {
+                option->values.resize(slot + 1);
+            }
         }
-        colors->values[std::size_t(index)] = color;
-        // PlaterPresetComboBox::sync_colour_config() of the colour picker's one
-        // colour: the slot's colours are that colour alone, and not a gradient.
-        auto* multi_colour = bundle.project_config.option<Slic3r::ConfigOptionStrings>("filament_multi_colour", true);
-        auto* colour_type = bundle.project_config.option<Slic3r::ConfigOptionStrings>("filament_colour_type", true);
-        if (std::size_t(index) >= multi_colour->values.size()) {
-            multi_colour->values.resize(std::size_t(index) + 1);
+        std::string clr_str;
+        for (const std::string& clr : colors) {
+            clr_str += clr + " ";
         }
-        if (std::size_t(index) >= colour_type->values.size()) {
-            colour_type->values.resize(std::size_t(index) + 1);
-        }
-        multi_colour->values[std::size_t(index)] = color;
-        colour_type->values[std::size_t(index)] = "1";
-        bundle.export_selections(*engine().config);
+        clr_str.pop_back();
+        multi_colour_opt->values[slot] = clr_str;
+        colour_opt->values[slot] = colors.front();
+        colour_type_opt->values[slot] = gradient ? "0" : "1";
+        export_selections(bundle);
         save_config(engine());
         return preset_state(bundle);
     } catch (const std::exception& error) {
@@ -1440,7 +1979,8 @@ bool setup_changes_installation(const std::vector<std::string>& models, const st
     return vendors != old_vendors || enabled_filaments != old_filaments;
 }
 
-PresetState apply_setup(const std::vector<std::string>& models, const std::vector<std::string>& filaments, const bool keep_changes)
+PresetState apply_setup(const std::vector<std::string>& models, const std::vector<std::string>& filaments, const bool keep_changes,
+                        const UnselectedOptions& unselected)
 {
     const std::lock_guard<std::mutex> engine_lock(engine().mutex);
     if (engine().bundle == nullptr) {
@@ -1463,15 +2003,10 @@ PresetState apply_setup(const std::vector<std::string>& models, const std::vecto
         engine().config->set("firstguide", "finish", "1");
 
         // GUI_App::check_and_keep_current_preset_changes() of the wizard with
-        // "Keep": every tab caches its changes (Tab::cache_config_diff()).
+        // "Transfer": every tab caches the ticked changes (Tab::cache_config_diff()).
         std::vector<PresetKind> kept;
         if (keep_changes) {
-            for (const PresetKind kind : {PresetKind::print, PresetKind::filament, PresetKind::printer}) {
-                if (preset_collection(bundle, kind).current_is_dirty()) {
-                    detail::cache_preset_changes(kind);
-                    kept.push_back(kind);
-                }
-            }
+            kept = keep_dirty_preset_changes(bundle, unselected);
         }
 
         // GuideFrame::apply_config(): Orca's "custom" printers are considered first, then 3rd party.
@@ -1553,7 +2088,7 @@ PresetState apply_default_setup()
             engine().config->clear_section(Slic3r::AppConfig::SECTION_FILAMENTS);
             bundle.load_selections(*engine().config, {model, variant, Slic3r::PresetBundle::ORCA_DEFAULT_FILAMENT, std::string()});
         }
-        bundle.export_selections(*engine().config);
+        export_selections(bundle);
         save_config(engine());
         engine().config_existed = true;
         return preset_state(bundle);

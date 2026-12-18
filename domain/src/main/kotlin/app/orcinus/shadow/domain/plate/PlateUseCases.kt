@@ -10,21 +10,25 @@ import app.orcinus.shadow.core.model.BonjourReply
 import app.orcinus.shadow.core.model.BuildVolumeFit
 import app.orcinus.shadow.core.model.BuiltInModel
 import app.orcinus.shadow.core.model.CloudLoginOutcome
+import app.orcinus.shadow.core.model.ColorDecomposeResult
+import app.orcinus.shadow.core.model.ColorDecomposition
 import app.orcinus.shadow.core.model.ConfigExportKind
 import app.orcinus.shadow.core.model.ConfigExportOptionsOutcome
 import app.orcinus.shadow.core.model.ConfigOverwriteAnswer
 import app.orcinus.shadow.core.model.ConfigTransferOutcome
+import app.orcinus.shadow.core.model.CrealityHost
 import app.orcinus.shadow.core.model.CreateFilamentOptionsOutcome
 import app.orcinus.shadow.core.model.CreateFilamentRequest
 import app.orcinus.shadow.core.model.CreatePrinterOptionsOutcome
 import app.orcinus.shadow.core.model.CreatePrinterRequest
-import app.orcinus.shadow.core.model.CrealityHost
 import app.orcinus.shadow.core.model.CustomFilamentsOutcome
 import app.orcinus.shadow.core.model.DialogIcon
 import app.orcinus.shadow.core.model.EngineAvailability
 import app.orcinus.shadow.core.model.EnginePlate
 import app.orcinus.shadow.core.model.EngineState
 import app.orcinus.shadow.core.model.ExternalDocumentReference
+import app.orcinus.shadow.core.model.FilamentColorCodes
+import app.orcinus.shadow.core.model.FilamentColorCodesOutcome
 import app.orcinus.shadow.core.model.FilamentPresetsOutcome
 import app.orcinus.shadow.core.model.FlashforgeDiscoveryOutcome
 import app.orcinus.shadow.core.model.FlashforgeSlotsOutcome
@@ -44,6 +48,9 @@ import app.orcinus.shadow.core.model.LoadProgress
 import app.orcinus.shadow.core.model.LoadedObject
 import app.orcinus.shadow.core.model.Manipulation
 import app.orcinus.shadow.core.model.MeshBooleanPicks
+import app.orcinus.shadow.core.model.MixedFilament
+import app.orcinus.shadow.core.model.MixedFilamentPreview
+import app.orcinus.shadow.core.model.MixedFilamentSlot
 import app.orcinus.shadow.core.model.ModelImportOutcome
 import app.orcinus.shadow.core.model.ModelInspection
 import app.orcinus.shadow.core.model.ModelInspectionOutcome
@@ -53,7 +60,6 @@ import app.orcinus.shadow.core.model.ModelPath
 import app.orcinus.shadow.core.model.ModelSettings
 import app.orcinus.shadow.core.model.ModelSettingsOutcome
 import app.orcinus.shadow.core.model.ModelSource
-import app.orcinus.shadow.core.model.ObjColorChoice
 import app.orcinus.shadow.core.model.ObjectEdit
 import app.orcinus.shadow.core.model.ObjectPart
 import app.orcinus.shadow.core.model.ObjectPartId
@@ -85,6 +91,7 @@ import app.orcinus.shadow.core.model.PlateState
 import app.orcinus.shadow.core.model.Point2
 import app.orcinus.shadow.core.model.PresetBundlesOutcome
 import app.orcinus.shadow.core.model.PresetChangeAction
+import app.orcinus.shadow.core.model.PresetChangeAnswer
 import app.orcinus.shadow.core.model.PresetChoice
 import app.orcinus.shadow.core.model.PresetCreationOutcome
 import app.orcinus.shadow.core.model.PresetKind
@@ -115,6 +122,8 @@ import app.orcinus.shadow.core.model.SliceOutcome
 import app.orcinus.shadow.core.model.SliceOutputNaming
 import app.orcinus.shadow.core.model.SliceRequest
 import app.orcinus.shadow.core.model.SlicingProfileSelection
+import app.orcinus.shadow.core.model.TextureImportAnswer
+import app.orcinus.shadow.core.model.TextureImportChoice
 import app.orcinus.shadow.core.model.Transform3
 import app.orcinus.shadow.core.model.Vector3
 import app.orcinus.shadow.core.model.VolumeType
@@ -129,6 +138,7 @@ import app.orcinus.shadow.core.model.plateGrid
 import app.orcinus.shadow.core.model.plateOf
 import app.orcinus.shadow.core.model.plateOrigin
 import app.orcinus.shadow.core.model.scalingFactor
+import app.orcinus.shadow.core.model.sortRank
 import app.orcinus.shadow.core.model.volumeAt
 import app.orcinus.shadow.core.model.withArrangeSettings
 import app.orcinus.shadow.core.model.withInstance
@@ -299,6 +309,7 @@ class PlatePresets(
         }
         var bedTypeChanged = false
         var colorsChanged = false
+        var nozzlesChanged = false
         repository.update { state ->
             val updated = state.copy(presets = presets, changingPresets = false)
             // Plater::priv::on_select_bed_type(): the G-code of the plates that
@@ -307,7 +318,10 @@ class PlatePresets(
             // Plater::on_config_change() of filament_colour: the G-code export
             // writes the colours (Print's steps_gcode).
             colorsChanged = state.presets.let { it != null && it.filamentColors != presets.filamentColors }
-            updated.copy(result = state.result.takeIf { state.keepsGcode || updated.profiles == before && !colorsChanged })
+            // The sidebar's extruder cards changed the printer's nozzle_diameter,
+            // nozzle_volume_type or extruder_ams_count, which the print reads.
+            nozzlesChanged = state.presets.let { it != null && it.extruderCards != presets.extruderCards }
+            updated.copy(result = state.result.takeIf { state.keepsGcode || updated.profiles == before && !colorsChanged && !nozzlesChanged })
                 .let { if (bedTypeChanged && !state.keepsGcode) it.withoutResultsOnProjectBedType() else it }
                 // Sidebar::reset_bed_type_combox_choices() for another printer:
                 // PartPlateList::check_all_plate_local_bed_type().
@@ -333,7 +347,7 @@ class PlatePresets(
             onPrinterChange()
         }
         settingsTabs.refresh()
-        if (before != profiles || bedTypeChanged || colorsChanged) onConfigChange()
+        if (before != profiles || bedTypeChanged || colorsChanged || nozzlesChanged) onConfigChange()
     }
 }
 
@@ -434,9 +448,99 @@ class PlateFilamentsUseCase(
     /** Plater::on_filaments_delete() and on_filament_count_change() of the objects and plates. */
     private val renumbering: PlateFilamentRenumbering? = null,
 ) {
-    // The added filament is the last one; Sidebar::add_custom_filament() ends with on_filament_count_change().
-    fun add() = change(FlushVolumesChange.FILAMENT_ADDED, index = null, plate = { before, count -> renumbering?.countChanged(count, before) }) {
-        presetManager.addFilament()
+    /**
+     * Sidebar::add_custom_filament(): the added filament is the last physical
+     * one. With mixed filaments it goes in before them, and their objects and
+     * painting move up one; then on_filament_count_change().
+     */
+    fun add() = launchChanges(listOf(addition()))
+
+    private fun addition(color: String? = null, preset: String? = null) = Change(
+        FlushVolumesChange.FILAMENT_ADDED,
+        index = null,
+        plate = { before, count ->
+            val presets = repository.state.value.presets
+            if (presets != null && presets.mixedFilaments.isNotEmpty()) renumbering?.inserted(presets.physicalFilaments - 1)
+            renumbering?.countChanged(count, before)
+        },
+    ) {
+        presetManager.addFilament(color, preset)
+    }
+
+    /**
+     * create_mixed_filament_from_result() after MixedFilamentDialog's OK: the
+     * mix joins as the last filament, and on_filament_count_change() follows.
+     * The desktop app leaves the flushing volumes as they are.
+     */
+    fun addMixed(mix: MixedFilament) = launchChanges(listOf(mixedAddition(mix)))
+
+    private fun mixedAddition(mix: MixedFilament) =
+        Change(flush = null, index = null, plate = { before, count -> renumbering?.countChanged(count, before) }) {
+            presetManager.addMixedFilament(mix)
+        }
+
+    /**
+     * apply_textured_mesh_import_result(): TextureImportDialog's new filaments
+     * join while the load waits for them, each physical one ([color] to its
+     * preset) with Sidebar::add_custom_filament() before the mixed ones, then
+     * each mixed one. Answers whether they all joined.
+     */
+    suspend fun addForImport(physical: List<Pair<String, String>>, mixed: List<MixedFilament>): Boolean {
+        if (physical.isEmpty() && mixed.isEmpty()) return true
+        repository.update { it.copy(changingPresets = true, problem = null) }
+        return runChanges(physical.map { (color, preset) -> addition(color, preset) } + mixed.map(::mixedAddition))
+    }
+
+    /** Sidebar::edit_mixed_filament() after the dialog's OK: the mixed filament at [slot] takes the mix. */
+    fun editMixed(slot: Int, mix: MixedFilament) = change(flush = null, index = slot) { presetManager.editMixedFilament(slot, mix) }
+
+    /**
+     * Sidebar::remove_all_mixed_filaments() after its question: every mixed
+     * filament leaves, from the last, as delete_mixed_filament_at() deletes
+     * them one by one.
+     */
+    fun removeAllMixed() {
+        val slots = repository.state.value.presets?.mixedFilaments?.map(MixedFilamentSlot::slot)?.sortedDescending().orEmpty()
+        if (slots.isEmpty()) return
+        launchChanges(slots.map { slot -> removal(slot, mergeInto = -1) })
+    }
+
+    /** MixedFilamentDialog's preview, OK state and recommendations; null when the engine cannot tell. */
+    suspend fun preview(mix: MixedFilament): MixedFilamentPreview? = presetManager.previewMixedFilament(mix)
+
+    /**
+     * ColorDecomposeDialog of the filament at [slot] (Sidebar::decompose_filament_color()),
+     * its results for [preferredType], empty for the type it opens with; null when the engine cannot tell.
+     */
+    suspend fun decomposition(slot: Int, preferredType: String = ""): ColorDecomposition? =
+        presetManager.decomposeColor(slot, preferredType = preferredType)
+
+    /**
+     * PlaterPresetComboBox's clr_picker: Bambu Lab's official colours
+     * FilamentPickerDialog offers for the filament at [index]; null when the
+     * engine cannot tell, which leaves the general colour picker.
+     */
+    suspend fun colorCodes(index: Int): FilamentColorCodes? = (presetManager.filamentColorCodes(index) as? FilamentColorCodesOutcome.Success)?.codes
+
+    /**
+     * Sidebar::decompose_filament_color() after the dialog's OK and the question about the
+     * base colours the project lacks: each of them joins as the last physical filament
+     * (add_custom_filament() with its official colour and preset) and becomes its component
+     * of the mix, which then joins (create_mixed_filament_from_result()). A result that
+     * makes no mix changes nothing. set_created_standard_component_metadata() is left out:
+     * neither filament_id nor filament_type is a project option, so it writes nothing.
+     */
+    fun decompose(result: ColorDecomposeResult) {
+        val mix = result.mix ?: return
+        val state = repository.state.value
+        val presets = state.presets ?: return
+        // combos_filament.size(): the physical filaments before the first one is added.
+        val physical = if (presets.mixedFilaments.isEmpty()) state.profiles?.allFilaments?.size ?: return else presets.physicalFilaments
+        val components = mix.components.toMutableList()
+        result.missing.forEachIndexed { order, missing ->
+            if (missing.component in components.indices) components[missing.component] = physical + order + 1
+        }
+        launchChanges(result.missing.map { addition(it.color, it.preset.ifEmpty { null }) } + mixedAddition(mix.copy(components = components)))
     }
 
     /**
@@ -445,7 +549,9 @@ class PlateFilamentsUseCase(
      * objects, facets and filament changes, as "Merge with" asks
      * (Sidebar::change_filament()).
      */
-    fun remove(index: Int, mergeInto: Int = -1) = change(
+    fun remove(index: Int, mergeInto: Int = -1) = launchChanges(listOf(removal(index, mergeInto)))
+
+    private fun removal(index: Int, mergeInto: Int) = Change(
         FlushVolumesChange.FILAMENT_REMOVED,
         index,
         plate = { _, count -> renumbering?.deleted(index, if (mergeInto > index) mergeInto - 1 else mergeInto, count) },
@@ -453,39 +559,66 @@ class PlateFilamentsUseCase(
 
     fun select(index: Int, name: ProfileId) = change(FlushVolumesChange.FILAMENT_CHANGED, index) { presetManager.selectFilament(index, name) }
 
-    fun setColor(index: Int, color: String) = change(FlushVolumesChange.COLOR_CHANGED, index) { presetManager.setFilamentColor(index, color) }
+    /** PlaterPresetComboBox::sync_colour_config(): the filament at [index] takes [colors], fading when [gradient]. */
+    fun setColor(index: Int, colors: List<String>, gradient: Boolean) =
+        change(FlushVolumesChange.COLOR_CHANGED, index) { presetManager.setFilamentColor(index, colors, gradient) }
 
     /**
-     * Runs [action], brings the plate to the presets it leaves, the objects
-     * and plates to the filaments ([plate], with the number of filaments
-     * before and after), and then the flushing volumes to the filaments, as
-     * the sidebar's handlers end with auto_calc_flushing_volumes().
+     * A change of the filaments: [action], then [plate] with the number of
+     * filaments before and after, then the flushing volumes of [flush] (none
+     * when null) for the filament at [index], the added one when null.
      */
+    private class Change(
+        val flush: FlushVolumesChange?,
+        val index: Int?,
+        val plate: suspend (before: Int, count: Int) -> Unit = { _, _ -> },
+        val action: suspend () -> PresetsOutcome,
+    )
+
     private fun change(
-        flush: FlushVolumesChange,
+        flush: FlushVolumesChange?,
         index: Int?,
         plate: suspend (before: Int, count: Int) -> Unit = { _, _ -> },
         action: suspend () -> PresetsOutcome,
-    ) {
-        var before: SlicingProfileSelection? = null
+    ) = launchChanges(listOf(Change(flush, index, plate, action)))
+
+    /**
+     * Runs each change's action in turn, brings the plate to the presets it
+     * leaves, the objects and plates to the filaments, and then the flushing
+     * volumes to the filaments, as the sidebar's handlers end with
+     * auto_calc_flushing_volumes(). A change that fails ends the run.
+     */
+    private fun launchChanges(changes: List<Change>) {
+        var started = false
         repository.update { state ->
-            before = null
-            if (state.busy || state.objects.any(PlateObject::placing)) return@update state
-            before = state.profiles ?: return@update state
+            started = false
+            if (state.busy || state.objects.any(PlateObject::placing) || state.profiles == null) return@update state
+            started = true
             state.copy(changingPresets = true, problem = null)
         }
-        val selection = before ?: return
-        applicationScope.launch {
-            val outcome = action()
+        if (!started) return
+        applicationScope.launch { runChanges(changes) }
+    }
+
+    private suspend fun runChanges(changes: List<Change>): Boolean {
+        for ((position, change) in changes.withIndex()) {
+            val selection = repository.state.value.profiles ?: return false
+            if (position > 0) repository.update { it.copy(changingPresets = true) }
+            val outcome = change.action()
             platePresets.apply(before = selection, outcome = outcome)
-            if (outcome !is PresetsOutcome.Success) return@launch
+            if (outcome !is PresetsOutcome.Success) return false
             // on_select_preset() of a filament and the colour's update_project_dirty_from_presets().
             repository.update { it.withOtherChanges() }
-            val count = repository.state.value.profiles?.allFilaments?.size ?: return@launch
-            plate(selection.allFilaments.size, count)
-            val changed = index ?: (count - 1)
-            flushVolumes.update(flush, changed)
+            val count = repository.state.value.profiles?.allFilaments?.size ?: return false
+            change.plate(selection.allFilaments.size, count)
+            val flush = change.flush ?: continue
+            // Sidebar::add_custom_filament(): auto_calc_flushing_volumes(insert_pos), the
+            // added physical filament, which comes before any mixed ones.
+            val presets = repository.state.value.presets
+            val added = if (presets != null && presets.mixedFilaments.isNotEmpty()) presets.physicalFilaments - 1 else count - 1
+            flushVolumes.update(flush, change.index ?: added)
         }
+        return true
     }
 }
 
@@ -502,7 +635,7 @@ class SelectPresetUseCase(
      * of the edited preset, then of the presets that depend on it; [answers]
      * are what the user answered so far.
      */
-    operator fun invoke(choice: PresetChoice, answers: List<PresetChangeAction> = emptyList()) {
+    operator fun invoke(choice: PresetChoice, answers: List<PresetChangeAnswer> = emptyList()) {
         var before: SlicingProfileSelection? = null
         repository.update { state ->
             before = null
@@ -531,6 +664,48 @@ class SelectPresetUseCase(
             val outcome = presetManager.selectBedType(value)
             platePresets.apply(selection, outcome)
             if (outcome is PresetsOutcome.Success) repository.update { it.withOtherChanges() }
+        }
+    }
+
+    /**
+     * Sidebar::priv::switch_diameter(false): the combo box of the dual card of
+     * [extruder] shows [diameter], the other card the one it shows; equal ones
+     * select the printer of that variant, different ones edit the printer.
+     */
+    fun selectExtruderDiameter(extruder: Int, diameter: String) {
+        val cards = repository.state.value.presets?.extruderCards.orEmpty()
+        if (cards.size != 2 || cards.none { it.extruder == extruder }) return
+        invoke(PresetChoice.ExtruderDiameters(cards.map { if (it.extruder == extruder) diameter else it.diameter }))
+    }
+
+    /**
+     * combo_flow of an extruder card (TabPrinter::set_extruder_volume_type()):
+     * [extruder], -1 for a printer's single card, takes the nozzle volume type
+     * [volumeType], which the project keeps (nozzle_volume_type).
+     */
+    fun selectNozzleVolumeType(extruder: Int, volumeType: Int) =
+        changeExtruder(projectChange = true) { presetManager.selectNozzleVolumeType(extruder, volumeType) }
+
+    /**
+     * AMSCountPopupWindow::SetAMSCount(): the AMS installed on [extruder],
+     * which OrcaSlicer remembers for the printer, not the project.
+     */
+    fun setAmsCount(extruder: Int, ams4: Int, ams1: Int) =
+        changeExtruder(projectChange = false) { presetManager.setExtruderAmsCount(extruder, ams4, ams1) }
+
+    private fun changeExtruder(projectChange: Boolean, action: suspend () -> PresetsOutcome) {
+        var before: SlicingProfileSelection? = null
+        repository.update { state ->
+            before = null
+            if (state.busy || state.objects.any(PlateObject::placing)) return@update state
+            before = state.profiles ?: return@update state
+            state.copy(changingPresets = true, problem = null, presetChange = null)
+        }
+        val selection = before ?: return
+        applicationScope.launch {
+            val outcome = action()
+            platePresets.apply(selection, outcome)
+            if (projectChange && outcome is PresetsOutcome.Success) repository.update { it.withOtherChanges() }
         }
     }
 
@@ -574,7 +749,7 @@ class SelectPresetUseCase(
     }
 
     /** The question of [choice] that waits, after [answers]. */
-    private fun PresetsOutcome.UnsavedChanges.pending(choice: PresetChoice, answers: List<PresetChangeAction>) = PendingPresetChange(
+    private fun PresetsOutcome.UnsavedChanges.pending(choice: PresetChoice, answers: List<PresetChangeAnswer>) = PendingPresetChange(
         choice = choice,
         kind = kind,
         changes = changes,
@@ -584,7 +759,7 @@ class SelectPresetUseCase(
         saveCanOverwrite = saveCanOverwrite,
         answers = answers,
         presetName = presetName,
-        transferDropsVariants = transferDropsVariants,
+        transferDropped = transferDropped,
         cancelSelects = cancelSelects,
     )
 
@@ -598,19 +773,22 @@ class SelectPresetUseCase(
     /**
      * The Transfer and Discard buttons of the unsaved-changes dialog: the
      * choice that waits runs again with what happens to the changes, which
-     * the engine applies once every question is answered.
+     * the engine applies once every question is answered. A Transfer moves
+     * only the changes whose box is ticked, all but [unticked].
      */
-    fun resolve(action: PresetChangeAction) {
+    fun resolve(action: PresetChangeAction, unticked: List<String> = emptyList()) {
         val pending = repository.state.value.presetChange ?: return
-        invoke(pending.choice, pending.answers + action)
+        invoke(pending.choice, pending.answers + PresetChangeAnswer(action, unticked))
     }
 
     /**
-     * Its Save button: the changes are saved as [save] says, which leaves the
-     * preset unmodified, so the choice that waits runs with the answers before
-     * it (UnsavedChangesDialog::save() saves before the next question).
+     * Its Save button: the changes are saved as [save] says, but for the ones
+     * left unticked, [unticked], which go back to the saved values first
+     * (get_unselected_options()). That leaves the preset unmodified, so the
+     * choice that waits runs with the answers before it
+     * (UnsavedChangesDialog::save() saves before the next question).
      */
-    fun save(save: PresetSave) {
+    fun save(save: PresetSave, unticked: List<String> = emptyList()) {
         val pending = repository.state.value.presetChange ?: return
         var selection: SlicingProfileSelection? = null
         repository.update { state ->
@@ -621,7 +799,7 @@ class SelectPresetUseCase(
         }
         val before = selection ?: return
         applicationScope.launch {
-            settingsTabs.save(pending.kind, save)
+            settingsTabs.save(pending.kind, save, unticked)
             // The saved preset has no changes left; the selection asks about the next one that has.
             select(pending.choice, pending.answers, before)
         }
@@ -635,13 +813,13 @@ class SelectPresetUseCase(
     fun cancelPresetChange() {
         val pending = repository.state.value.presetChange ?: return
         if (pending.cancelSelects) {
-            invoke(pending.choice, pending.answers + PresetChangeAction.CANCEL)
+            invoke(pending.choice, pending.answers + PresetChangeAnswer(PresetChangeAction.CANCEL))
         } else {
             repository.update { it.copy(presetChange = null) }
         }
     }
 
-    private suspend fun select(choice: PresetChoice, answers: List<PresetChangeAction>, before: SlicingProfileSelection) {
+    private suspend fun select(choice: PresetChoice, answers: List<PresetChangeAnswer>, before: SlicingProfileSelection) {
         when (val outcome = presetManager.selectPreset(choice, answers)) {
             // Tab::may_discard_current_dirty_preset(): the app asks the user
             // what happens to the changes, and selects again with the answers.
@@ -789,11 +967,11 @@ class ApplySetupUseCase(
     private val repository: PlateRepository,
     private val applicationScope: CoroutineScope,
     /**
-     * check_and_keep_current_preset_changes() of the wizard: true to keep the
-     * presets' unsaved changes, false when they were saved, discarded or none,
-     * null for Cancel.
+     * check_and_keep_current_preset_changes() of the wizard: whether the
+     * presets keep their unsaved changes, but for the unticked ones; null for
+     * Cancel.
      */
-    private val keepPresetChanges: suspend () -> Boolean? = { false },
+    private val keepPresetChanges: suspend () -> KeptPresetChanges? = { KeptPresetChanges.NONE },
 ) {
     /**
      * Installs the printer models with the ids [models] and the [filaments];
@@ -803,8 +981,8 @@ class ApplySetupUseCase(
     suspend operator fun invoke(models: List<String>, filaments: List<String>): PresetsOutcome? {
         // GuideFrame::apply_config(): the wizard that changes the installed
         // printers or filaments asks about the presets' unsaved changes first.
-        val keep = if (presetManager.setupChangesInstallation(models, filaments)) keepPresetChanges() ?: return null else false
-        return change { presetManager.applySetup(models, filaments, keep) }
+        val kept = if (presetManager.setupChangesInstallation(models, filaments)) keepPresetChanges() ?: return null else KeptPresetChanges.NONE
+        return change { presetManager.applySetup(models, filaments, kept.keep, kept.unticked) }
     }
 
     /** OrcaSlicer's default printer and filament, when no printer is installed. */
@@ -863,9 +1041,11 @@ class AddModelToPlateUseCase(
     private val stepMeshPrompt: StepMeshPrompt,
     private val editPlateObject: EditPlateObjectUseCase,
     private val recentProjects: RecentProjects? = null,
-    private val objColorPrompt: ObjColorPrompt? = null,
+    private val texturePrompt: TextureImportPrompt? = null,
     /** Plater::load_gcode() of a G-code file Open Project picked, and the G-code of an exported file's plates. */
     private val loadGcode: LoadGcodeUseCase? = null,
+    /** The MTL files and textures of an OBJ file the user picked, which the document picker leaves out. */
+    private val objCompanions: ObjCompanionsPrompt? = null,
 ) {
     operator fun invoke(reference: ExternalDocumentReference) = invoke(listOf(reference))
 
@@ -890,6 +1070,7 @@ class AddModelToPlateUseCase(
                     is ModelImportOutcome.Success -> picked += reference to imported.model
                 }
             }
+            picked.forEach { (reference, model) -> objCompanions?.complete(model.path, model.displayName, reference) }
             val projects = picked.filter { (_, model) -> model.path.value.endsWith(".3mf", ignoreCase = true) }
             val models = picked.filterNot { it in projects }
             // add_file(): with "Add STL/STEP files to recent files list" the models join the recent files once they load.
@@ -1001,6 +1182,7 @@ class AddModelToPlateUseCase(
             repository.update { it.copy(importing = false) }
             return
         }
+        picked.document?.let { objCompanions?.complete(path, picked.displayName ?: path.value.substringAfterLast('/'), it) }
         val batch = picked.copy(loadProject = true)
         when (preferences[AppConfigKeys.PROJECT_LOAD_BEHAVIOUR]) {
             AppConfigKeys.LOAD_GEOMETRY_ONLY -> replacePlate(path, batch.copy(load = ModelLoad.GEOMETRY))
@@ -1158,7 +1340,7 @@ class AddModelToPlateUseCase(
         // load_files()'s ProgressDialog names a restored backup after its origin (real_filename).
         val restoredName = batch.displayName?.takeIf { batch.restore }
         val outcome = try {
-            inspector.load(files.files, profiles, plate, prefix, answers, batch.load, batch.chosen, batch.stepMeshes, files.askMulti, batch.objColors) { percent, file ->
+            inspector.load(files.files, profiles, plate, prefix, answers, batch.load, batch.chosen, batch.stepMeshes, files.askMulti, batch.textures) { percent, file ->
                 repository.update { it.copy(loadProgress = LoadProgress(percent, restoredName ?: file)) }
             }
         } catch (cancellation: CancellationException) {
@@ -1167,9 +1349,10 @@ class AddModelToPlateUseCase(
         } catch (error: Exception) {
             ModelLoadOutcome.Failure(error.message.orEmpty())
         }
-        if (outcome !is ModelLoadOutcome.Success) sceneFiles.deleteImport(prefix)
+        // TextureImportDialog shows the meshes the load wrote for it until it ends.
+        if (outcome !is ModelLoadOutcome.Success && outcome !is ModelLoadOutcome.Texture) sceneFiles.deleteImport(prefix)
         // The progress dialog closes while a dialog of the load asks.
-        if (outcome is ModelLoadOutcome.StepMesh || outcome is ModelLoadOutcome.ObjColors) repository.update { it.copy(loadProgress = null) }
+        if (outcome is ModelLoadOutcome.StepMesh || outcome is ModelLoadOutcome.Texture) repository.update { it.copy(loadProgress = null) }
         if (outcome is ModelLoadOutcome.StepMesh) {
             // StepMeshDialog for the STEP file that asked. Its Cancel fails that file
             // alone, with no error (is_user_cancel): the other files of the load
@@ -1185,11 +1368,22 @@ class AddModelToPlateUseCase(
             }
             return load(files, batch.copy(stepMeshes = batch.stepMeshes + (outcome.file to options)), answers, shown)
         }
-        if (outcome is ModelLoadOutcome.ObjColors) {
-            // obj_color_fun: ObjColorDialog for the OBJ file that asked; its Cancel loads the file without colours.
+        if (outcome is ModelLoadOutcome.Texture) {
+            // TextureImportDialog for the file that asked. Closing it cancels the
+            // load as the progress dialog's Cancel does (load_files() returns
+            // empty_result); its other answers load the file again.
             val source = files.files.getOrElse(outcome.file) { files.first }
-            val choice = objColorPrompt?.ask(source, outcome.question) ?: ObjColorChoice()
-            return load(files, batch.copy(objColors = batch.objColors + (outcome.file to choice)), answers, shown)
+            val prompt = texturePrompt
+            val choice = try {
+                if (prompt == null) TextureImportChoice(TextureImportAnswer.SKIPPED) else prompt.ask(source, outcome.question)
+            } finally {
+                sceneFiles.deleteImport(prefix)
+            }
+            if (choice == null) {
+                inspector.releaseTextures()
+                return finish(ModelLoadOutcome.Cancelled(outcome.notices), files, batch, answers, shown)
+            }
+            return load(files, batch.copy(textures = batch.textures + (outcome.file to choice)), answers, shown)
         }
         // The presets the load selected (a project's, or more filaments for a
         // 3MF file's objects) reach the plate together with its objects, so no
@@ -1360,7 +1554,7 @@ class AddModelToPlateUseCase(
                     ),
                 )
                 // load() asked StepMeshDialog before.
-                is ModelLoadOutcome.StepMesh, is ModelLoadOutcome.ObjColors -> informed.copy(importing = false)
+                is ModelLoadOutcome.StepMesh, is ModelLoadOutcome.Texture -> informed.copy(importing = false)
                 // load_files() returned empty_result: nothing of the load joins the
                 // plate, the batch ends there, and no error tells of it.
                 is ModelLoadOutcome.Cancelled -> informed.copy(importing = false)
@@ -1485,7 +1679,7 @@ class AddModelToPlateUseCase(
             id = "cannot_add_models",
             icon = DialogIcon.INFO,
             title = listOf(OrcaText("Add Models")),
-            text = listOf(OrcaText("Cannot add models when in preview mode!")),
+            text = listOf(OrcaText("Unable to add models in preview mode")),
             question = false,
             yes = null,
             no = null,
@@ -1518,7 +1712,9 @@ class AddModelToPlateUseCase(
 /**
  * MenuFactory's "Add Primitive" over empty space (ObjectList::load_shape_object):
  * a shape of create_mesh() joins the plate as an object named [name], in the
- * empty cell nearest to its centre, and is selected ("Add Primitive").
+ * empty cell nearest to its centre, and is selected ("Add Primitive"). Its
+ * size is the one PrimitiveSizeDialog asks for, in primitive_size_fields()
+ * order; empty for the default size.
  */
 class AddPrimitiveUseCase(
     private val inspector: PlateInspector,
@@ -1526,7 +1722,7 @@ class AddPrimitiveUseCase(
     private val repository: PlateRepository,
     private val applicationScope: CoroutineScope,
 ) {
-    operator fun invoke(shape: String, name: String) {
+    operator fun invoke(shape: String, name: String, size: List<Double> = emptyList()) {
         var request: Pair<List<PlateObject>, SlicingProfileSelection>? = null
         repository.update { state ->
             request = null
@@ -1539,7 +1735,7 @@ class AddPrimitiveUseCase(
         applicationScope.launch {
             val prefix = sceneFiles.newImportPrefix()
             val outcome = try {
-                inspector.addPrimitive(plate.map { it.placed() }, shape, name, profiles, prefix)
+                inspector.addPrimitive(plate.map { it.placed() }, shape, name, profiles, prefix, size)
             } catch (cancellation: CancellationException) {
                 sceneFiles.deleteImport(prefix)
                 repository.update { it.copy(importing = false) }
@@ -1963,26 +2159,15 @@ class PlacePlateObjectsUseCase(
 /**
  * ObjectList::toggle_auto_drop() for the object with the [mesh] file: with auto
  * drop off, manipulations leave the object where the user puts it, above the
- * plate included; turning it on again rests the object on the plate.
+ * plate included; turning it on again rests the object on the plate. Auto-Drop
+ * belongs to the object (ModelObject::auto_drop), so a copy's switch turns it
+ * for every copy of it.
  */
 class SetPlateObjectAutoDropUseCase(
     private val repository: PlateRepository,
     private val placePlateObject: PlacePlateObjectUseCase,
 ) {
-    operator fun invoke(id: PlateInstanceId, autoDrop: Boolean) {
-        var changed: PlateInstance? = null
-        repository.update { state ->
-            changed = null
-            val target = state.objects.withMesh(id.mesh)
-            val copy = target?.instances?.getOrNull(id.instance)
-            if (target == null || copy == null || state.busy || copy.autoDrop == autoDrop) return@update state
-            val updated = copy.copy(autoDrop = autoDrop)
-            changed = updated
-            state.recorded().copy(objects = state.objects.replaced(target.withInstance(id.instance, updated)))
-        }
-        val updated = changed ?: return
-        if (autoDrop) placePlateObject(id, updated.inspection.placement, Manipulation.EnsureOnBed, record = false)
-    }
+    operator fun invoke(id: PlateInstanceId, autoDrop: Boolean) = wholeObject(id.mesh, autoDrop)
 
     /**
      * ObjectList::toggle_auto_drop() of the object's row: every copy takes it,
@@ -2286,7 +2471,9 @@ internal val OBJECT_PROCESS_TIP = SettingsDialog(
  * object as a part, a negative volume, a modifier, or a support blocker or
  * enforcer. The engine places it beside the object and writes its mesh for the
  * 3D view; every copy of the object gets it, and G-code sliced before no
- * longer applies. Nothing is added while the plate is busy.
+ * longer applies. Nothing is added while the plate is busy. Its size is the
+ * one PrimitiveSizeDialog asks for, in primitive_size_fields() order; empty
+ * for the default size.
  */
 class AddObjectPartUseCase(
     private val inspector: PlateInspector,
@@ -2302,7 +2489,7 @@ class AddObjectPartUseCase(
      */
     private val placePlateObjects: PlacePlateObjectsUseCase? = null,
 ) {
-    operator fun invoke(mesh: ScenePath, shape: String, type: VolumeType, name: String = "") {
+    operator fun invoke(mesh: ScenePath, shape: String, type: VolumeType, name: String = "", size: List<Double> = emptyList()) {
         var request: Pair<PlateObject, SlicingProfileSelection>? = null
         repository.update { state ->
             request = null
@@ -2316,7 +2503,7 @@ class AddObjectPartUseCase(
         applicationScope.launch {
             val partMesh = sceneFiles.newObjectMesh()
             val outcome = try {
-                inspector.addPart(target.placed(), shape, type, profiles, partMesh)
+                inspector.addPart(target.placed(), shape, type, profiles, partMesh, size)
             } catch (cancellation: CancellationException) {
                 sceneFiles.deleteObjectMesh(partMesh)
                 throw cancellation
@@ -2335,12 +2522,14 @@ class AddObjectPartUseCase(
                             placement = outcome.inspection.placement,
                             settings = newVolumeSettings(current, type),
                             name = name,
+                            shapeSize = size,
                         )
                         // reorder_volumes_and_get_selection(): ModelObject::sort_volumes(true)
                         // orders the volumes by type (parts, negative volumes,
-                        // modifiers, blockers, enforcers), keeping the order of
-                        // each type, and the list selects the new volume.
-                        val sorted = (current.parts + part).sortedBy { it.type.ordinal }
+                        // modifiers, blockers, enforcers, then the strong and the
+                        // weak Precise Seam modifiers), keeping the order of each,
+                        // and the list selects the new volume.
+                        val sorted = (current.parts + part).sortedBy { it.type.sortRank }
                         val instance = state.selectedInstances.firstOrNull { it.mesh == mesh }?.instance ?: 0
                         state.recorded().copy(
                             objects = state.objects.replaced(current.withParts(sorted)),

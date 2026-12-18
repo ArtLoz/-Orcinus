@@ -3,10 +3,14 @@ package app.orcinus.shadow.domain.plate
 import app.orcinus.shadow.core.model.BedShape
 import app.orcinus.shadow.core.model.BedShapeOutcome
 import app.orcinus.shadow.core.model.ComparedPresets
+import app.orcinus.shadow.core.model.ExtruderSyncOutcome
 import app.orcinus.shadow.core.model.FilamentTemperatureWarning
 import app.orcinus.shadow.core.model.GcodePlaceholderInfo
 import app.orcinus.shadow.core.model.FlushVolumesChange
 import app.orcinus.shadow.core.model.GcodePlaceholdersOutcome
+import app.orcinus.shadow.core.model.Imex
+import app.orcinus.shadow.core.model.imexMode
+import app.orcinus.shadow.core.model.partPlates
 import app.orcinus.shadow.core.model.ModelPath
 import app.orcinus.shadow.core.model.PresetComparisonOutcome
 import app.orcinus.shadow.core.model.PresetSave
@@ -116,11 +120,18 @@ class PresetSettingsTabs(
 
     /**
      * Saves the edited preset as [save] says and waits for it, as the Save
-     * button of the unsaved-changes dialog does before the preset is selected.
+     * button of the unsaved-changes dialog does before the preset is selected;
+     * the changes left unticked there, [unticked], go back to the saved values first.
      */
-    suspend fun save(kind: PresetKind, save: PresetSave) {
-        run(kind, SettingsRequest.Save(save), emptyMap())
+    suspend fun save(kind: PresetKind, save: PresetSave, unticked: List<String> = emptyList()) {
+        run(kind, SettingsRequest.Save(save, unticked), emptyMap())
     }
+
+    /**
+     * Tab::m_extruder_sync's button: what Tab::sync_excluder()'s dialog offers
+     * on the page the tab of [kind] shows. Its Yes is [SettingsRequest.SyncExtruders].
+     */
+    suspend fun extruderSync(kind: PresetKind): ExtruderSyncOutcome = editor.extruderSync(kind, repository.state.value.tab(kind).page)
 
     /**
      * Tab::validate_filament_temperature_pairs(): what the Temperature Safety
@@ -240,9 +251,11 @@ class PresetSettingsTabs(
             is SettingsRequest.SetCompatible -> editor.setCompatiblePresets(kind, page, request.key, request.presets, answers)
             is SettingsRequest.SetMode -> editor.setSettingsMode(kind, request.mode, model)
             is SettingsRequest.SetVariant -> editor.setSettingsVariant(kind, page, request.variant, answers, model)
+            is SettingsRequest.SyncExtruders -> editor.syncExtruders(kind, page, request.copies, answers)
             is SettingsRequest.EditCustomGcode -> editor.editCustomGcode(kind, page, request.key, request.gcode, answers)
             is SettingsRequest.SetRammingParameters -> editor.setRammingParameters(kind, page, request.parameters, answers)
-            is SettingsRequest.Save -> editor.savePreset(kind, request.save.name, request.save.detach, request.save.toProject)
+            is SettingsRequest.SetImexModes -> editor.setImexModes(kind, page, request.names, request.tools, request.gcodes, answers)
+            is SettingsRequest.Save -> editor.savePreset(kind, request.save.name, request.save.detach, request.save.toProject, request.unticked)
             is SettingsRequest.SaveConnection -> editor.savePrinterConnection(request.settings, request.name)
             SettingsRequest.Delete -> editor.deletePreset(kind, answers)
         }
@@ -291,6 +304,14 @@ class PresetSettingsTabs(
                 if (kind == PresetKind.PRINTER &&
                     (request is SettingsRequest.Reset || (request is SettingsRequest.Change && request.id.substringBefore('#') in BED_SHAPE_KEYS))
                 ) {
+                    platePresets().apply(null, presetManager.presets())
+                } else if (kind == PresetKind.PRINTER &&
+                    ((request is SettingsRequest.Change && request.id.substringBefore('#') in IMEX_KEYS) || request is SettingsRequest.SetImexModes)
+                ) {
+                    // Plater::on_config_change() of is_imex refreshes the plates' mode icons,
+                    // and PartPlate::build_imex_cache_key() lays the zones out again after
+                    // the others: the presets and the plate are described anew.
+                    if (request is SettingsRequest.SetImexModes && request.removed.isNotEmpty()) resetImexModes(request.removed)
                     platePresets().apply(null, presetManager.presets())
                 }
                 // TabPrintPlate::on_value_change(): "Customize" of a filament sequence,
@@ -342,9 +363,37 @@ class PresetSettingsTabs(
     /** A request that changes the values or the presets of a tab, rather than what it shows. */
     private fun SettingsRequest.editsPreset(): Boolean = when (this) {
         is SettingsRequest.Change, is SettingsRequest.Reset, is SettingsRequest.SetOverride, is SettingsRequest.SetCompatible,
-        is SettingsRequest.SetRammingParameters, is SettingsRequest.EditCustomGcode, is SettingsRequest.Save, SettingsRequest.Delete -> true
+        is SettingsRequest.SetRammingParameters, is SettingsRequest.SetImexModes, is SettingsRequest.EditCustomGcode, is SettingsRequest.Save,
+        is SettingsRequest.SyncExtruders,
+        SettingsRequest.Delete -> true
         else -> false
     }
+
+    /**
+     * TabPrinter::build_fff()'s on_mode_removed: the plates still set to a mode
+     * the table no longer has ([removed]) go back to Primary in one undo step
+     * ("reset imex mode"), each losing its G-code (PartPlate::reset_imex_mode()),
+     * and the project counts as changed (update_project_dirty_from_presets()).
+     */
+    private fun resetImexModes(removed: List<String>) = repository.update { state ->
+        val plates = state.partPlates()
+        val affected = plates.indices.filter { index ->
+            val mode = plates[index].settings.imexMode()
+            mode != Imex.PRIMARY && mode in removed
+        }
+        if (affected.isEmpty()) return@update state
+        val reset = state.recorded()
+        reset.copy(
+            plates = reset.plates.mapIndexed { index, plate ->
+                if (index in affected && index != reset.currentPlate) plate.copy(settings = plate.settings.withoutImexMode(), result = null) else plate
+            },
+            plateSettings = if (reset.currentPlate in affected) reset.plateSettings.withoutImexMode() else reset.plateSettings,
+            result = if (reset.currentPlate in affected) null else reset.result,
+        ).withOtherChanges()
+    }
+
+    /** PartPlate::reset_imex_mode() */
+    private fun ModelSettings.withoutImexMode() = ModelSettings(values - Imex.PARALLEL_MODE)
 
     /** The same preset with other values slices differently. */
     private fun changesSlicing(before: PresetSettings?, after: PresetSettings): Boolean =
@@ -442,11 +491,34 @@ class PresetSettingsTabs(
         /** Plater::on_config_change()'s keys of bed_shape_changed. */
         val BED_SHAPE_KEYS = setOf(
             "printable_area",
+            "bed_exclude_volume_mode",
             "bed_exclude_area",
+            "bed_exclude_volumes",
+            "extruder_bed_exclude_volumes",
+            "extruder_offset",
+            // exclusion_preview_changed: the collision volumes' preview is built anew.
+            "master_extruder_id",
             "bed_custom_texture",
             "bed_custom_model",
             "extruder_clearance_height_to_lid",
             "extruder_clearance_height_to_rod",
+        )
+
+        /**
+         * The printer settings of the plates' IDEX/IQEX zones, mode icon and the
+         * colours of the zones (PartPlate::build_imex_cache_key(), imex_viz_theme).
+         */
+        val IMEX_KEYS = setOf(
+            "is_imex",
+            "imex_tools_per_gantry",
+            "imex_gantry_count",
+            "imex_tool_layout",
+            "imex_nozzle_clearance_x",
+            "imex_nozzle_clearance_y",
+            "imex_carriage_margin",
+            "imex_viz_theme",
+            "imex_mode_names",
+            "imex_mode_active_tools",
         )
 
         /** The plate's choices of a filament sequence, and their LayerSeq::flsCustomize. */

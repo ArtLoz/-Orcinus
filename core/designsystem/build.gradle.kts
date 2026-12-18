@@ -79,6 +79,8 @@ val orcaImages = rootProject.layout.projectDirectory.dir("upstream/OrcaSlicer/re
 // Icons used by the app, named as in OrcaSlicer.
 val orcaIconNames = listOf(
     "add", "cali_page_caption_prev", "canvas_menu", "canvas_zoom", "check_half", "checked",
+    // GLCanvas3D::_render_canvas_toolbar(): IC_CANVAS_SECTION and IC_CANVAS_SECTION_ACTIVE.
+    "canvas_section", "canvas_section_active",
     "check_half_disabled", "check_off", "check_off_disabled", "check_on", "check_on_disabled",
     "advanced", "cog", "collapse", "cross", "delete", "drop_down", "edit", "filament", "fuzzy_skin", "help", "hms_arrow",
     "im_hidden", "im_visible", "instance_add", "instance_remove", "monitor_item_cost", "monitor_item_prediction", "note",
@@ -87,7 +89,7 @@ val orcaIconNames = listOf(
     // The sidebar's "Preset Bundle", whose item in the top menu has no icon: the menus' preset icon.
     "menu_edit_preset",
     // The sidebar's filaments: the buttons that add one and remove the last, and a slot's menu.
-    "add_filament", "delete_filament", "menu_filament",
+    "add_filament", "delete_filament", "delete_all_filaments", "menu_filament",
     // MainFrame's slice button: the arrow of its drop-down.
     "sidebutton_dropdown",
     // The Calibration menu of the top bar (BBLTopbar).
@@ -96,6 +98,8 @@ val orcaIconNames = listOf(
     "param_archimedeanchords", "param_monotonic",
     // The option groups of the settings tabs (Tab.cpp).
     "compare",
+    // Tab::m_extruder_sync: the copy button beside the extruder switch.
+    "extruder_sync",
     // DiffPresetDialog: the button between the two presets of a kind.
     "equal", "not_equal", "question",
     // Plater's printer title: the Connection button of PhysicalPrinterDialog.
@@ -117,6 +121,10 @@ val orcaIconNames = listOf(
     "menu_obj_text", "menu_obj_svg",
     // GLGizmoMeasure: the reset buttons of its selections and the copy buttons of its measurements.
     "revert_btn", "copy_menu",
+    // GLGizmoTextureDisplacement: its paint tools, layer buttons and views.
+    "texture_displacement_add", "texture_displacement_add_negative", "texture_displacement_brush", "texture_displacement_face",
+    "texture_displacement_connected_area", "texture_displacement_erase_all", "texture_displacement_select_all",
+    "texture_displacement_move_up", "texture_displacement_move_down", "texture_displacement_real_preview",
     // GLCanvas3D::_render_return_toolbar(): the assembly view's "Return".
     "assemble_return",
     // GCodeViewer::render_legend(): the button of the G-code window; Marker::render_position_window()'s fold button.
@@ -143,13 +151,15 @@ val orcaIconNames = listOf(
     // PartPlate's icons (PartPlateList::generate_icon_textures).
     "plate_close", "plate_orient", "plate_arrange", "plate_locked", "plate_unlocked", "plate_move_front", "plate_name_edit",
     "plate_settings_changed",
+    // The IDEX/IQEX mode icon of a plate, one per ImexModeKind (m_imex_mode_textures).
+    "plate_imex_normal_mode", "plate_imex_copy_mode", "plate_imex_mirror_mode", "plate_imex_custom_mode",
     "plate_settings", "printer", "process", "save", "search", "seperator",
     "spin_dec", "spin_inc", "split_objects", "split_parts", "tab_3d_active", "tab_home_active", "tab_monitor_active",
     "tab_preview_active", "toolbar_add_plate", "toolbar_arrange", "toolbar_assemble",
     "toolbar_assembly", "toolbar_brimears", "toolbar_cut", "toolbar_flatten",
     "toolbar_fuzzy_skin_paint", "toolbar_measure", "toolbar_meshboolean", "toolbar_move",
     "toolbar_open", "toolbar_orient", "toolbar_reset", "toolbar_reset_zero", "toolbar_rotate", "toolbar_scale", "toolbar_seam",
-    "toolbar_support", "toolbar_text", "toolbar_variable_layer_height", "undo",
+    "toolbar_support", "toolbar_text", "toolbar_texture_displacement", "toolbar_variable_layer_height", "undo",
     // BBLTopbar: Undo and Redo.
     "topbar_undo", "topbar_redo",
     // ObjectDataViewModel: the lock of a part of a cut (LockIcon) and its connectors' info item.
@@ -169,22 +179,32 @@ val orcaIconNames = listOf(
     // ObjectDataViewModel: the paint and sinking columns of an object, and the volumes' icons by type (get_volume_bitmaps()).
     "objlist_support_painting", "objlist_color_painting", "objlist_sinking",
     "menu_add_part", "menu_add_negative", "menu_add_modifier", "menu_support_blocker", "menu_support_enforcer",
+    "menu_precise_seam_center", "menu_precise_seam_left", "menu_precise_seam_right",
+    "menu_precise_seam_enforced", "menu_precise_seam_blocked", "menu_precise_seam_neutral",
     // Sidebar::update_presets(): the filament section of a pellet printer; ParamsPanel's arrow at the mode switch.
     "pellets", "tips_arrow",
+    // The sidebar's extruder cards: AMSCountPopupWindow's AMS of four slots and of one slot.
+    "ams_4_tray", "ams_1_tray",
+    // The Speed Dial's tiles (NativeCommands' icons), and its placeholder for an action without one (DEFAULT_ICON).
+    "media_play", "menu_open", "menu_save", "param_temperature", "param_volumetric_speed",
+    "param_flow_ratio_and_pressure_advance", "param_resonance_avoidance",
+    "menu_obj_cube", "menu_obj_cylinder", "menu_obj_sphere", "menu_obj_cone", "menu_obj_disc", "menu_obj_torus",
+    "menu_copy", "go_next_plate", "info", "link_wiki_img", "action_default",
 )
 // Toolbar icons, whose dark variant OrcaSlicer loads from <icon>_dark.svg
 // (GLCanvas3D::_init_main_toolbar, GLGizmosManager::init).
 val orcaDarkIconNames = listOf(
     "plate_close", "plate_orient", "plate_arrange", "plate_locked", "plate_unlocked", "plate_move_front", "plate_name_edit",
     "plate_settings", "plate_settings_changed",
+    "plate_imex_normal_mode", "plate_imex_copy_mode", "plate_imex_mirror_mode", "plate_imex_custom_mode",
     "toolbar_open", "toolbar_add_plate", "toolbar_orient", "toolbar_arrange", "instance_add",
     "instance_remove", "split_objects", "split_parts", "toolbar_variable_layer_height",
     "toolbar_move", "toolbar_rotate", "toolbar_scale", "toolbar_flatten", "toolbar_cut",
     "toolbar_meshboolean", "toolbar_support", "toolbar_seam", "toolbar_fuzzy_skin_paint",
     "toolbar_text", "toolbar_measure", "toolbar_assembly", "toolbar_brimears", "toolbar_assemble",
     "mmu_segmentation",
-    // GLCanvas3D::_render_canvas_toolbar(): IC_CANVAS_MENU_DARK and IC_CANVAS_ZOOM_DARK.
-    "canvas_menu", "canvas_zoom",
+    // GLCanvas3D::_render_canvas_toolbar(): IC_CANVAS_MENU_DARK, IC_CANVAS_ZOOM_DARK and the section's.
+    "canvas_menu", "canvas_zoom", "canvas_section", "canvas_section_active",
     // GLGizmoMeasure: ImGui::ClipboardBtnDarkIcon.
     "copy_menu",
     // PopNotification::render_close_button() and render_minimize_button(): ImGui::CloseNotifDarkButton and MinimalizeDarkButton.

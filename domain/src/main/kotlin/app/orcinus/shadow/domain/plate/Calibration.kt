@@ -3,13 +3,16 @@ package app.orcinus.shadow.domain.plate
 import app.orcinus.shadow.core.model.CalibrationMode
 import app.orcinus.shadow.core.model.CalibrationParams
 import app.orcinus.shadow.core.model.CalibrationPrinterOutcome
+import app.orcinus.shadow.core.model.DialogIcon
 import app.orcinus.shadow.core.model.FlowRateCalibration
 import app.orcinus.shadow.core.model.ModelLoadOutcome
+import app.orcinus.shadow.core.model.OrcaText
 import app.orcinus.shadow.core.model.PartPlate
 import app.orcinus.shadow.core.model.PlateProblem
 import app.orcinus.shadow.core.model.PlateProblemKind
 import app.orcinus.shadow.core.model.PresetsOutcome
 import app.orcinus.shadow.core.model.ScenePath
+import app.orcinus.shadow.core.model.SettingsDialog
 import app.orcinus.shadow.core.model.SlicingProfileSelection
 import app.orcinus.shadow.slicing.api.PlateInspector
 import app.orcinus.shadow.slicing.api.PresetManager
@@ -37,7 +40,59 @@ class CalibrateUseCase(
 ) {
     operator fun invoke(params: CalibrationParams) {
         val test = testOf(params) ?: return
-        start(test, params) { selection, prefix -> inspector.prepareCalibration(params, selection, prefix) }
+        start(test, params, refusal = { refusalOf(params) }) { selection, prefix -> inspector.prepareCalibration(params, selection, prefix) }
+    }
+
+    /**
+     * ORCA-Belt: what Plater::calib_pa() and calib_temp() refuse on a belt
+     * printer before the current project is replaced, as a message box; null
+     * for a test the printer may print.
+     */
+    private suspend fun refusalOf(params: CalibrationParams): SettingsDialog? {
+        if (params.mode !in BELT_CHECKED) return null
+        val profiles = repository.state.value.profiles ?: return null
+        val printer = (inspector.describeCalibrationPrinter(profiles) as? CalibrationPrinterOutcome.Success)?.printer ?: return null
+        return when (params.mode) {
+            // PA Line / PA Pattern have the belt plumbing in place but are not validated yet.
+            CalibrationMode.PA_LINE, CalibrationMode.PA_PATTERN -> if (!printer.beltTilted) {
+                null
+            } else {
+                SettingsDialog(
+                    id = "belt_calib_pa",
+                    icon = DialogIcon.WARNING,
+                    title = emptyList(),
+                    text = listOf(OrcaText("PA Line and PA Pattern tests are not enabled yet on belt printers.\nPlease use the PA Tower method instead.")),
+                    question = false,
+                    yes = null,
+                    no = null,
+                )
+            }
+            // A belt provini tower exists only for the ranges it was embossed for, and another
+            // range's model would print numbers that do not match its temperatures.
+            else -> {
+                val start = Math.round(params.start).toInt()
+                val end = Math.round(params.end).toInt()
+                if (params.testModel < 1 || !printer.beltPrinter || (start to end) in printer.beltTempTowers) {
+                    null
+                } else {
+                    SettingsDialog(
+                        id = "belt_temp_tower",
+                        icon = DialogIcon.ERROR,
+                        title = listOf(OrcaText("Temperature tower")),
+                        text = listOf(
+                            OrcaText(
+                                "No belt temperature tower is available for the range %1% to %2%℃. " +
+                                    "Use a range the tower models cover, for example 230 to 190.",
+                                listOf(start.toString(), end.toString()),
+                            ),
+                        ),
+                        question = false,
+                        yes = null,
+                        no = null,
+                    )
+                }
+            }
+        }
     }
 
     /** Plater::calib_flowrate(), which tells the plate's print no calibration. */
@@ -50,8 +105,17 @@ class CalibrateUseCase(
         start(test, params = null) { selection, prefix -> inspector.prepareFlowRateCalibration(flowRate, selection, prefix) }
     }
 
-    private fun start(test: Test, params: CalibrationParams?, prepare: suspend (SlicingProfileSelection, ScenePath) -> ModelLoadOutcome) {
+    private fun start(
+        test: Test,
+        params: CalibrationParams?,
+        refusal: suspend () -> SettingsDialog? = { null },
+        prepare: suspend (SlicingProfileSelection, ScenePath) -> ModelLoadOutcome,
+    ) {
         applicationScope.launch {
+            refusal()?.let { box ->
+                repository.update { it.copy(plateNotices = it.plateNotices + box) }
+                return@launch
+            }
             if (!projectLifecycle.startNewProject(test.projectName)) return@launch
             var profiles: SlicingProfileSelection? = null
             repository.update { state ->
@@ -90,6 +154,8 @@ class CalibrateUseCase(
                                 if (index == state.currentPlate) plate.copy(calibration = outcome.calibration ?: params) else plate
                             },
                             paPattern = params?.takeIf { it.mode == CalibrationMode.PA_PATTERN },
+                            // model().plates_custom_gcodes of the current plate the test set (the belt provini's M104s).
+                            layerGcodes = outcome.layerGcodes.ifEmpty { state.layerGcodes },
                             presets = (presets as? PresetsOutcome.Success)?.presets ?: state.presets,
                             plateNotices = state.plateNotices + outcome.notices,
                             result = null,
@@ -101,7 +167,7 @@ class CalibrateUseCase(
                         plateNotices = state.plateNotices + outcome.notices,
                     )
                     // A calibration loads OrcaSlicer's own models, which ask nothing and show no progress dialog.
-                    is ModelLoadOutcome.Question, is ModelLoadOutcome.StepMesh, is ModelLoadOutcome.ObjColors, is ModelLoadOutcome.Cancelled ->
+                    is ModelLoadOutcome.Question, is ModelLoadOutcome.StepMesh, is ModelLoadOutcome.Texture, is ModelLoadOutcome.Cancelled ->
                         state.copy(importing = false)
                 }
             }
@@ -113,6 +179,9 @@ class CalibrateUseCase(
     private class Test(val projectName: String, val modelFile: String)
 
     private companion object {
+        /** The tests a belt printer may refuse before the project is replaced. */
+        val BELT_CHECKED = setOf(CalibrationMode.PA_LINE, CalibrationMode.PA_PATTERN, CalibrationMode.TEMP_TOWER)
+
         /** A test of the menu, whose model the dialog's test model may choose. */
         fun testOf(params: CalibrationParams): Test? {
             // Plater::calib_input_shaping_freq(), calib_input_shaping_damp() and Calib_Cornering()

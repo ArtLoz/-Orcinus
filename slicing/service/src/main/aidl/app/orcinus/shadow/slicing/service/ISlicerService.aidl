@@ -1,13 +1,16 @@
 package app.orcinus.shadow.slicing.service;
 
 import app.orcinus.shadow.slicing.service.AppConfigParcel;
+import app.orcinus.shadow.slicing.service.ArrangeSettingsParcel;
+import app.orcinus.shadow.slicing.service.BedShapeParcel;
+import app.orcinus.shadow.slicing.service.BeltPurgeTowerParcel;
 import app.orcinus.shadow.slicing.service.BrimEarsParcel;
 import app.orcinus.shadow.slicing.service.CalibrationParcel;
 import app.orcinus.shadow.slicing.service.CalibrationPrinterParcel;
-import app.orcinus.shadow.slicing.service.DirtyPresetsParcel;
-import app.orcinus.shadow.slicing.service.ArrangeSettingsParcel;
-import app.orcinus.shadow.slicing.service.BedShapeParcel;
+import app.orcinus.shadow.slicing.service.ColorDecompositionParcel;
+import app.orcinus.shadow.slicing.service.FilamentColorCodesParcel;
 import app.orcinus.shadow.slicing.service.ConfigExportOptionsParcel;
+import app.orcinus.shadow.slicing.service.ConfigTransferParcel;
 import app.orcinus.shadow.slicing.service.CreateFilamentOptionsParcel;
 import app.orcinus.shadow.slicing.service.CreatePrinterOptionsParcel;
 import app.orcinus.shadow.slicing.service.CreatePrinterRequestParcel;
@@ -16,59 +19,73 @@ import app.orcinus.shadow.slicing.service.CutObjectParcel;
 import app.orcinus.shadow.slicing.service.CutParcel;
 import app.orcinus.shadow.slicing.service.CutPartsParcel;
 import app.orcinus.shadow.slicing.service.CutPlaneParcel;
+import app.orcinus.shadow.slicing.service.DirtyPresetsParcel;
 import app.orcinus.shadow.slicing.service.EmbossPlacementParcel;
 import app.orcinus.shadow.slicing.service.EmbossVolumeParcel;
-import app.orcinus.shadow.slicing.service.FontFaceParcel;
-import app.orcinus.shadow.slicing.service.LayerEditingParcel;
-import app.orcinus.shadow.slicing.service.MeasureHoverParcel;
-import app.orcinus.shadow.slicing.service.MeasureEditParcel;
-import app.orcinus.shadow.slicing.service.MeasurementParcel;
-import app.orcinus.shadow.slicing.service.PlateValidationParcel;
-import app.orcinus.shadow.slicing.service.PresetCreationParcel;
-import app.orcinus.shadow.slicing.service.FilamentPresetsParcel;
-import app.orcinus.shadow.slicing.service.ConfigTransferParcel;
-import app.orcinus.shadow.slicing.service.PresetBundlesParcel;
 import app.orcinus.shadow.slicing.service.EngineStatusParcel;
+import app.orcinus.shadow.slicing.service.ExtruderSyncParcel;
+import app.orcinus.shadow.slicing.service.FilamentPresetsParcel;
 import app.orcinus.shadow.slicing.service.FlatteningPlanesParcel;
-import app.orcinus.shadow.slicing.service.VolumeDescriptionParcel;
+import app.orcinus.shadow.slicing.service.FlushVolumesParcel;
+import app.orcinus.shadow.slicing.service.FontFaceParcel;
 import app.orcinus.shadow.slicing.service.GcodeLoadParcel;
-import app.orcinus.shadow.slicing.service.InspectionParcel;
+import app.orcinus.shadow.slicing.service.GcodePlaceholderInfoParcel;
+import app.orcinus.shadow.slicing.service.GcodePlaceholdersParcel;
 import app.orcinus.shadow.slicing.service.IModelLoadProgress;
+import app.orcinus.shadow.slicing.service.StandardRecipeParcel;
+import app.orcinus.shadow.slicing.service.TextureDisplacementPreviewParcel;
+import app.orcinus.shadow.slicing.service.TextureDisplacementStateParcel;
+import app.orcinus.shadow.slicing.service.TextureImportParcel;
+import app.orcinus.shadow.slicing.service.TextureJobParcel;
+import app.orcinus.shadow.slicing.service.TextureLayerEditParcel;
+import app.orcinus.shadow.slicing.service.TextureLibraryEntryParcel;
+import app.orcinus.shadow.slicing.service.TexturePaintingParcel;
 import app.orcinus.shadow.slicing.service.IPlacementProgress;
 import app.orcinus.shadow.slicing.service.ISliceCallback;
+import app.orcinus.shadow.slicing.service.ImexWarningsParcel;
+import app.orcinus.shadow.slicing.service.InspectionParcel;
+import app.orcinus.shadow.slicing.service.LayerEditingParcel;
+import app.orcinus.shadow.slicing.service.MeasureEditParcel;
+import app.orcinus.shadow.slicing.service.MeasureHoverParcel;
+import app.orcinus.shadow.slicing.service.MeasurementParcel;
+import app.orcinus.shadow.slicing.service.MeshExportParcel;
+import app.orcinus.shadow.slicing.service.MixedFilamentParcel;
+import app.orcinus.shadow.slicing.service.MixedFilamentPreviewParcel;
 import app.orcinus.shadow.slicing.service.ModelLoadParcel;
+import app.orcinus.shadow.slicing.service.ModelSettingsOutcomeParcel;
 import app.orcinus.shadow.slicing.service.ModelSettingsParcel;
 import app.orcinus.shadow.slicing.service.ModelSourceParcel;
+import app.orcinus.shadow.slicing.service.ObjectMassesParcel;
 import app.orcinus.shadow.slicing.service.OrcaTextParcel;
-import app.orcinus.shadow.slicing.service.PlacedModelParcel;
-import app.orcinus.shadow.slicing.service.PlateDescriptionParcel;
-import app.orcinus.shadow.slicing.service.PlacementParcel;
-import app.orcinus.shadow.slicing.service.PlateInspectionParcel;
-import app.orcinus.shadow.slicing.service.MeshExportParcel;
-import app.orcinus.shadow.slicing.service.FlushVolumesParcel;
 import app.orcinus.shadow.slicing.service.PaintingParcel;
-import app.orcinus.shadow.slicing.service.TextStyleParcel;
-import app.orcinus.shadow.slicing.service.SvgPreviewParcel;
-import app.orcinus.shadow.slicing.service.TextStylesParcel;
-import app.orcinus.shadow.slicing.service.WipeTowerParcel;
+import app.orcinus.shadow.slicing.service.PlacedModelParcel;
+import app.orcinus.shadow.slicing.service.PlacementParcel;
+import app.orcinus.shadow.slicing.service.PlateDescriptionParcel;
+import app.orcinus.shadow.slicing.service.PlateInspectionParcel;
+import app.orcinus.shadow.slicing.service.PlateValidationParcel;
+import app.orcinus.shadow.slicing.service.PresetBundlesParcel;
+import app.orcinus.shadow.slicing.service.PresetChangeAnswerParcel;
+import app.orcinus.shadow.slicing.service.PresetComparisonParcel;
+import app.orcinus.shadow.slicing.service.PresetCreationParcel;
 import app.orcinus.shadow.slicing.service.PresetNameParcel;
 import app.orcinus.shadow.slicing.service.PresetNamesParcel;
 import app.orcinus.shadow.slicing.service.PresetSettingsParcel;
-import app.orcinus.shadow.slicing.service.PrinterConnectionParcel;
-import app.orcinus.shadow.slicing.service.SimplifyParcel;
-import app.orcinus.shadow.slicing.service.ModelSettingsOutcomeParcel;
-import app.orcinus.shadow.slicing.service.PresetComparisonParcel;
 import app.orcinus.shadow.slicing.service.PresetsParcel;
-import app.orcinus.shadow.slicing.service.ProjectPlateParcel;
+import app.orcinus.shadow.slicing.service.PrinterConnectionParcel;
 import app.orcinus.shadow.slicing.service.ProfilesParcel;
+import app.orcinus.shadow.slicing.service.ProjectPlateParcel;
 import app.orcinus.shadow.slicing.service.SearchCatalogParcel;
-import app.orcinus.shadow.slicing.service.ThumbnailSizesParcel;
-import app.orcinus.shadow.slicing.service.GcodePlaceholderInfoParcel;
-import app.orcinus.shadow.slicing.service.GcodePlaceholdersParcel;
-import app.orcinus.shadow.slicing.service.SetupFilamentsParcel;
 import app.orcinus.shadow.slicing.service.SettingsTabParcel;
+import app.orcinus.shadow.slicing.service.SetupFilamentsParcel;
 import app.orcinus.shadow.slicing.service.SetupPrintersParcel;
+import app.orcinus.shadow.slicing.service.SimplifyParcel;
 import app.orcinus.shadow.slicing.service.SliceRequestParcel;
+import app.orcinus.shadow.slicing.service.SvgPreviewParcel;
+import app.orcinus.shadow.slicing.service.TextStyleParcel;
+import app.orcinus.shadow.slicing.service.TextStylesParcel;
+import app.orcinus.shadow.slicing.service.ThumbnailSizesParcel;
+import app.orcinus.shadow.slicing.service.VolumeDescriptionParcel;
+import app.orcinus.shadow.slicing.service.WipeTowerParcel;
 
 /** Binder interface of SlicerService. Calls block; clients call off the main thread. */
 interface ISlicerService {
@@ -81,9 +98,10 @@ interface ISlicerService {
      * load is the ModelLoad's name, and chosen whether ProjectDropDialog chose
      * it. stepMeshes holds StepMeshDialog's answer for every file, four values
      * each: chosen (1 or 0), the linear and angle deflections, split (1 or 0).
-     * askMulti asks whether several files make one object. objColorCounts
-     * holds ObjColorDialog's answer for every file: -1 for none, otherwise
-     * how many of objColorFilaments, in turn, are its filaments. progress
+     * askMulti asks whether several files make one object. textureAnswers
+     * holds TextureImportDialog's answer for every file: "" for none,
+     * otherwise the TextureImportAnswer's name, with textureCounts of
+     * textureFilaments, in turn, its filaments. progress
      * is told what load_files()'s ProgressDialog shows while the load runs.
      */
     ModelLoadParcel load(
@@ -97,8 +115,9 @@ interface ISlicerService {
         boolean chosen,
         in double[] stepMeshes,
         boolean askMulti,
-        in int[] objColorCounts,
-        in int[] objColorFilaments,
+        in String[] textureAnswers,
+        in int[] textureCounts,
+        in int[] textureFilaments,
         @nullable IModelLoadProgress progress
     );
     /** The Cancel of the load's ProgressDialog; runs beside the load. */
@@ -181,7 +200,7 @@ interface ISlicerService {
     BrimEarsParcel beginBrimEars(in PlacedModelParcel[] plate, int index, int instance, in ProfilesParcel profiles);
     /** The hit's position and the ear's, one after the other; empty without a hit. The section's plane is ClippingPlane's four values. */
     double[] hitBrimEars(in double[] origin, in double[] direction, in double[] clippingPlane);
-    double[] generateBrimEars(in double[] points, double maxAngle, double detectionRadius, double headDiameter);
+    double[] generateBrimEars(in double[] points, double maxAngle, double detectionRadius, double headRadius);
     int[] checkBrimEars(in double[] points);
     void endBrimEars();
     /** save_project(): the error message, null once saved; sliced is the SlicedPlates' name. */
@@ -284,15 +303,14 @@ interface ISlicerService {
         in ProfilesParcel profiles,
         String prefix
     );
-    /** reload_volumes(): objColorFilaments null while ObjColorDialog has not answered. */
+    /** reload_volumes() */
     ModelLoadParcel reloadVolumes(
         in PlacedModelParcel[] plate,
         int index,
         in int[] volumes,
         String source,
         in ProfilesParcel profiles,
-        String prefix,
-        in @nullable int[] objColorFilaments
+        String prefix
     );
     /** load_volume(): type is VolumeType's name. */
     ModelLoadParcel loadVolume(
@@ -309,17 +327,42 @@ interface ISlicerService {
     long stepTriangleCount(String source, double linear, double angle);
     oneway void stopStepTriangleCount();
     void releaseStepFile();
-    /** ObjColorDialog: its colours clustered into count, and the colours let go. */
-    String[] objColorClusters(String source, int count);
-    void releaseObjColors();
-    ModelLoadParcel objColorPreview(String source, in int[] filaments, String prefix);
-    /** add_primitive(): a shape of create_mesh() as an object of its own. */
+    /**
+     * TextureImportDialog's computation (repair is the TextureMeshRepair's
+     * name), whose progress is told as the load's is; cancelling runs beside
+     * it; the textures kept for the dialog let go.
+     */
+    TexturePaintingParcel texturePainting(String source, int colorCount, int smooth, String repair, String prefix, @nullable IModelLoadProgress progress);
+    oneway void cancelTexturePainting();
+    void releaseTextures();
+    /**
+     * GLGizmoTextureDisplacement: the layer stack of the object and its edits,
+     * the layers' images and the painted files written into files whose names
+     * start with prefix.
+     */
+    TextureDisplacementStateParcel textureDisplacement(in PlacedModelParcel plateObject, in ProfilesParcel profiles, String prefix);
+    TextureDisplacementStateParcel editTextureDisplacement(in PlacedModelParcel plateObject, in TextureLayerEditParcel edit, in ProfilesParcel profiles, String prefix);
+    /**
+     * The tool's "Normal" view and its Bake of the object at index, whose
+     * progress is told as the load's is; cancelling runs beside them. The job
+     * is what runs instead: Pro mode's mesh buttons, a subdivision's preview or
+     * the image adjustment's picture.
+     */
+    TextureDisplacementPreviewParcel previewTextureDisplacement(in PlacedModelParcel plateObject, in ProfilesParcel profiles, String prefix, @nullable IModelLoadProgress progress, in TextureJobParcel job);
+    ModelLoadParcel bakeTextureDisplacement(in PlacedModelParcel[] plate, int index, in ProfilesParcel profiles, String prefix, @nullable IModelLoadProgress progress, in TextureJobParcel job);
+    oneway void cancelTextureDisplacement();
+    /** TextureLibrary, and the user's own textures added and removed; removing answers null once removed, else why not. */
+    TextureLibraryEntryParcel[] textureLibrary();
+    TextureImportParcel importTexture(String source, String name);
+    @nullable String removeUserTexture(String path);
+    /** add_primitive(): a shape of create_mesh() as an object of its own; size in primitive_size_fields() order, empty for the default. */
     ModelLoadParcel addPrimitive(
         in PlacedModelParcel[] plate,
         String shape,
         String name,
         in ProfilesParcel profiles,
-        String prefix
+        String prefix,
+        in double[] size
     );
     /** The path of a handy model under resources/handy_models; null when it is not there. */
     @nullable String handyModel(String file);
@@ -391,6 +434,14 @@ interface ISlicerService {
         in ProfilesParcel profiles,
         in ModelSettingsParcel plateSettings
     );
+    /** Plater::priv::ensure_belt_purge_tower(): the belt purge prisms kept in sync with the plates. */
+    BeltPurgeTowerParcel ensureBeltPurgeTower(
+        in PlacedModelParcel[] plate,
+        in ProfilesParcel profiles,
+        in ModelSettingsParcel plateSettings,
+        in long[] signatures,
+        String prefix
+    );
     /** The flushing volumes of the plate (WipingDialog). */
     FlushVolumesParcel describeFlushVolumes(
         in PlacedModelParcel[] plate,
@@ -416,7 +467,14 @@ interface ISlicerService {
         in ProfilesParcel profiles,
         String outputPrefix
     );
-    /** GLGizmoPainterBase: the painting tools of the 3D view; kind is the PaintKind's name. */
+    /** shift_painted_filaments(): the colours painted from firstFilament on, one up. */
+    PaintingParcel shiftPaintedFilaments(
+        in PlacedModelParcel plateObject,
+        int firstFilament,
+        in ProfilesParcel profiles,
+        String outputPrefix
+    );
+    /** GLGizmoPainterBase: the painting tools of the 3D view; kind is the PaintKind's name, textureSlot the texture layer painted. */
     PaintingParcel beginPainting(
         in PlacedModelParcel plateObject,
         String kind,
@@ -424,7 +482,8 @@ interface ISlicerService {
         String meshPrefix,
         int instance,
         boolean assemblyView,
-        double explosionRatio
+        double explosionRatio,
+        int textureSlot
     );
     /** GLGizmoFuzzySkin's warning: fuzzy skin is disabled for the object. */
     boolean fuzzySkinDisabled(in PlacedModelParcel plateObject, in ProfilesParcel profiles);
@@ -458,15 +517,15 @@ interface ISlicerService {
     PaintingParcel endPainting();
     FlatteningPlanesParcel flatteningPlanes(in PlacedModelParcel plateObject, in ProfilesParcel profiles, in double[] placement);
     VolumeDescriptionParcel describeVolume(in PlacedModelParcel plateObject, in ProfilesParcel profiles, in double[] placement, int volume);
-    /** ObjectList::load_generic_subobject(); type is the VolumeType's name. */
-    InspectionParcel addObjectPart(in PlacedModelParcel object, String shape, String type, in ProfilesParcel profiles, String meshPath);
+    /** ObjectList::load_generic_subobject(); type is the VolumeType's name, size as addPrimitive() takes it. */
+    InspectionParcel addObjectPart(in PlacedModelParcel object, String shape, String type, in ProfilesParcel profiles, String meshPath, in double[] size);
 
     PresetsParcel presets();
     /**
      * kind: the PresetChoice's simple name; value: its preset name, printer model, or nozzle diameter;
-     * answers: the PresetChangeAction names of the questions answered so far.
+     * answers: the questions answered so far, with the changes each left unticked.
      */
-    PresetsParcel selectPreset(String kind, String value, in String[] answers);
+    PresetsParcel selectPreset(String kind, String value, in PresetChangeAnswerParcel[] answers);
     /** Sidebar::add_custom_filament(), delete_filament() and the combo box of a slot. */
     /** dirty_presets(), discard_preset_changes() and reset_project_presets(). */
     DirtyPresetsParcel dirtyPresets();
@@ -481,13 +540,28 @@ interface ISlicerService {
     boolean performProfileUpdates();
     PresetsParcel reloadSystemPresets();
     PresetsParcel selectBedType(String value);
-    PresetsParcel resetProjectPresets();
+    /** select_nozzle_volume_type() and set_extruder_ams_count() of a sidebar extruder card. */
+    PresetsParcel selectNozzleVolumeType(int extruder, int volumeType);
+    PresetsParcel setExtruderAmsCount(int extruder, int ams4, int ams1);
+    /** With keep, the changes untickedIds, each of the PresetKind named alongside in untickedKinds, stay behind. */
+    PresetsParcel resetProjectPresets(boolean keep, in String[] untickedKinds, in String[] untickedIds);
     /** update_saved_presets() */
     void updateSavedPresets();
-    PresetsParcel addFilament(@nullable String color);
+    PresetsParcel addFilament(@nullable String color, @nullable String preset);
     PresetsParcel removeFilament(int index);
     PresetsParcel selectFilament(int index, String name, String action);
-    PresetsParcel setFilamentColor(int index, String color);
+    PresetsParcel setFilamentColor(int index, in String[] colors, boolean gradient);
+    /** add_mixed_filament() and edit_mixed_filament() */
+    PresetsParcel addMixedFilament(in MixedFilamentParcel mix);
+    PresetsParcel editMixedFilament(int slot, in MixedFilamentParcel mix);
+    /** preview_mixed_filament(); null when the engine cannot tell. */
+    @nullable MixedFilamentPreviewParcel previewMixedFilament(in MixedFilamentParcel mix);
+    /** decompose_color(); null when the engine cannot tell. */
+    @nullable ColorDecompositionParcel decomposeColor(int slot, String target, String preferredType);
+    /** filament_color_codes(): what FilamentPickerDialog offers for the filament at index. */
+    FilamentColorCodesParcel filamentColorCodes(int index);
+    /** standard_recipes(); null when the engine cannot tell. */
+    @nullable StandardRecipeParcel[] standardRecipes(in String[] colors, int mode);
     /** finish_filament_edit(): the filament tab edits no slot any more. */
     void finishFilamentEdit();
     /** take_config_corrupted(): OrcaSlicer.conf was made anew at start-up; true once. */
@@ -506,7 +580,7 @@ interface ISlicerService {
      */
     SetupPrintersParcel setupPrinters();
     SetupFilamentsParcel setupFilaments(in String[] models);
-    PresetsParcel applySetup(in String[] models, in String[] filaments, boolean keepChanges);
+    PresetsParcel applySetup(in String[] models, in String[] filaments, boolean keepChanges, in String[] untickedKinds, in String[] untickedIds);
     boolean setupChangesInstallation(in String[] models, in String[] filaments);
     PresetsParcel applyDefaultSetup();
 
@@ -610,6 +684,8 @@ interface ISlicerService {
     PresetSettingsParcel editCustomGcode(String kind, String page, String key, String value, in String[] answerIds, in boolean[] answers);
     /** RammingDialog closed with OK. */
     PresetSettingsParcel setRammingParameters(String kind, String page, String parameters, in String[] answerIds, in boolean[] answers);
+    /** IMEXModesCtrl::on_change of the printer tab's "Modes". */
+    PresetSettingsParcel setImexModes(String kind, String page, in String[] names, in String[] tools, in String[] gcodes, in String[] answerIds, in boolean[] answers);
     /** BedShapeDialog: the printable area of the edited printer, and the shape it is set to. */
     BedShapeParcel bedShape();
     PresetSettingsParcel setBedShape(
@@ -645,9 +721,12 @@ interface ISlicerService {
         in @nullable ModelSettingsParcel plate,
         in @nullable ModelSettingsParcel parent
     );
+    /** extruder_sync() and sync_extruders(): the copy button's dialog, and its Yes with the ticked keys and indexes. */
+    ExtruderSyncParcel extruderSync(String kind, String page);
+    PresetSettingsParcel syncExtruders(String kind, String page, in String[] keys, in int[] indexes, in String[] answerIds, in boolean[] answers);
     OrcaTextParcel[] settingTooltip(String kind, String id);
     PresetNameParcel checkPresetName(String kind, String name);
-    PresetSettingsParcel savePreset(String kind, String name, boolean detach, boolean saveToProject);
+    PresetSettingsParcel savePreset(String kind, String name, boolean detach, boolean saveToProject, in String[] unticked);
     /** filament_temperature_warning(): the preset and the message, or nothing. */
     String[] filamentTemperatureWarning();
     void suppressFilamentTemperatureWarning(String preset);
@@ -668,10 +747,16 @@ interface ISlicerService {
     void setLanguage(String catalog);
     /** Plater::priv::update_background_process()'s validation of the plate; null when it cannot be read. */
     @nullable PlateValidationParcel validatePlate(in PlacedModelParcel[] plate, in ProfilesParcel profiles, in ModelSettingsParcel plateSettings);
+    /** collect_imex_warnings() of the plates at plates, among the plates whose settings plateSettings are. */
+    ImexWarningsParcel imexPreSliceWarnings(in PlacedModelParcel[] plate, in ProfilesParcel profiles, in ModelSettingsParcel[] plateSettings, in int[] plates);
     /** GLVolumeCollection::get_selection_support_normal_z(); NaN without presets. */
     double overhangNormalZ(in ProfilesParcel profiles);
+    /** GLCanvas3D::CenterOfMass::model_markers() of every object; null when they cannot be read. */
+    @nullable ObjectMassesParcel objectMasses(in PlacedModelParcel[] plate, in ProfilesParcel profiles);
     /** select_plate(): the plate the next requests are for, among count plates. */
     void selectPlate(int index, int count);
 
     boolean cancel(String jobId);
+    /** The canvas's section view: plane holds the normal and the offset; the mesh written, null for none. */
+    @nullable String sectionViewCut(in PlacedModelParcel[] plate, in ProfilesParcel profiles, in double[] plane, String meshPath);
 }

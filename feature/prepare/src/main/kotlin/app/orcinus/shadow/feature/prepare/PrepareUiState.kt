@@ -7,6 +7,7 @@ import app.orcinus.shadow.core.model.BoundingSphere
 import app.orcinus.shadow.core.model.BrimEarsSetup
 import app.orcinus.shadow.core.model.BrimPoint
 import app.orcinus.shadow.core.model.BuildVolumeFit
+import app.orcinus.shadow.core.model.CenterOfMassView
 import app.orcinus.shadow.core.model.ClippingPlane
 import app.orcinus.shadow.core.model.ColorRgba
 import app.orcinus.shadow.core.model.CoordinateSystem
@@ -23,6 +24,13 @@ import app.orcinus.shadow.core.model.EmbossRequest
 import app.orcinus.shadow.core.model.EmbossVolume
 import app.orcinus.shadow.core.model.EngineAvailability
 import app.orcinus.shadow.core.model.FlatteningPlane
+import app.orcinus.shadow.core.model.Imex
+import app.orcinus.shadow.core.model.ImexGhostTooltip
+import app.orcinus.shadow.core.model.ImexGhosts
+import app.orcinus.shadow.core.model.ImexModeChoice
+import app.orcinus.shadow.core.model.imexGhostColor
+import app.orcinus.shadow.core.model.imexGhostTooltip
+import app.orcinus.shadow.core.model.imexHeadFilamentMap
 import app.orcinus.shadow.core.model.LayerEditing
 import app.orcinus.shadow.core.model.LayerHeightEdit
 import app.orcinus.shadow.core.model.ListClipboard
@@ -33,6 +41,7 @@ import app.orcinus.shadow.core.model.MeshBooleanPicks
 import app.orcinus.shadow.core.model.ModelInspection
 import app.orcinus.shadow.core.model.ObjectPartId
 import app.orcinus.shadow.core.model.PaintKind
+import app.orcinus.shadow.core.model.PaintedMesh
 import app.orcinus.shadow.core.model.PaintState
 import app.orcinus.shadow.core.model.PaintTool
 import app.orcinus.shadow.core.model.PaintedFacets
@@ -54,6 +63,7 @@ import app.orcinus.shadow.core.model.PresetKind
 import app.orcinus.shadow.core.model.ProfileUpdate
 import app.orcinus.shadow.core.model.ProfileUpdatesNotice
 import app.orcinus.shadow.core.model.ScenePath
+import app.orcinus.shadow.core.model.SectionView
 import app.orcinus.shadow.core.model.SettingsClipboard
 import app.orcinus.shadow.core.model.SettingsDialog
 import app.orcinus.shadow.core.model.SettingsMode
@@ -62,6 +72,15 @@ import app.orcinus.shadow.core.model.SliceMode
 import app.orcinus.shadow.core.model.SliceNotice
 import app.orcinus.shadow.core.model.SvgPreview
 import app.orcinus.shadow.core.model.TextStyle
+import app.orcinus.shadow.core.model.TextureImageAdjust
+import app.orcinus.shadow.core.model.TextureJob
+import app.orcinus.shadow.core.model.TextureLayerState
+import app.orcinus.shadow.core.model.TextureLibraryEntry
+import app.orcinus.shadow.core.model.TexturePreviewColor
+import app.orcinus.shadow.core.model.TextureProjection
+import app.orcinus.shadow.core.model.TextureStackOptions
+import app.orcinus.shadow.core.model.TextureTileMethod
+import app.orcinus.shadow.core.model.TextureViewKind
 import app.orcinus.shadow.core.model.Transform3
 import app.orcinus.shadow.core.model.Vector3
 import app.orcinus.shadow.core.model.VolumeDescription
@@ -75,12 +94,15 @@ import app.orcinus.shadow.core.model.mesh
 import app.orcinus.shadow.core.model.meshErrors
 import app.orcinus.shadow.core.model.notificationLevel
 import app.orcinus.shadow.core.model.parseFilamentColor
+import app.orcinus.shadow.core.model.effectiveImexMode
+import app.orcinus.shadow.core.model.imexMode
 import app.orcinus.shadow.core.model.partPlates
 import app.orcinus.shadow.core.model.placing
 import app.orcinus.shadow.core.model.plateOf
 import app.orcinus.shadow.core.model.plateOrigins
 import app.orcinus.shadow.core.model.plateSettingsChoice
 import app.orcinus.shadow.core.model.scalingFactor
+import app.orcinus.shadow.core.model.sectionViewSphere
 import app.orcinus.shadow.core.model.times
 import app.orcinus.shadow.core.model.transformVector
 import app.orcinus.shadow.core.model.translation
@@ -89,6 +111,7 @@ import app.orcinus.shadow.core.model.volumeMeshErrors
 import app.orcinus.shadow.core.model.withInstance
 import app.orcinus.shadow.core.model.withPainted
 import app.orcinus.shadow.core.model.withPartAt
+import app.orcinus.shadow.core.model.withParts
 import app.orcinus.shadow.core.ui.plate.SelectionMenuState
 import app.orcinus.shadow.core.ui.plate.selectionMenuState
 import app.orcinus.shadow.core.ui.plate.selectsSeveralObjects
@@ -103,6 +126,7 @@ import app.orcinus.shadow.domain.plate.presetValue
 import app.orcinus.shadow.domain.plate.sameStyleAs
 import app.orcinus.shadow.domain.plate.spiralVaseMode
 import app.orcinus.shadow.render.scene.AssemblyTransforms
+import app.orcinus.shadow.render.scene.CanvasSectionView
 import app.orcinus.shadow.render.scene.CutPlanes
 import app.orcinus.shadow.render.scene.ExtruderClearance
 import app.orcinus.shadow.render.scene.LayerRangeHint
@@ -110,7 +134,12 @@ import app.orcinus.shadow.render.scene.PaintCursor
 import app.orcinus.shadow.render.scene.PaintCursorShape
 import app.orcinus.shadow.render.scene.PaintSectionView
 import app.orcinus.shadow.render.scene.PlateClearance
+import app.orcinus.shadow.render.scene.PlateExclusion
 import app.orcinus.shadow.render.scene.PlateGizmo
+import app.orcinus.shadow.render.scene.TextureAdjustView
+import app.orcinus.shadow.render.scene.TextureUvFile
+import app.orcinus.shadow.render.scene.TextureUvGeometry
+import app.orcinus.shadow.render.scene.TextureView
 import app.orcinus.shadow.render.scene.VolumeScaleFrame
 import app.orcinus.shadow.render.scene.WIPE_TOWER_INDEX
 import kotlin.math.abs
@@ -264,15 +293,19 @@ data class PrepareUiState(
     val simplify: SimplifyMode? = null,
     /** The meshes the 3D view draws with their triangle edges over them (the gizmo's "Show wireframe"). */
     val wireframes: Set<ScenePath> = emptySet(),
+    /** The texture tool's "Adjust placement" handle while it is on. */
+    val textureAdjust: TextureAdjustView? = null,
+    /** The texture tool's Fast, Checker or Distortion view, its UV editor's islands and its seams on the model. */
+    val textureView: TextureView? = null,
     /** The canvas's "Overhangs": slope.normal_z, which the support settings give; null until the engine answered. */
     val overhangNormalZ: Float? = null,
     /** The copies of the current plate, by their index among [sceneCopies], which the canvas's labels name. */
     val currentPlateCopies: Set<Int> = emptySet(),
     /** The labels' "Sequence#": each copy's place in the print order, -1 for one not printed; empty while the plate prints by layer. */
     val printSequence: List<Int> = emptyList(),
-    /** The plate's validation (Plater::priv::update_background_process()): its error and its warning. */
+    /** The plate's validation (Plater::priv::update_background_process()): its error and its warnings. */
     val validationError: ValidationNotice? = null,
-    val validationWarning: ValidationNotice? = null,
+    val validationWarnings: List<ValidationNotice> = emptyList(),
     /** The notifications of the current plate's G-code, with the objects their "Jump to" selects. */
     val sliceNotices: List<SliceNoticeView> = emptyList(),
     /** The process names post-processing scripts, which the G-code was sliced without. */
@@ -343,6 +376,35 @@ data class PrepareUiState(
     val customizedPlates: Set<Int> = emptySet(),
     /** What PlateSettingsDialog shows for the current plate. */
     val plateSettings: PlateSettingsChoice = PlateSettingsChoice(),
+    /** An IDEX/IQEX printer's modes a plate can be set to, Primary first; empty for another printer. */
+    val imexModes: List<ImexModeChoice> = emptyList(),
+    /** The mode the current plate stores (PartPlate::get_imex_mode()). */
+    val plateImexMode: String = Imex.PRIMARY,
+    /** The mode every plate prints in (PartPlate::get_effective_imex_mode()), whose zones and icon it shows. */
+    val plateImexModes: List<String> = emptyList(),
+    /** PartPlate::has_imex_multimaterial_conflict() of the current plate: its mode icon's warning badge. */
+    val imexConflict: Boolean = false,
+    /**
+     * The printer's toolhead collision volumes on the plates beside their
+     * geometry: the prisms' heights, the nozzles' border colours and the
+     * copies' red intersections (PartPlate::render_exclusion_volume_previews()
+     * and render_exclusion_volume_intersections()); the View menu's "Show all
+     * collision volumes" is the screen's.
+     */
+    val exclusion: PlateExclusion = PlateExclusion(),
+    /** The ghosts of the current plate's secondary IDEX/IQEX heads (PartPlate::get_imex_ghost_volumes()); null for none. */
+    val imexGhosts: ImexGhosts? = null,
+    /**
+     * What the canvas's center of mass markers weigh (GLCanvas3D::CenterOfMass),
+     * once the engine worked it out while "Center of mass" is on; null while
+     * a tool but the move, rotate, scale and lay on face ones works on the
+     * surface a marker would cover, and in the assembly view.
+     */
+    val centerOfMass: CenterOfMassView? = null,
+    /** Plater::is_show_xray(): the canvas menu's "X-Ray". */
+    val xray: Boolean = false,
+    /** What a tap on a ghost of each head shows (Plater::format_imex_ghost_tooltip(), on_imex_ghost_click()). */
+    val imexGhostTooltips: Map<Int, ImexGhostTooltip> = emptyMap(),
     /** PlateSettingsDialog opens with the filament sequences alone (PlateState.layerSequencePrompt). */
     val layerSequencePrompt: Boolean = false,
     /** GLGizmoCut3D::on_is_selectable(): the toolbar has Cut unless the app is in simple mode. */
@@ -409,6 +471,10 @@ data class PrepareUiState(
      */
     val volumeSphere: BoundingSphere? = null,
     val paintSection: PaintSectionView? = null,
+    /** The section view of the canvas that shows: the assembly view's own, else the one shared with Preview. */
+    val section: SectionView = SectionView(),
+    /** That section view as the 3D view draws it, with the plane over the plate's objects and their cut faces. */
+    val canvasSection: CanvasSectionView? = null,
     /**
      * GLGizmoMmuSegmentation::update_used_filaments(): the filaments, 0-based,
      * the painted object uses, as its model parts' own and as paint.
@@ -558,14 +624,13 @@ data class PaintingMode(
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     /**
-     * "Section view" (ObjectClipper): how far its plane has gone through the
-     * copy, 0 to 1, 0 clipping nothing; how many times "Reset direction" was
-     * pressed; the plane the 3D view placed; and the cut the engine made.
+     * The tool's ObjectClipper, which follows the canvas section view: the
+     * plane the 3D view placed, and the cut the engine made.
      */
-    val sectionPosition: Double = 0.0,
-    val sectionResets: Int = 0,
     val sectionPlane: ClippingPlane? = null,
     val section: ScenePath? = null,
+    /** The texture displacement tool's own state, while it is the tool (PaintKind.TEXTURE_DISPLACEMENT). */
+    val texture: TextureToolMode? = null,
 ) {
     /**
      * ToolType::BRUSH: the strokes "Vertical" and "Horizontal" keep to a
@@ -598,7 +663,7 @@ data class PaintingMode(
             }
             val rightButton = when (kind) {
                 PaintKind.SUPPORTS, PaintKind.SEAM -> state == PaintState.BLOCKER
-                PaintKind.FUZZY_SKIN -> state == PaintState.NONE
+                PaintKind.FUZZY_SKIN, PaintKind.TEXTURE_DISPLACEMENT -> state == PaintState.NONE
                 PaintKind.COLOR -> false
             }
             return PaintCursor(shape, radius, cursorHeight, rightButton)
@@ -606,17 +671,212 @@ data class PaintingMode(
 }
 
 /**
+ * GLGizmoTextureDisplacement while it is open, over the painting tool that
+ * paints the [activeSlot]'s mask: the object's layer stack, the texture
+ * library, the default pipeline's quality, and the "Normal" view ([preview],
+ * the painted parts as Bake would leave them, by volume; null while not
+ * shown). [progress] is the view's or the bake's percentage while one runs;
+ * [busy] while an edit, the view or the bake has the painting closed.
+ * [picking] is the slot whose texture the library sheet picks, -1 for a new
+ * layer, null while it is closed. [options] are the stack's own (Standard or
+ * Pro, Pro's "Result"), [mesh] Pro mode's mesh preparation as the panel holds
+ * it, and [subdivision] the subdivision's preview while it is shown
+ * (m_subdivide_editing). [projectOnlyVisible] is the "From view" mapping's
+ * "Project only on visible", [frame] the projection frame while it is open,
+ * and [adjusting] the image-adjustment panel while it is open. [normalView]
+ * is the "Normal" view turned on, which [autoUpdate] ("Auto") rebuilds as a
+ * slider moves rather than once it is let go; [previewColors] are what that
+ * view prints in colour. [wireframe] is the View row's "Wireframe",
+ * [adjustPlacement] "Adjust placement" (m_adjust_texture_mode), and
+ * [adjustNeedsPaint] that it was asked for on a layer with nothing painted.
+ * [colors] to [maxMixes] are the colour card's; [ownerVolume] and
+ * [handleHalf] where the handle of "Adjust placement" lies and its size.
+ * [shadedView] is the View row's "Fast", "Checker" or "Distortion" in place
+ * of "Normal", drawn from the engine's [viewFile]; [uvEditor] the UV
+ * editor's pane while it shows, and [uvSeams] the active layer's seams on
+ * the model. [islandSwitched] and [keepNormal] are IslandViewFollow's.
+ */
+data class TextureToolMode(
+    val layers: List<TextureLayerState> = emptyList(),
+    val activeSlot: Int = -1,
+    val library: List<TextureLibraryEntry> = emptyList(),
+    val refineMm: Double = 0.0,
+    val budgetK: Int = -1,
+    val recommendedRefineMm: Double = 0.0,
+    val recommendedBudgetK: Int = 0,
+    val baseTriangles: Int = 0,
+    val preview: Map<Int, ScenePath>? = null,
+    val progress: Int? = null,
+    val baking: Boolean = false,
+    val busy: Boolean = true,
+    val picking: Int? = null,
+    val options: TextureStackOptions = TextureStackOptions(),
+    val meanEdgeMm: Double = 0.0,
+    val paintedAreaMm2: Double = 0.0,
+    val hasModelUv: Boolean = false,
+    val mesh: TextureMeshControls = TextureMeshControls.standard(),
+    val subdivision: TextureSubdivision? = null,
+    val projectOnlyVisible: Boolean = false,
+    val frame: TextureProjectionFrame? = null,
+    val adjusting: TextureImageAdjusting? = null,
+    val normalView: Boolean = false,
+    val autoUpdate: Boolean = true,
+    val previewColors: List<TexturePreviewColor> = emptyList(),
+    val wireframe: Boolean = false,
+    val adjustPlacement: Boolean = false,
+    val adjustNeedsPaint: Boolean = false,
+    val colors: Boolean = false,
+    val printableColors: Int = 0,
+    val colorFilaments: Int = 0,
+    val maxMixes: Int = 1,
+    val ownerVolume: Int = 0,
+    val handleHalf: Double = 1.0,
+    val shadedView: TextureViewKind? = null,
+    val viewFile: ScenePath? = null,
+    val uvEditor: TextureUvEditorMode? = null,
+    val uvSeams: FloatArray? = null,
+    /** Where the first model part's own coordinates, which the seams and the islands are in, lie in the frame its volume is drawn in. */
+    val uvInObject: FloatArray? = null,
+    val islandSwitched: Boolean = false,
+    val keepNormal: Boolean = false,
+    /** The islands of the active layer's unwrap the UV editor last made, -1 while there is none ("Not unwrapped yet"). */
+    val uvIslands: Int = -1,
+) {
+    val active: TextureLayerState? get() = layers.firstOrNull { it.settings.slot == activeSlot }
+
+    /** The active layer is mapped with Unwrap (LSCM), which the UV editor, Checker and Distortion work on. */
+    val unwrapLayer: Boolean get() = active?.settings?.projection == TextureProjection.LSCM
+
+    /** island_highlight_selection(): the UV editor shows islands selected on an Unwrap layer, which the model shows too. */
+    val islandsHighlighted: Boolean get() = unwrapLayer && uvEditor?.let { it.selection.isNotEmpty() && it.geometry != null } == true
+
+    /** rebuild_preview() on a stroke's end: a view or the UV editor follows the paint; a finger marking seams painted none. */
+    val followsStrokes: Boolean get() = !(uvEditor?.markSeams == true && unwrapLayer) && (normalView || shadedView != null || (uvEditor != null && unwrapLayer))
+
+    /** any_part_painted(): Bake has something to bake. */
+    val painted: Boolean get() = layers.any(TextureLayerState::painted)
+}
+
+/**
+ * The UV editor's pane (UVEditorPanel and its UVEditorCanvas) while it
+ * shows: the engine's last word on it ([pane], push_uv_pane_state() and the
+ * islands' placement), the unwrap's islands it holds ([geometry], kept while
+ * the engine sends none anew), the height map under them ([background]);
+ * the selection mode ([selectMode] 0 island, 1 vertex, 2 edge), the
+ * selected islands with the one picked last ([primary], selected_island())
+ * among them, Snap, "Mark seams" and "Path" with the path's start vertex
+ * ([anchor]) and its edges ([ring]); whether the pane fills the screen
+ * ([expanded]); the selected islands on the model ([highlight], triangles
+ * in the first model part's coordinates); and an island gesture before it
+ * is kept ([drag]).
+ */
+data class TextureUvEditorMode(
+    val pane: TextureUvFile? = null,
+    val geometry: TextureUvGeometry? = null,
+    val background: ScenePath? = null,
+    val selectMode: Int = 0,
+    val selection: List<Int> = emptyList(),
+    val primary: Int = -1,
+    val snap: Boolean = false,
+    val markSeams: Boolean = false,
+    val seamPath: Boolean = false,
+    val anchor: Int = -1,
+    val ring: FloatArray? = null,
+    val expanded: Boolean = false,
+    val highlight: FloatArray? = null,
+    val drag: TextureUvDrag? = null,
+) {
+    /** UVEditorCanvas::has_islands() */
+    val hasIslands: Boolean get() = pane?.unwrapped == true && geometry != null && (pane.islandCount > 0)
+}
+
+/**
+ * An island gesture in the UV editor (on_island_edited()), on the [island]
+ * picked with the [selection]: so far moved by [offsetU] and [offsetV]
+ * (unwrap millimetres), turned by [rotation] degrees and scaled by [scale].
+ */
+data class TextureUvDrag(
+    val island: Int,
+    val selection: List<Int>,
+    val offsetU: Double = 0.0,
+    val offsetV: Double = 0.0,
+    val rotation: Double = 0.0,
+    val scale: Double = 1.0,
+)
+
+/**
+ * Pro mode's mesh preparation as the panel holds it (GLGizmoTextureDisplacement's
+ * m_subdivide_* and m_remesh_*, not kept with the object): the subdivision of
+ * [count] uniform steps or, [adaptive], of the painted area down to [targetMm]
+ * - following the texture's detail ([feature]: [detailMm], [minEdgeMm]) - with
+ * the paint's outline at [borderMm], where colours meet at [colorMm] (0 for
+ * colour ignored), and at most [budgetK] thousand triangles added; and the
+ * remesh to [remeshEdgeMm], keeping edges sharper than [sharpAngleDeg] when
+ * [keepSharpEdges]. A length of 0 is not yet seeded.
+ */
+data class TextureMeshControls(
+    val adaptive: Boolean = false,
+    val feature: Boolean = false,
+    val targetMm: Double = 0.0,
+    val detailMm: Double = 0.05,
+    val minEdgeMm: Double = 0.1,
+    val borderMm: Double = 0.4,
+    val count: Int = 1,
+    val budgetK: Int = 750,
+    val remeshEdgeMm: Double = 0.0,
+    val keepSharpEdges: Boolean = true,
+    val sharpAngleDeg: Double = 40.0,
+    val colorMm: Double = 0.3,
+) {
+    /** apply_standard_mode_presets(): Standard mode's fixed recipe (the STD_* values); the budget and the steps are the user's. */
+    fun pinned() = copy(
+        adaptive = true,
+        feature = true,
+        targetMm = 20.0,
+        detailMm = 0.02,
+        minEdgeMm = 0.1,
+        borderMm = 0.4,
+        remeshEdgeMm = 1.0,
+        keepSharpEdges = true,
+        sharpAngleDeg = 40.0,
+        colorMm = 0.25,
+    )
+
+    /** The subdivision the controls ask for: subdivide_model_adaptive()'s or subdivide_model()'s. */
+    fun subdivisionJob(): TextureJob =
+        if (adaptive) TextureJob.SubdivideAdaptive(targetMm, detailMm, minEdgeMm, borderMm, feature, budgetK, colorMm) else TextureJob.Subdivide(count)
+
+    companion object {
+        fun standard() = TextureMeshControls().pinned()
+    }
+}
+
+/** rebuild_subdivide_preview(): the subdivided first model part ([mesh] of its [volume]) and its [triangles], null while it is worked out. */
+data class TextureSubdivision(val volume: Int = -1, val mesh: ScenePath? = null, val triangles: Int = -1)
+
+/**
+ * The projection frame (TextureProjectorFrame): a window over the 3D view,
+ * [rect] its left, top, width and height in the view's pixels (null until the
+ * view placed it), [opacity] how solid it is (20 to 255).
+ */
+data class TextureProjectionFrame(val rect: List<Double>? = null, val opacity: Int = 140)
+
+/**
+ * The image-adjustment panel, open on the layer at [slot]: what its sliders
+ * say ([adjust]), and the picture of the image adjusted so ([image]; null
+ * until it is made).
+ */
+data class TextureImageAdjusting(val slot: Int, val adjust: TextureImageAdjust = TextureImageAdjust(), val image: ScenePath? = null)
+
+/**
  * The assembly view while it shows (AssembleView): its explosion ratio
  * (GLCanvas3D::m_explosion_ratio, 1 to 3), the copies its menu's "Hide" made
- * faint (GLCanvas3D::set_selected_visible()), and "Section View"
- * (ModelObjectsClipper): its position from 0 to 1, how many times "Reset
- * direction" was pressed, and the cut the engine made.
+ * faint (GLCanvas3D::set_selected_visible()), and the cut the engine made of
+ * its canvas's own section view.
  */
 data class AssemblyViewMode(
     val explosionRatio: Double = 1.0,
     val hidden: Set<PlateInstanceId> = emptySet(),
-    val sectionPosition: Double = 0.0,
-    val sectionResets: Int = 0,
     val section: ScenePath? = null,
     /** "Selection Mode": "Part" (true) or "Object". */
     val partSelection: Boolean = false,
@@ -700,10 +960,14 @@ internal data class PrepareViewState(
     val explosionRatio: Double = 1.0,
     /** The copies the assembly view's "Hide" made faint, which it keeps while it shows them. */
     val assemblyHidden: Set<PlateInstanceId> = emptySet(),
-    /** The assembly view's "Section View" (m_clp_ratio), the times "Reset direction" was pressed, and the cut the engine made. */
-    val sectionPosition: Double = 0.0,
-    val sectionResets: Int = 0,
+    /** The section view of the assembly view's canvas, and the cut the engine made of it. */
+    val assemblySectionView: SectionView = SectionView(),
     val assemblySection: ScenePath? = null,
+    /** The canvas section view the Prepare and Preview pages share, and the cut faces the engine made of the plate's objects. */
+    val canvasSection: SectionView = SectionView(),
+    val canvasSectionCut: ScenePath? = null,
+    /** Plater::priv::show_xray as the store the Prepare and Preview pages share has it. */
+    val xray: Boolean = false,
     /**
      * The assembly view's "Selection Mode": "Part" locks its selection to
      * volumes (Selection::lock_volume_selection_mode()), so a tap picks the
@@ -783,17 +1047,16 @@ data class BrimEarsMode(
     val draft: List<BrimPoint>? = null,
     val selected: Set<Int> = emptySet(),
     val held: Int? = null,
-    val headDiameter: Double? = null,
+    val headRadius: Double? = null,
     val maxAngle: Double = MAX_ANGLE,
     val detectionRadius: Double = DETECTION_RADIUS,
     val invalid: Set<Int> = emptySet(),
     val hover: Vector3? = null,
-    val sectionPosition: Double = 0.0,
     val sectionPlane: ClippingPlane? = null,
     val section: ScenePath? = null,
 ) {
-    /** clp_dist != 0. ? clp : nullptr: the plane a press passes by while the section clips. */
-    val clipping: ClippingPlane? get() = sectionPlane.takeIf { sectionPosition > 0.0 }
+    /** clp_dist != 0. ? clp : nullptr: the plane a press passes by while the section, at [ratio], clips. */
+    fun clipping(ratio: Double): ClippingPlane? = sectionPlane.takeIf { ratio > 0.0 }
 
     companion object {
         /** GLGizmoBrimEars::m_max_angle and m_detection_radius as the gizmo starts. */
@@ -1201,13 +1464,39 @@ private fun PlateState.wipeTowerCenter(): Vector3? {
 /** load_wipe_tower_preview(): a tower of no height stands 0.1 mm tall. */
 private const val WIPE_TOWER_MIN_HEIGHT = 0.1
 
+/**
+ * PartPlate::calc_imex_ghosts() and update_imex_ghost_colors() of the current
+ * plate: the secondary heads of the mode it prints in, their colours, and the
+ * copies standing on it (obj_to_instance_set); null when it shows none.
+ */
+private fun PlateState.imexGhosts(): ImexGhosts? {
+    val mode = plateSettings.effectiveImexMode(presets?.imexProcessMode.orEmpty())
+    val heads = plate?.geometry?.imexGhostHeads.orEmpty().filter { it.mode == mode }
+    if (heads.isEmpty()) return null
+    val copies = objects.flatMap { plateObject ->
+        plateObject.instances.mapIndexedNotNull { index, instance -> PlateInstanceId(plateObject.mesh, index).takeIf { plateOf(instance) == currentPlate } }
+    }.toSet()
+    if (copies.isEmpty()) return null
+    val pem = presets?.imexPhysicalExtruderMap.orEmpty()
+    val plateMap = plateSettings.imexHeadFilamentMap()
+    val colors = presets?.filamentColors.orEmpty()
+    return ImexGhosts(heads, heads.associate { it.head to imexGhostColor(it.head, pem, plateMap, colors) }, copies)
+}
+
 internal fun PlateState.toPrepareUiState(view: PrepareViewState): PrepareUiState {
+    // The canvas that shows keeps its section view: the assembly view's own, else the one Preview shares.
+    val section = if (view.assemblyView) view.assemblySectionView else view.canvasSection
     val gizmo = view.gizmo
     val rotationStart = view.rotationStart
     val uniformScale = view.uniformScale
     // The copies in the order the 3D view draws and picks them.
     val copies = objects.flatMap { plateObject ->
         plateObject.instances.mapIndexed { index, instance -> SceneCopy(PlateInstanceId(plateObject.mesh, index), plateObject, instance) }
+    }
+    // GLVolumeCollection::check_outside_state(): the copies a collision volume turns Colliding on a
+    // printer with one nozzle, which count as laid over the plate's boundary.
+    val collidingCopies = validation?.exclusionColliding.orEmpty().mapNotNullTo(mutableSetOf()) { copy ->
+        objects.getOrNull(copy.objectIndex)?.let { PlateInstanceId(it.mesh, copy.instanceIndex) }
     }
     val selectedObject = copies.indexOfFirst { it.id == selectedInstance }.takeIf { it >= 0 }
     val selectedIndexes = copies.indices.filterTo(mutableSetOf()) { copies[it].id in selectedInstances }
@@ -1256,7 +1545,7 @@ internal fun PlateState.toPrepareUiState(view: PrepareViewState): PrepareUiState
         plate = plate,
         importing = importing && loadProgress == null,
         // GLGizmoSimplify::init_model(): the decimated mesh is drawn in the volume's place.
-        sceneObjects = view.simplify?.let { mode -> objects.withSimplified(mode, selectedInstance) } ?: objects,
+        sceneObjects = (view.simplify?.let { mode -> objects.withSimplified(mode, selectedInstance) } ?: objects).withTexturePreview(view.painting).withTextureView(view.painting),
         sceneCopies = copies,
         selectedObject = selectedObject,
         selectedObjects = selectedIndexes,
@@ -1294,8 +1583,6 @@ internal fun PlateState.toPrepareUiState(view: PrepareViewState): PrepareUiState
         assemblyView = AssemblyViewMode(
             view.explosionRatio,
             view.assemblyHidden,
-            view.sectionPosition,
-            view.sectionResets,
             view.assemblySection,
             view.assemblyPartSelection,
         )
@@ -1322,12 +1609,16 @@ internal fun PlateState.toPrepareUiState(view: PrepareViewState): PrepareUiState
             LayerRangeHint(range.bottom, range.top, layerRangeEditor, copies.indices.filterTo(mutableSetOf()) { copies[it].id.mesh == owner })
         },
         simplify = view.simplify?.takeIf { mode -> objects.any { it.mesh == mode.volume.mesh } },
-        wireframes = view.simplify?.takeIf { it.wireframe }?.preview?.let { setOf(it.mesh) }.orEmpty(),
+        wireframes = view.simplify?.takeIf { it.wireframe }?.preview?.let { setOf(it.mesh) }.orEmpty() +
+            view.painting?.texture?.subdivision?.mesh?.let { setOf(it) }.orEmpty() +
+            textureWireframe(view.painting),
+        textureAdjust = textureAdjustView(view.painting, copies.getOrNull(selectedObject ?: -1)),
+        textureView = textureViewOf(view.painting),
         overhangNormalZ = overhangNormalZ,
         currentPlateCopies = copies.indices.filterTo(mutableSetOf()) { plateOf(copies[it].instance) == currentPlate },
         printSequence = validation?.sequence.orEmpty(),
         validationError = validation?.error?.let { notice(it, objects) },
-        validationWarning = validation?.warning?.let { notice(it, objects) },
+        validationWarnings = validation?.warnings.orEmpty().map { notice(it, objects) },
         sliceNotices = result?.let { sliced -> sliced.notices.map { sliceNotice(it, sliced.objects, objects) } }.orEmpty(),
         postProcessSkipped = result?.postProcessSkipped == true,
         plateNotices = validation?.notices.orEmpty(),
@@ -1364,6 +1655,31 @@ internal fun PlateState.toPrepareUiState(view: PrepareViewState): PrepareUiState
         lockedPlates = lockedPlates(),
         customizedPlates = partPlates().indices.filterTo(mutableSetOf()) { partPlates()[it].settings.plateSettingsChoice() != PlateSettingsChoice() },
         plateSettings = plateSettings.plateSettingsChoice(),
+        imexModes = presets?.imexModes.orEmpty(),
+        plateImexMode = plateSettings.imexMode(),
+        plateImexModes = partPlates().map { it.settings.effectiveImexMode(presets?.imexProcessMode.orEmpty()) },
+        imexConflict = validation?.imexConflict == true,
+        exclusion = PlateExclusion(
+            heights = validation?.exclusionHeights.orEmpty(),
+            colors = validation?.exclusionColors?.takeIf { it.isNotEmpty() } ?: plate?.geometry?.exclusionColors.orEmpty(),
+            intersections = validation?.exclusionIntersections.orEmpty(),
+        ),
+        imexGhosts = imexGhosts(),
+        // CenterOfMass::render(): not in the assembly view, nor under a tool but the move, rotate,
+        // scale and lay on face ones; the variable layer height is no tool there.
+        centerOfMass = objectMasses.takeIf {
+            it.isNotEmpty() && !view.assemblyView && view.painting == null && view.cut == null && view.simplify == null &&
+                view.text == null && view.svg == null && view.measure == null && view.brimEars == null && view.meshBoolean == null
+        }?.let { masses -> CenterOfMassView(masses, copies.mapNotNull { copy -> plateOf(copy.instance)?.let { copy.id to it } }.toMap()) },
+        xray = view.xray,
+        imexGhostTooltips = imexGhosts()?.heads.orEmpty().associate { ghost ->
+            ghost.head to imexGhostTooltip(
+                ghost.head,
+                presets?.imexPhysicalExtruderMap.orEmpty(),
+                plateSettings.imexHeadFilamentMap(),
+                presets?.filamentColors.orEmpty(),
+            )
+        },
         layerSequencePrompt = layerSequencePrompt,
         // wxGetApp().get_mode(), which the tabs describe their settings in.
         cutSelectable = settingsTabs[PresetKind.PRINT]?.settings?.mode != SettingsMode.SIMPLE,
@@ -1472,6 +1788,16 @@ internal fun PlateState.toPrepareUiState(view: PrepareViewState): PrepareUiState
             val ratio = view.explosionRatio - 1.0
             BoundingSphere(Vector3(moved.x + explosion.x * ratio, moved.y + explosion.y * ratio, moved.z + explosion.z * ratio), sphere.radius)
         },
+        section = section,
+        canvasSection = CanvasSectionView(
+            ratio = section.ratio,
+            normal = section.normal,
+            aims = section.aims,
+            assembly = view.assemblyView,
+            // _get_section_view_plane() over the plate's objects; the assembly view places its own.
+            plane = if (view.assemblyView) null else sectionViewSphere()?.let { (center, radius) -> section.plane(center, radius) },
+            cut = view.canvasSectionCut.takeIf { !view.assemblyView && section.active },
+        ),
         paintSection = view.painting?.let { mode ->
             val copy = selectedObject?.let(copies::get) ?: return@let null
             // ObjectClipper::set_position_by_ratio(): about the copy's offset, or in the
@@ -1485,12 +1811,14 @@ internal fun PlateState.toPrepareUiState(view: PrepareViewState): PrepareUiState
             } else {
                 copy.instance.inspection.placement.translation
             }
-            PaintSectionView(mode.sectionPosition, mode.sectionResets, center, clipperRadius(copy), mode.section.takeIf { mode.sectionPosition > 0.0 })
+            // GLGizmoTextureDisplacement keeps no ObjectClipper: the section view clips it as any volume.
+            if (mode.kind == PaintKind.TEXTURE_DISPLACEMENT) return@let null
+            PaintSectionView(section.ratio, section.normal, center, clipperRadius(copy), mode.section.takeIf { section.active })
         } ?: view.brimEars?.let { mode ->
             // set_position_by_ratio(ratio, false, true): a level plane about the copy's offset.
             val copy = copies.firstOrNull { it.id == mode.copy } ?: return@let null
             val center = copy.instance.inspection.placement.translation
-            PaintSectionView(mode.sectionPosition, 0, center, clipperRadius(copy), mode.section.takeIf { mode.sectionPosition > 0.0 }, level = true)
+            PaintSectionView(section.ratio, section.normal, center, clipperRadius(copy), mode.section.takeIf { section.active }, level = true)
         },
         volumeScale = if (volume != null && selected != null && volumeBox != null) {
             val reference = when (scaleCoordinates) {
@@ -1503,8 +1831,8 @@ internal fun PlateState.toPrepareUiState(view: PrepareViewState): PrepareUiState
             null
         },
         uniformScale = uniformScale,
-        objectClashed = copies.any { it.instance.inspection.fit == BuildVolumeFit.PARTLY_OUTSIDE },
-        clashedObjects = copies.filter { it.instance.printable && it.instance.inspection.fit == BuildVolumeFit.PARTLY_OUTSIDE }
+        objectClashed = copies.any { it.instance.inspection.fit == BuildVolumeFit.PARTLY_OUTSIDE || it.id in collidingCopies },
+        clashedObjects = copies.filter { it.instance.printable && (it.instance.inspection.fit == BuildVolumeFit.PARTLY_OUTSIDE || it.id in collidingCopies) }
             .map(SceneCopy::plateObject).distinct(),
         slicing = slicing,
         slicesCompleted = slicesCompleted,
@@ -1534,6 +1862,170 @@ private fun List<PlateObject>.withSimplified(mode: SimplifyMode, selected: Plate
             plateObject.withPartAt(mode.volume.index - 1, plateObject.parts[mode.volume.index - 1].copy(mesh = preview))
         }
         shown.withPainted(PaintedFacets(), emptyList())
+    }
+}
+
+/**
+ * GLGizmoTextureDisplacement::refresh_wireframe(): with "Wireframe" on, the
+ * edges of the first model part as it is on screen - its displaced preview
+ * in the "Normal" view, else its own mesh.
+ */
+private fun PlateState.textureWireframe(painting: PaintingMode?): Set<ScenePath> {
+    val texture = painting?.texture?.takeIf { it.wireframe } ?: return emptySet()
+    texture.preview?.get(texture.ownerVolume)?.let { return setOf(it) }
+    val owner = objects.firstOrNull { it.mesh == painting.mesh } ?: return emptySet()
+    return if (texture.ownerVolume == 0) {
+        owner.instances.map { it.inspection.mesh }.toSet()
+    } else {
+        owner.parts.getOrNull(texture.ownerVolume - 1)?.mesh?.let(::setOf).orEmpty()
+    }
+}
+
+/**
+ * render_adjust_texture_gizmo()'s handle while "Adjust placement" is on: the
+ * active layer's anchor and placement, on the first model part of the copy
+ * the tool paints (the copy's placement times the part's own).
+ */
+private fun PlateState.textureAdjustView(painting: PaintingMode?, copy: SceneCopy?): TextureAdjustView? {
+    val texture = painting?.texture?.takeIf { it.adjustPlacement } ?: return null
+    val layer = texture.active ?: return null
+    val anchor = layer.anchor ?: return null
+    val owner = objects.firstOrNull { it.mesh == painting.mesh } ?: return null
+    val instance = owner.instances.getOrNull(copy?.takeIf { it.id.mesh == owner.mesh }?.id?.instance ?: 0) ?: return null
+    val placement = instance.inspection.placement
+    val world = if (texture.ownerVolume == 0) {
+        placement
+    } else {
+        val part = owner.parts.getOrNull(texture.ownerVolume - 1) ?: return null
+        multiply(placement, part.placement)
+    }
+    val settings = layer.settings
+    return TextureAdjustView(
+        world = world,
+        plane = anchor.plane,
+        u = anchor.u,
+        v = anchor.v,
+        normal = anchor.normal,
+        handleHalf = texture.handleHalf,
+        tileSize = settings.tileSize,
+        rotation = settings.rotation,
+        offsetU = settings.offsetU,
+        offsetV = settings.offsetV,
+        aspect = layer.aspect,
+    )
+}
+
+/**
+ * GLGizmoTextureDisplacement's drawings on its first model part
+ * (render_painter_gizmo()): the View row's Fast, Checker or Distortion from
+ * the engine's file, with the active layer as its controls show it; the
+ * islands selected in the UV editor, with an island gesture in the pane
+ * moving their texture in the fast view; and the seams of an Unwrap layer
+ * with the start of a seam path, over everything while they are being
+ * marked or "Wireframe" is on.
+ */
+private fun PlateState.textureViewOf(painting: PaintingMode?): TextureView? {
+    val texture = painting?.texture ?: return null
+    val owner = objects.firstOrNull { it.mesh == painting.mesh } ?: return null
+    val keys = if (texture.ownerVolume == 0) {
+        owner.instances.map { it.inspection.mesh.value }.toSet()
+    } else {
+        owner.parts.getOrNull(texture.ownerVolume - 1)?.mesh?.value?.let(::setOf) ?: return null
+    }
+    val settings = texture.active?.settings ?: return null
+    val editor = texture.uvEditor?.takeIf { texture.unwrapLayer }
+    val drag = editor?.drag
+    val pane = editor?.pane
+    val dragged = if (drag != null && pane != null) textureUvMoveSet(pane, drag.island, drag.selection, drag.rotation == 0.0 && drag.scale == 1.0) else emptySet()
+    return TextureView(
+        volumeKeys = keys,
+        view = texture.viewFile.takeIf { texture.shadedView != null },
+        depth = settings.depth,
+        tileSize = settings.tileSize,
+        rotation = settings.rotation,
+        offsetU = settings.offsetU,
+        offsetV = settings.offsetV,
+        invert = settings.invert,
+        midlevel = settings.midlevel,
+        tile = settings.tile,
+        mirroredRepeat = settings.tileMethod == TextureTileMethod.MIRRORED_REPEAT,
+        inObject = texture.uvInObject,
+        seams = texture.uvSeams.takeIf { texture.unwrapLayer },
+        ring = editor?.ring?.takeIf { editor.markSeams && editor.seamPath },
+        seamsOnTop = texture.wireframe || editor?.markSeams == true,
+        islands = editor?.highlight,
+        // The fast view moves the dragged island's relief with it (island_delta); only its own triangles move
+        // while it turns or scales, the selection with it while it moves.
+        draggedIslands = if (texture.shadedView == TextureViewKind.FAST) dragged else emptySet(),
+        islandDelta = if (drag != null && pane != null) textureUvDragDelta(pane, settings, drag) else null,
+    )
+}
+
+/**
+ * render_painter_gizmo()'s show_paint_overlay: the Fast view shows the paint
+ * of its own layer in its relief, Checker and Distortion show no paint on
+ * the part at all.
+ */
+private fun List<PlateObject>.withTextureView(painting: PaintingMode?): List<PlateObject> {
+    val texture = painting?.texture ?: return this
+    val kind = texture.shadedView?.takeIf { texture.viewFile != null } ?: return this
+    return map { plateObject ->
+        if (plateObject.mesh != painting.mesh) return@map plateObject
+        val kept = plateObject.paintedMeshes.filter { mesh ->
+            when (kind) {
+                TextureViewKind.FAST -> mesh.kind != PaintKind.TEXTURE_DISPLACEMENT
+                else -> mesh.volume != texture.ownerVolume
+            }
+        }
+        if (kept.size == plateObject.paintedMeshes.size) plateObject else plateObject.withPainted(plateObject.painted, kept)
+    }
+}
+
+/** [a] after [b], both column-major. */
+private fun multiply(a: Transform3, b: Transform3): Transform3 = Transform3(
+    List(16) { index ->
+        val column = index / 4
+        val row = index % 4
+        (0 until 4).sumOf { k -> a.columns[k * 4 + row] * b.columns[column * 4 + k] }
+    },
+)
+
+/**
+ * GLGizmoTextureDisplacement::render_preview_mesh(): the painted parts of the
+ * object drawn as Bake would leave them, in every copy, without the paint;
+ * with a colouring layer, each triangle in the colour it prints in
+ * (group_preview_by_color()).
+ * render_subdivide_preview(): while the subdivision's preview is shown, the
+ * first model part is drawn subdivided with its wireframe, the paint kept.
+ */
+private fun List<PlateObject>.withTexturePreview(painting: PaintingMode?): List<PlateObject> {
+    painting?.texture?.subdivision?.let { subdivision ->
+        val mesh = subdivision.mesh ?: return this
+        return map { plateObject ->
+            if (plateObject.mesh != painting.mesh) return@map plateObject
+            if (subdivision.volume == 0) {
+                var shown = plateObject
+                plateObject.instances.indices.forEach { copy ->
+                    shown = shown.withInstance(copy, shown.instances[copy].let { it.copy(inspection = it.inspection.copy(mesh = mesh)) })
+                }
+                shown
+            } else {
+                plateObject.withParts(plateObject.parts.mapIndexed { index, part -> if (index + 1 == subdivision.volume) part.copy(mesh = mesh) else part })
+            }
+        }
+    }
+    val preview = painting?.texture?.preview?.takeIf { it.isNotEmpty() } ?: return this
+    return map { plateObject ->
+        if (plateObject.mesh != painting.mesh) return@map plateObject
+        var shown = plateObject
+        preview[0]?.let { own ->
+            plateObject.instances.indices.forEach { copy ->
+                shown = shown.withInstance(copy, shown.instances[copy].let { it.copy(inspection = it.inspection.copy(mesh = own)) })
+            }
+        }
+        val parts = shown.parts.mapIndexed { index, part -> preview[index + 1]?.let { part.copy(mesh = it) } ?: part }
+        val colors = painting.texture?.previewColors.orEmpty().map { run -> PaintedMesh(state = 0, mesh = run.mesh, kind = PaintKind.COLOR, volume = run.volume, color = run.color) }
+        shown.withParts(parts).withPainted(shown.painted, colors)
     }
 }
 

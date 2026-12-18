@@ -9,6 +9,7 @@
 #include <functional>
 #include <sstream>
 
+#include <boost/algorithm/string/predicate.hpp>
 #include <boost/filesystem.hpp>
 #include <boost/log/trivial.hpp>
 #include <boost/nowide/fstream.hpp>
@@ -20,6 +21,7 @@
 #include "libslic3r/I18N.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/PresetCacheFormat.hpp"
 #include "libslic3r/Semver.hpp"
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/format.hpp"
@@ -95,6 +97,8 @@ struct Update {
     std::string change_log;
     bool forced_update{false};
     bool is_directory{false};
+    // Orca: a vendor update may be the cache-only form.
+    bool is_opc{false};
 
     void install() const
     {
@@ -102,6 +106,17 @@ struct Update {
             Slic3r::copy_directory_recursively(source, target);
         } else {
             copy_file_fix(source, target);
+
+            // A vendor must be installed in exactly one form. Remove the
+            // representation that would otherwise be stale or shadow this one.
+            boost::system::error_code ec;
+            if (is_opc) {
+                fs::remove(target.parent_path() / (vendor + ".json"), ec);
+                ec.clear();
+                fs::remove_all(target.parent_path() / vendor, ec);
+            } else {
+                fs::remove(target.parent_path() / (vendor + ".opc"), ec);
+            }
         }
     }
 };
@@ -196,8 +211,10 @@ bool extract_file(const fs::path& source_path, const fs::path& dest_path)
 }
 
 // PresetUpdater::priv::get_config_updates(): OTA profile updates are located
-// in the ota/profiles folder.
-std::vector<Update> get_config_updates()
+// in the ota/profiles folder, each as a vendor profile beside its preset folder
+// or as the vendor's preset cache (<vendor>.opc). Cached updates of vendors the
+// app has not enabled are left alone.
+std::vector<Update> get_config_updates(const Slic3r::AppConfig::VendorMap& enabled_vendors)
 {
     std::vector<Update> updates;
 
@@ -210,35 +227,66 @@ std::vector<Update> get_config_updates()
     for (const fs::directory_entry& dir_entry : fs::directory_iterator(cache_profile_path)) {
         const fs::path& path = dir_entry.path();
         const std::string file_path = path.string();
-        if (!Slic3r::is_json_file(file_path)) {
+        const bool is_opc_file = boost::iequals(path.extension().string(), ".opc");
+        if (!Slic3r::is_json_file(file_path) && !is_opc_file) {
             continue;
         }
-        const fs::path path_in_vendor = vendor_path() / path.filename();
-        std::string vendor_name = path.filename().string();
-        // Remove the .json suffix.
-        vendor_name.erase(vendor_name.size() - 5);
+
+        const std::string vendor_name = path.stem().string();
+        // is_vendor_wanted() of PresetUpdater.cpp
+        if (vendor_name != Slic3r::PresetBundle::ORCA_DEFAULT_BUNDLE && vendor_name != Slic3r::PresetBundle::ORCA_FILAMENT_LIBRARY &&
+            enabled_vendors.find(vendor_name) == enabled_vendors.end()) {
+            BOOST_LOG_TRIVIAL(info) << "[Orca Updater]:ignoring cached update for " << vendor_name << ": the vendor is not enabled";
+            continue;
+        }
         const fs::path print_in_cache = cache_profile_path / vendor_name / PRESET_PRINT_NAME;
         const fs::path filament_in_cache = cache_profile_path / vendor_name / PRESET_FILAMENT_NAME;
         const fs::path machine_in_cache = cache_profile_path / vendor_name / PRESET_PRINTER_NAME;
 
-        if (fs::exists(path_in_vendor) || fs::exists(print_in_cache) || fs::exists(filament_in_cache) || fs::exists(machine_in_cache)) {
-            const Slic3r::Semver vendor_ver = Slic3r::get_version_from_json(path_in_vendor.string());
+        // Orca (PR #130): a JSON cache entry is only meaningful next to a non-empty
+        // <vendor>/ preset directory; a stray or half-downloaded <vendor>.json is
+        // skipped. An .opc cache is a single self-contained file (validated below),
+        // so this check does not apply to it.
+        if (!is_opc_file) {
+            const fs::path vendor_folder_in_cache = cache_profile_path / vendor_name;
+            if (!fs::is_regular_file(path) || !fs::is_directory(vendor_folder_in_cache) || fs::is_empty(vendor_folder_in_cache)) {
+                BOOST_LOG_TRIVIAL(warning) << "[Orca Updater]:ignoring invalid cached update for " << vendor_name << ": expected " << vendor_name
+                                           << ".json and a non-empty " << vendor_name << " directory";
+                continue;
+            }
+        }
 
-            std::map<std::string, std::string> key_values;
-            std::vector<std::string> keys(3);
+        if (Slic3r::is_vendor_installed(vendor_name) || is_opc_file || fs::exists(print_in_cache) || fs::exists(filament_in_cache) ||
+            fs::exists(machine_in_cache)) {
+            // Orca: a vendor installed as a preset cache carries its version there.
+            const Slic3r::Semver vendor_ver = Slic3r::installed_vendor_version(vendor_name);
+
             Slic3r::Semver cache_ver;
-            keys[0] = BBL_JSON_KEY_VERSION;
-            keys[1] = BBL_JSON_KEY_DESCRIPTION;
-            keys[2] = BBL_JSON_KEY_FORCE_UPDATE;
-            Slic3r::get_values_from_json(file_path, keys, key_values);
             bool force_update = false;
-            if (key_values.find(BBL_JSON_KEY_FORCE_UPDATE) != key_values.end()) {
-                force_update = key_values[BBL_JSON_KEY_FORCE_UPDATE] == "1";
-            }
-            if (const auto config_version = Slic3r::Semver::parse(key_values[BBL_JSON_KEY_VERSION])) {
-                cache_ver = *config_version;
+            if (is_opc_file) {
+                cache_ver = Slic3r::VendorCacheFile::usable_version(file_path, vendor_name);
+                if (!cache_ver.valid()) {
+                    BOOST_LOG_TRIVIAL(warning) << "[Orca Updater]:ignoring unreadable vendor cache " << file_path;
+                    continue;
+                }
+            } else {
+                std::map<std::string, std::string> key_values;
+                std::vector<std::string> keys(3);
+                keys[0] = BBL_JSON_KEY_VERSION;
+                keys[1] = BBL_JSON_KEY_DESCRIPTION;
+                keys[2] = BBL_JSON_KEY_FORCE_UPDATE;
+                Slic3r::get_values_from_json(file_path, keys, key_values);
+                if (key_values.find(BBL_JSON_KEY_FORCE_UPDATE) != key_values.end()) {
+                    force_update = key_values[BBL_JSON_KEY_FORCE_UPDATE] == "1";
+                }
+                if (const auto config_version = Slic3r::Semver::parse(key_values[BBL_JSON_KEY_VERSION])) {
+                    cache_ver = *config_version;
+                }
             }
 
+            // The desktop app keeps the changelog it downloaded with the bundle
+            // in memory (PR #130); the app keeps it beside the cached bundle,
+            // where a later start still finds it.
             std::string changelog;
             const std::string changelog_file = (cache_profile_path / (vendor_name + ".changelog")).string();
             boost::nowide::ifstream ifs(changelog_file);
@@ -252,23 +300,38 @@ std::vector<Update> get_config_updates()
             if (vendor_ver < cache_ver) {
                 BOOST_LOG_TRIVIAL(info) << "[Orca Updater]:need to update settings from " << vendor_ver.to_string() << " to newer version "
                                         << cache_ver.to_string() << ", app version " << SLIC3R_VERSION;
-                // Orca: update vendor.json
-                Update json;
-                json.source = path;
-                json.target = path_in_vendor;
-                json.version = cache_ver;
-                json.vendor = vendor_name;
-                json.change_log = changelog;
-                json.forced_update = force_update;
-                updates.push_back(std::move(json));
-                // Orca: update vendor folder
-                Update folder;
-                folder.source = cache_profile_path / vendor_name;
-                folder.target = vendor_path() / vendor_name;
-                folder.vendor = vendor_name;
-                folder.forced_update = force_update;
-                folder.is_directory = true;
-                updates.push_back(std::move(folder));
+                if (is_opc_file) {
+                    // A cache contains the vendor profile and all presets.
+                    // Install it directly; Update::install removes any
+                    // superseded JSON representation.
+                    Update cache;
+                    cache.source = path;
+                    cache.target = vendor_path() / (vendor_name + ".opc");
+                    cache.version = cache_ver;
+                    cache.vendor = vendor_name;
+                    cache.change_log = changelog;
+                    cache.forced_update = force_update;
+                    cache.is_opc = true;
+                    updates.push_back(std::move(cache));
+                } else {
+                    // JSON profile and its preset directory are installed
+                    // separately, as before.
+                    Update json;
+                    json.source = path;
+                    json.target = vendor_path() / (vendor_name + ".json");
+                    json.version = cache_ver;
+                    json.vendor = vendor_name;
+                    json.change_log = changelog;
+                    json.forced_update = force_update;
+                    updates.push_back(std::move(json));
+                    Update folder;
+                    folder.source = cache_profile_path / vendor_name;
+                    folder.target = vendor_path() / vendor_name;
+                    folder.vendor = vendor_name;
+                    folder.forced_update = force_update;
+                    folder.is_directory = true;
+                    updates.push_back(std::move(folder));
+                }
             } else {
                 BOOST_LOG_TRIVIAL(info) << "[Orca Updater]:cached settings for " << vendor_name
                                         << " are not newer than installed version, installed " << vendor_ver.to_string() << ", cached "
@@ -392,11 +455,11 @@ std::vector<ProfileUpdate> profile_updates()
 {
     std::vector<ProfileUpdate> result;
     const std::lock_guard<std::mutex> engine_lock(engine().mutex);
-    if (engine().bundle == nullptr) {
+    if (engine().bundle == nullptr || engine().config == nullptr) {
         return result;
     }
     try {
-        for (const Update& update : get_config_updates()) {
+        for (const Update& update : get_config_updates(engine().config->vendors())) {
             // MsgUpdateConfig lists the json files, not the folders.
             if (update.is_directory) {
                 continue;
@@ -416,11 +479,11 @@ std::vector<ProfileUpdate> profile_updates()
 bool perform_profile_updates()
 {
     const std::lock_guard<std::mutex> engine_lock(engine().mutex);
-    if (engine().bundle == nullptr) {
+    if (engine().bundle == nullptr || engine().config == nullptr) {
         return false;
     }
     try {
-        const std::vector<Update> updates = get_config_updates();
+        const std::vector<Update> updates = get_config_updates(engine().config->vendors());
         BOOST_LOG_TRIVIAL(info) << Slic3r::format("[Orca Updater]:Performing %1% updates", updates.size());
         for (const Update& update : updates) {
             BOOST_LOG_TRIVIAL(info) << "\tUpdate(" << update.source.string() << " -> " << update.target.string() << ')';

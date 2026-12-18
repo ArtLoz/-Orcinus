@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <deque>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <set>
 #include <stdexcept>
@@ -240,12 +241,16 @@ std::vector<PresetChange> preset_changes(const PresetKind kind)
 
 namespace {
 
-// The dialog of the desktop app moves every change it lists
-// (UnsavedChangesDialog::get_selected_options()).
-std::vector<std::string> selected_options(detail::Tab& tab)
+// UnsavedChangesDialog::get_selected_options(): the changes it lists whose
+// box is ticked, all but unselected. A row without a box, the extruder count,
+// is always selected.
+std::vector<std::string> selected_options(detail::Tab& tab, const std::vector<std::string>& unselected = {})
 {
     std::vector<std::string> options;
     for (const PresetChange& change : tab.describe_changes()) {
+        if (change.id != "extruders_count" && std::find(unselected.begin(), unselected.end(), change.id) != unselected.end()) {
+            continue;
+        }
         options.push_back(change.id);
     }
     return options;
@@ -278,14 +283,14 @@ bool remove_variant_options(detail::Tab& tab, std::vector<std::string>& selected
 
 namespace detail {
 
-void cache_preset_changes(const PresetKind kind, const bool no_transfer_variant)
+void cache_preset_changes(const PresetKind kind, const bool no_transfer_variant, const std::vector<std::string>& unselected)
 {
     Slic3r::PresetBundle& bundle = *engine().bundle;
     const DialogAnswers no_answers;
     detail::SettingsDialogs dialogs(no_answers);
     const std::unique_ptr<detail::Tab> tab = make_tab(kind, bundle, *engine().config, dialogs);
     tab->build();
-    std::vector<std::string> options = selected_options(*tab);
+    std::vector<std::string> options = selected_options(*tab, unselected);
     if (no_transfer_variant) {
         remove_variant_options(*tab, options);
     }
@@ -301,15 +306,50 @@ void cache_preset_changes(const PresetKind kind, const bool no_transfer_variant)
     tab->cache_config_diff(options);
 }
 
-bool transfer_drops_variants(const PresetKind kind)
+void keep_preset_changes(const PresetKind kind, const std::vector<std::string>& unselected)
 {
     Slic3r::PresetBundle& bundle = *engine().bundle;
     const DialogAnswers no_answers;
     detail::SettingsDialogs dialogs(no_answers);
     const std::unique_ptr<detail::Tab> tab = make_tab(kind, bundle, *engine().config, dialogs);
     tab->build();
-    std::vector<std::string> options = selected_options(*tab);
-    return remove_variant_options(*tab, options);
+    // GUI_App::check_and_keep_current_preset_changes()
+    std::vector<std::string> selected_options = ::orcinus::orca::selected_options(*tab, unselected);
+    if (kind == PresetKind::printer) {
+        auto it = std::find(selected_options.begin(), selected_options.end(), "extruders_count");
+        if (it != selected_options.end()) {
+            // erase "extruders_count" option from the list
+            selected_options.erase(it);
+            // cache the extruders count
+            static_cast<detail::TabPrinter*>(tab.get())->cache_extruder_cnt();
+        }
+    }
+    std::vector<std::string> selected_options2;
+    std::transform(selected_options.begin(), selected_options.end(), std::back_inserter(selected_options2), [](auto& o) {
+        auto i = o.find('#');
+        return i != std::string::npos ? o.substr(0, i) : o;
+    });
+    tab->cache_config_diff(selected_options2);
+}
+
+std::vector<std::string> transfer_dropped(const PresetKind kind)
+{
+    Slic3r::PresetBundle& bundle = *engine().bundle;
+    const DialogAnswers no_answers;
+    detail::SettingsDialogs dialogs(no_answers);
+    const std::unique_ptr<detail::Tab> tab = make_tab(kind, bundle, *engine().config, dialogs);
+    tab->build();
+    const std::vector<std::string> listed = selected_options(*tab);
+    std::vector<std::string> options = listed;
+    std::vector<std::string> dropped;
+    if (remove_variant_options(*tab, options)) {
+        for (const std::string& option : listed) {
+            if (std::find(options.begin(), options.end(), option) == options.end()) {
+                dropped.push_back(option);
+            }
+        }
+    }
+    return dropped;
 }
 
 void apply_tab_cache(const PresetKind kind)
@@ -359,6 +399,21 @@ void reload_tab(const PresetKind kind)
     // load_current_preset() runs whole, as for a preset the tab has not loaded.
     tab_state(kind).loaded_preset.clear();
     reload_tab_after_selection(kind);
+}
+
+void run_on_tab(const PresetKind kind, const std::function<void(Tab&)>& action)
+{
+    Slic3r::PresetBundle& bundle = *engine().bundle;
+    const DialogAnswers no_answers;
+    detail::SettingsDialogs dialogs(no_answers);
+    const std::unique_ptr<detail::Tab> tab = make_tab(kind, bundle, *engine().config, dialogs);
+    try {
+        tab->build();
+        tab->load_selection();
+        action(*tab);
+    } catch (const detail::QuestionPending&) {
+        // Nothing the sidebar does on a tab asks the user anything.
+    }
 }
 
 void update_extruder_variants_of_tabs(const Slic3r::Preset::Type except, const int extruder_idx)
@@ -735,6 +790,23 @@ PresetSettings set_ramming_parameters(const PresetKind kind, const std::string& 
     return with_tab(kind, page, answers, {}, [&parameters](detail::Tab& tab) {
         tab.load_key_value("filament_ramming_parameters", parameters);
         tab.update_changed_ui();
+    });
+}
+
+PresetSettings set_imex_modes(const PresetKind kind, const std::string& page, const std::vector<std::string>& names, const std::vector<std::string>& tools,
+                              const std::vector<std::string>& gcodes, const DialogAnswers& answers)
+{
+    return with_tab(kind, page, answers, {}, [&](detail::Tab& tab) {
+        if (kind != PresetKind::printer) {
+            throw std::runtime_error("The IDEX/IQEX modes are set on the printer tab");
+        }
+        // TabPrinter::build_fff()'s m_imex_modes_ctrl->on_change.
+        Slic3r::DynamicPrintConfig* config = tab.get_config();
+        config->set_key_value("imex_mode_names", new Slic3r::ConfigOptionStrings(names));
+        config->set_key_value("imex_mode_active_tools", new Slic3r::ConfigOptionStrings(tools));
+        config->set_key_value("imex_mode_gcodes", new Slic3r::ConfigOptionStrings(gcodes));
+        tab.update_dirty();
+        tab.on_value_change("imex_mode_names", std::string(""));
     });
 }
 
@@ -1303,6 +1375,11 @@ SearchCatalog search_catalog()
                             // as OptionsSearcher takes the option's own label.
                             found.label = {UiText{{}, option.label.empty() ? line.label : option.label, {}, 0, {}, false}};
                             found.mode = static_cast<SettingsMode>(definition->mode);
+                            // SettingsIndex's Option::tooltip and wiki_path, for the Speed Dial.
+                            if (!definition->tooltip.empty()) {
+                                found.tooltip = {UiText{{}, definition->tooltip, {}, 0, {}, false}};
+                            }
+                            found.label_path = line.label_path;
                         }
                     }
                 }
@@ -1575,7 +1652,11 @@ GcodePlaceholders describe_gcode_placeholders(const PresetKind kind, const std::
             const std::unique_ptr<detail::Tab> tab = make_tab(kind, bundle, *engine().config, dialogs);
             tab->build();
             tab->load_selection();
-            result.value = tab->get_custom_gcode(key);
+            // IMEXModesCtrl's edit button opens the dialog on "imex_mode_gcode", a placeholder
+            // of no setting, with the G-code of its row, which the app gives the dialog.
+            if (tab->get_config()->has(key)) {
+                result.value = tab->get_custom_gcode(key);
+            }
         }
         ParamsList params;
         init_params_list(params, key, bundle, *engine().config);
@@ -2028,7 +2109,8 @@ void suppress_filament_temperature_warning(const std::string& preset)
     }
 }
 
-PresetSettings save_preset(const PresetKind kind, const std::string& name, const bool detach, const bool save_to_project)
+PresetSettings save_preset(const PresetKind kind, const std::string& name, const bool detach, const bool save_to_project,
+                           const std::vector<std::string>& unselected)
 {
     {
         const std::lock_guard<std::mutex> engine_lock(engine().mutex);
@@ -2047,6 +2129,19 @@ PresetSettings save_preset(const PresetKind kind, const std::string& name, const
             }
             if (validation.check == PresetNameCheck::warning) {
                 m_presets->delete_preset(name);
+            }
+
+            // Tab::may_discard_current_dirty_preset() and PresetBundle::save_changes_for_preset() after the Save of
+            // UnsavedChangesDialog: revert unselected options to the old values. A row without a box, the extruder
+            // count, is always selected.
+            std::vector<std::string> unselected_options;
+            for (const std::string& option : unselected) {
+                if (option != "extruders_count") {
+                    unselected_options.push_back(option);
+                }
+            }
+            if (!unselected_options.empty()) {
+                m_presets->get_edited_preset().config.apply_only(m_presets->get_selected_preset().config, unselected_options);
             }
 
             // Tab::save_preset()
@@ -2297,6 +2392,46 @@ PresetSettings set_settings_variant(const PresetKind kind, const std::string& pa
         tab_state(kind).variant = std::max(variant, 0);
     }
     return describe_settings(kind, page, answers, model);
+}
+
+ExtruderSync extruder_sync(const PresetKind kind, const std::string& page)
+{
+    const std::lock_guard<std::mutex> engine_lock(engine().mutex);
+    ExtruderSync result;
+    if (engine().bundle == nullptr) {
+        result.message = "OrcaSlicer profiles are not loaded";
+        return result;
+    }
+    Slic3r::PresetBundle& bundle = *engine().bundle;
+    try {
+        follow_config(engine());
+        const BundleSnapshot snapshot(bundle);
+        const DialogAnswers no_answers;
+        detail::SettingsDialogs dialogs(no_answers);
+        try {
+            const std::unique_ptr<detail::Tab> tab = make_tab(kind, bundle, *engine().config, dialogs);
+            tab->build();
+            tab->load_selection();
+            tab->activate_page(page);
+            // m_extruder_sync's wxEVT_BUTTON: Tab::sync_excluder(), as far as its dialog.
+            return tab->describe_extruder_sync();
+        } catch (const detail::QuestionPending&) {
+            // Loading the tab asked something: the tab is described with the
+            // answer first, and offers nothing to copy meanwhile.
+            snapshot.restore(bundle);
+            result.status = SceneStatus::success;
+            return result;
+        }
+    } catch (const std::exception& error) {
+        result.status = SceneStatus::profile_not_found;
+        result.message = error.what();
+        return result;
+    }
+}
+
+PresetSettings sync_extruders(const PresetKind kind, const std::string& page, const std::vector<ExtruderCopy>& copies, const DialogAnswers& answers)
+{
+    return with_tab(kind, page, answers, {}, [&copies](detail::Tab& tab) { tab.sync_excluder(copies); });
 }
 
 }  // namespace orcinus::orca

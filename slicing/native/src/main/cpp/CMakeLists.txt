@@ -6,20 +6,28 @@ add_library(orca_engine_adapter STATIC
     android_log_sink.cpp
     app_preferences.cpp
     calibration.cpp
+    center_of_mass.cpp
     color_space.cpp
     config_manipulation.cpp
     create_presets.cpp
     create_printer.cpp
+    color_decompose.cpp
     cut.cpp
     emboss.cpp
     measure.cpp
+    mixed_filaments.cpp
+    belt.cpp
     brim_ears.cpp
     layer_editing.cpp
     engine_context.cpp
+    exclusion_volumes.cpp
+    filament_color_codes.cpp
     flush_volumes.cpp
     gcode_files.cpp
+    imex.cpp
     nanosvg.cpp
-    obj_colors.cpp
+    texture_displacement.cpp
+    texture_import.cpp
     orca_engine_adapter.cpp
     painting.cpp
     preset_bundles.cpp
@@ -41,6 +49,8 @@ add_library(orca_engine_adapter STATIC
     translations.cpp
     troubleshoot.cpp
     wipe_tower.cpp
+    # adjust_color_for_rendering() of 3DScene.cpp, which LibVGCodeWrapper.cpp uses.
+    render_colors.cpp
     # libvgcode::convert() from GCodeProcessorResult, as the desktop preview loads G-code.
     "${LIBDIR}/slic3r/GUI/LibVGCode/LibVGCodeWrapper.cpp"
     # fold_utf8_to_ascii(), which the desktop app names exported and uploaded G-code with.

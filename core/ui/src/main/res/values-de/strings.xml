@@ -81,4 +81,7 @@
     <string name="plate_locked">Druckplatte gesperrt</string>
     <string name="post_process_skipped">Die Nachbearbeitungsskripte des Prozesses wurden nicht ausgeführt: Android kann sie nicht ausführen.</string>
     <string name="notification_minimize">Minimieren</string>
+    <string name="obj_folder_title">Material- und Texturdateien</string>
+    <string name="obj_folder_message">%1$s verweist auf Dateien, die daneben liegen: %2$s. Android hat der App nur die gewählte Datei freigegeben. Wählen Sie den Ordner, in dem sie liegt, um auch diese zu laden.</string>
+    <string name="obj_folder_choose">Ordner wählen</string>
 </resources>

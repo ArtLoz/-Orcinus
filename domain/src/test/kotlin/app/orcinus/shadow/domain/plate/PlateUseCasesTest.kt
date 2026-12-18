@@ -37,6 +37,8 @@ import app.orcinus.shadow.core.model.CutPlaneOutcome
 import app.orcinus.shadow.core.model.DialogIcon
 import app.orcinus.shadow.core.model.EngineAvailability
 import app.orcinus.shadow.core.model.EnginePlate
+import app.orcinus.shadow.core.model.DirtyPreset
+import app.orcinus.shadow.core.model.DirtyPresetsOutcome
 import app.orcinus.shadow.core.model.EngineState
 import app.orcinus.shadow.core.model.EngineStatus
 import app.orcinus.shadow.core.model.EngineVersion
@@ -82,7 +84,8 @@ import app.orcinus.shadow.core.model.ModelSettings
 import app.orcinus.shadow.core.model.ModelSettingsOutcome
 import app.orcinus.shadow.core.model.ModelSettingsRequest
 import app.orcinus.shadow.core.model.ModelSource
-import app.orcinus.shadow.core.model.ObjColorChoice
+import app.orcinus.shadow.core.model.PresetChangeAnswer
+import app.orcinus.shadow.core.model.TextureImportChoice
 import app.orcinus.shadow.core.model.ObjectCut
 import app.orcinus.shadow.core.model.ObjectEdit
 import app.orcinus.shadow.core.model.ObjectPart
@@ -121,7 +124,9 @@ import app.orcinus.shadow.core.model.PlateSliceResult
 import app.orcinus.shadow.core.model.PlateSlicing
 import app.orcinus.shadow.core.model.PlateState
 import app.orcinus.shadow.core.model.Point2
+import app.orcinus.shadow.core.model.PresetChange
 import app.orcinus.shadow.core.model.PresetChangeAction
+import app.orcinus.shadow.core.model.PresetChangesAnswer
 import app.orcinus.shadow.core.model.PresetChoice
 import app.orcinus.shadow.core.model.PresetComparisonOutcome
 import app.orcinus.shadow.core.model.PresetCreationOutcome
@@ -1343,6 +1348,64 @@ class PlateUseCasesTest {
         }
         assertEquals("no", preferences[AppConfigKeys.SAVE_PROJECT_CHOISE])
         assertTrue(asking.state.value.objects.isEmpty())
+    }
+
+    @Test
+    fun `a new project keeps only the ticked preset changes, and a project that loads saves the presets without the unticked ones`() {
+        val changed = readyState(CUBE).let { it.copy(history = PlateHistory(undo = listOf(it.snapshot()))) }
+        fun change(id: String) = PresetChange(id, listOf(OrcaText("Quality")), listOf(OrcaText("Layer height")), listOf(OrcaText(id)), emptyList(), emptyList())
+        val dirty = DirtyPreset(PresetKind.PRINT, "My process", canOverwrite = true, saveName = "", saveNameCopySuffix = false, listOf(change("layer_height"), change("wall_loops")))
+        val unticked = mapOf(PresetKind.PRINT to listOf("wall_loops"))
+        var keptChanges: Map<PresetKind, List<String>>? = null
+        val saved = mutableListOf<Pair<String, List<String>>>()
+        val presetManager = object : PresetManager by FakePresetManager() {
+            override suspend fun dirtyPresets() = DirtyPresetsOutcome.Success(listOf(dirty))
+
+            override suspend fun resetProjectPresets(kept: Map<PresetKind, List<String>>?): PresetsOutcome {
+                keptChanges = kept
+                return PresetsOutcome.Success(PRESETS)
+            }
+        }
+        val editor = object : PresetSettingsEditor by NoSettingsEditor {
+            override suspend fun savePreset(kind: PresetKind, name: String, detach: Boolean, saveToProject: Boolean, unticked: List<String>): PresetSettingsOutcome {
+                saved += name to unticked
+                return PresetSettingsOutcome.Failure("not used")
+            }
+        }
+        fun lifecycle(repository: FakeRepository) = ProjectLifecycleUseCase(
+            repository,
+            SaveProjectUseCase(FakeInspector(), { _, _, _, _, _, _, _ -> emptyList() }, FakeSceneFiles(), FakeDocuments(), repository, scope) { _, _ -> null },
+            presetManager,
+            editor,
+            PresetsApplier { _, _ -> },
+            scope,
+            preferences(AppConfigKeys.SAVE_PROJECT_CHOISE to "no"),
+        )
+
+        // check_and_keep_current_preset_changes(): Transfer keeps the ticked changes for the new project.
+        val creating = FakeRepository(changed)
+        lifecycle(creating).run {
+            newProject()
+            val prompt = creating.state.value.projectPrompt as ProjectPrompt.PresetChanges
+            assertEquals(OrcaText("Creating a new project"), prompt.caption)
+            assertTrue(prompt.transfer)
+            answerPresetChanges(PresetChangesAnswer.Transfer(unticked))
+        }
+        assertEquals(unticked, keptChanges)
+        assertTrue(creating.state.value.objects.isEmpty())
+
+        // check_and_save_current_preset_changes(): Save reverts the unticked changes, then saves.
+        val loading = FakeRepository(changed)
+        var confirmed: Boolean? = null
+        lifecycle(loading).run {
+            scope.launch { confirmed = confirm(newProject = false) }
+            val prompt = loading.state.value.projectPrompt as ProjectPrompt.PresetChanges
+            assertEquals(OrcaText("Load project"), prompt.caption)
+            assertFalse(prompt.transfer)
+            answerPresetChanges(PresetChangesAnswer.Save(emptyMap(), unticked))
+        }
+        assertEquals(true, confirmed)
+        assertEquals(listOf("My process" to listOf("wall_loops")), saved)
     }
 
     @Test
@@ -2649,6 +2712,20 @@ class PlateUseCasesTest {
     }
 
     @Test
+    fun `a primitive and a part take the size chosen for them, which the part keeps`() {
+        val repository = FakeRepository(readyState(CUBE))
+        val inspector = FakeInspector()
+        inspector.addedPart = ModelInspectionOutcome.Success(INSPECTION)
+
+        AddPrimitiveUseCase(inspector, FakeSceneFiles(), repository, scope)("Cube", "Cube", listOf(10.0, 20.0, 30.0))
+        AddObjectPartUseCase(inspector, FakeSceneFiles(), repository, scope)(INSPECTION.mesh, "Torus", VolumeType.MODIFIER, size = listOf(15.0, 5.0))
+
+        assertEquals(listOf(listOf(10.0, 20.0, 30.0)), inspector.primitiveSizes)
+        assertEquals(listOf(listOf(15.0, 5.0)), inspector.partSizes)
+        assertEquals(listOf(15.0, 5.0), repository.state.value.objects.first().parts.single().shapeSize)
+    }
+
+    @Test
     fun `the calibration cube is loaded by the engine`() {
         val repository = FakeRepository(readyState())
         val inspector = FakeInspector()
@@ -2784,9 +2861,9 @@ class PlateUseCasesTest {
     @Test
     fun `the questions of a preset choice are answered in turn, and Cancel goes on for a dependent preset the new one keeps`() {
         val repository = FakeRepository(readyState(CUBE))
-        val asked = mutableListOf<List<PresetChangeAction>>()
+        val asked = mutableListOf<List<PresetChangeAnswer>>()
         val presets = object : PresetManager by FakePresetManager() {
-            override suspend fun selectPreset(choice: PresetChoice, answers: List<PresetChangeAction>): PresetsOutcome {
+            override suspend fun selectPreset(choice: PresetChoice, answers: List<PresetChangeAnswer>): PresetsOutcome {
                 asked += answers
                 // Tab::select_preset(): the process left behind, then the filament that depends on it.
                 return when (answers.size) {
@@ -2803,16 +2880,18 @@ class PlateUseCasesTest {
 
         select(PresetChoice.Process(ProfileId("other process")))
         assertEquals(PresetKind.PRINT, repository.state.value.presetChange?.kind)
-        select.resolve(PresetChangeAction.TRANSFER)
+        // UnsavedChangesDialog's Transfer with a change left unticked: only the ticked ones move.
+        select.resolve(PresetChangeAction.TRANSFER, listOf("initial_layer_print_height"))
+        val transfer = PresetChangeAnswer(PresetChangeAction.TRANSFER, listOf("initial_layer_print_height"))
         val dependent = repository.state.value.presetChange
         assertEquals(PresetKind.FILAMENT, dependent?.kind)
-        assertEquals(listOf(PresetChangeAction.TRANSFER), dependent?.answers)
+        assertEquals(listOf(transfer), dependent?.answers)
         assertEquals("filament", dependent?.presetName)
         select.cancelPresetChange()
 
         assertNull(repository.state.value.presetChange)
         assertEquals(
-            listOf(emptyList(), listOf(PresetChangeAction.TRANSFER), listOf(PresetChangeAction.TRANSFER, PresetChangeAction.CANCEL)),
+            listOf(emptyList(), listOf(transfer), listOf(transfer, PresetChangeAnswer(PresetChangeAction.CANCEL))),
             asked,
         )
     }
@@ -2820,9 +2899,9 @@ class PlateUseCasesTest {
     @Test
     fun `Cancel of the preset that is left behind selects nothing`() {
         val repository = FakeRepository(readyState(CUBE))
-        val asked = mutableListOf<List<PresetChangeAction>>()
+        val asked = mutableListOf<List<PresetChangeAnswer>>()
         val presets = object : PresetManager by FakePresetManager() {
-            override suspend fun selectPreset(choice: PresetChoice, answers: List<PresetChangeAction>): PresetsOutcome {
+            override suspend fun selectPreset(choice: PresetChoice, answers: List<PresetChangeAnswer>): PresetsOutcome {
                 asked += answers
                 return PresetsOutcome.UnsavedChanges(PRESETS, PresetKind.PRINT, emptyList(), canTransfer = true, saveName = "process", saveNameCopySuffix = false)
             }
@@ -2833,7 +2912,7 @@ class PlateUseCasesTest {
         select.cancelPresetChange()
 
         assertNull(repository.state.value.presetChange)
-        assertEquals(listOf(emptyList<PresetChangeAction>()), asked)
+        assertEquals(listOf(emptyList<PresetChangeAnswer>()), asked)
     }
 
     @Test
@@ -4242,6 +4321,37 @@ class PlateUseCasesTest {
     }
 
     @Test
+    fun `Precise Seam keeps the subtype of its modifiers, and the volumes that join it sort in after them`() {
+        val modifier = PART.copy(mesh = ScenePath("/scene/objects/modifier.mesh"), type = VolumeType.MODIFIER)
+        val left = PART.copy(mesh = ScenePath("/scene/objects/left.mesh"), type = VolumeType.PRECISE_SEAM_LEFT)
+        val enforced = PART.copy(mesh = ScenePath("/scene/objects/enforced.mesh"), type = VolumeType.PRECISE_SEAM_ENFORCED)
+        val cube = CUBE.copy(parts = listOf(PART, modifier, left, enforced))
+        val inspector = FakeInspector()
+        val change = ChangeVolumeTypeUseCase(inspector, FakeSceneFiles(), FakeRepository(readyState(cube)), scope)
+
+        // "Change type" > "Precise Seam" of Precise Seam modifiers alone changes nothing.
+        change.all(listOf(ObjectPartId(cube.mesh, 3), ObjectPartId(cube.mesh, 4)), VolumeType.PRECISE_SEAM_CENTER)
+        assertTrue(inspector.typeChanges.isEmpty())
+
+        // The part and the modifier become Seam Centers, each moved to the end
+        // of the strong group in turn; the Seam Left keeps its subtype.
+        change.all((1..3).map { ObjectPartId(cube.mesh, it) }, VolumeType.PRECISE_SEAM_CENTER)
+        assertEquals(listOf(Triple(0, 1, VolumeType.PRECISE_SEAM_CENTER), Triple(0, 1, VolumeType.PRECISE_SEAM_CENTER)), inspector.typeChanges)
+
+        // "Precise Seam Type" sets the subtype as picked: the Seam Left becomes a
+        // Seam Center; the weak Seam Enforced moves to the end of the strong group.
+        val subtypes = FakeInspector()
+        ChangeVolumeTypeUseCase(subtypes, FakeSceneFiles(), FakeRepository(readyState(cube)), scope)
+            .all(listOf(ObjectPartId(cube.mesh, 3), ObjectPartId(cube.mesh, 4)), VolumeType.PRECISE_SEAM_CENTER, preserveSubtype = false)
+        assertEquals(listOf(Triple(0, 3, VolumeType.PRECISE_SEAM_CENTER), Triple(0, 4, VolumeType.PRECISE_SEAM_CENTER)), subtypes.typeChanges)
+
+        // can_drop(): a Precise Seam modifier moves within its strong or weak group alone.
+        assertTrue(cube.copy(parts = listOf(PART, left, left.copy(type = VolumeType.PRECISE_SEAM_RIGHT))).canMoveVolume(3, 2))
+        assertFalse(cube.canMoveVolume(4, 3))
+        assertFalse(cube.canMoveVolume(3, 2))
+    }
+
+    @Test
     fun `a volume changes type as one step of Undo, and the list selects it where the sorting put it`() {
         val part = ObjectPart("Cube", VolumeType.PART, ScenePath("/scene/objects/part.mesh"), INSPECTION.placement)
         val parted = CUBE.withParts(listOf(part))
@@ -4290,7 +4400,7 @@ class PlateUseCasesTest {
         val notice = state.plateNotices.single()
         assertEquals("replaced_volumes", notice.id)
         assertEquals(
-            listOf("Replaced with 3D files from directory:\n", "%s", "✖ Skipped %1%: file does not exist.\n", "✔ Replaced %1%.\n"),
+            listOf("Replaced with 3D files from directory:\n", "%s", "✖ Skipped %s: file does not exist.\n", "✔ Replaced %s.\n"),
             notice.text.map { it.msgid },
         )
         assertEquals(listOf("body"), notice.text[2].args)
@@ -4591,7 +4701,7 @@ class PlateUseCasesTest {
             chosen: Boolean,
             stepMeshes: Map<Int, StepMeshOptions>,
             askMulti: Boolean,
-            objColors: Map<Int, ObjColorChoice>,
+            textures: Map<Int, TextureImportChoice>,
             progress: (percent: Int, file: String) -> Unit,
         ): ModelLoadOutcome {
             loads += Load(sources.first(), prefix, answers, load, chosen, sources, askMulti)
@@ -4697,6 +4807,7 @@ class PlateUseCasesTest {
         }
 
         val primitives = mutableListOf<Pair<String, String>>()
+        val primitiveSizes = mutableListOf<List<Double>>()
 
         override suspend fun addPrimitive(
             plate: List<PlacedModel>,
@@ -4704,8 +4815,10 @@ class PlateUseCasesTest {
             name: String,
             profiles: SlicingProfileSelection,
             prefix: ScenePath,
+            size: List<Double>,
         ): ModelLoadOutcome {
             primitives += shape to name
+            primitiveSizes += size
             return ModelLoadOutcome.Success(listOf(LOADED.copy(name = name)), emptyList())
         }
 
@@ -4869,7 +4982,6 @@ class PlateUseCasesTest {
             source: ModelPath,
             profiles: SlicingProfileSelection,
             prefix: ScenePath,
-            objColor: ObjColorChoice?,
         ): ModelLoadOutcome {
             reloads += Reload(index, volumes, source)
             return reload
@@ -4959,13 +5071,21 @@ class PlateUseCasesTest {
             return PlateInspectionOutcome.Success(place(plate))
         }
 
+        /** What adding a part answers, and the sizes the parts were asked for. */
+        var addedPart: ModelInspectionOutcome = ModelInspectionOutcome.Failure("not used")
+        val partSizes = mutableListOf<List<Double>>()
+
         override suspend fun addPart(
             plateObject: PlacedModel,
             shape: String,
             type: VolumeType,
             profiles: SlicingProfileSelection,
             mesh: ScenePath,
-        ) = ModelInspectionOutcome.Failure("not used")
+            size: List<Double>,
+        ): ModelInspectionOutcome {
+            partSizes += size
+            return addedPart
+        }
 
         override suspend fun flatteningPlanes(
             plateObject: PlacedModel,
@@ -5235,7 +5355,7 @@ class PlateUseCasesTest {
 
         override suspend fun checkPresetName(kind: PresetKind, name: String) = PresetNameOutcome.Failure("not used")
 
-        override suspend fun savePreset(kind: PresetKind, name: String, detach: Boolean, saveToProject: Boolean) =
+        override suspend fun savePreset(kind: PresetKind, name: String, detach: Boolean, saveToProject: Boolean, unticked: List<String>) =
             PresetSettingsOutcome.Failure("not used")
 
         override suspend fun deletePreset(kind: PresetKind, answers: Map<String, Boolean>) = PresetSettingsOutcome.Failure("not used")
@@ -5276,7 +5396,7 @@ class PlateUseCasesTest {
         override suspend fun createPrinter(request: CreatePrinterRequest, answers: Map<String, Boolean>) =
             PresetCreationOutcome.Failure("not used")
 
-        override suspend fun addFilament(color: String?): PresetsOutcome {
+        override suspend fun addFilament(color: String?, preset: String?): PresetsOutcome {
             filamentCalls += "add"
             return presets
         }
@@ -5291,12 +5411,12 @@ class PlateUseCasesTest {
             return presets
         }
 
-        override suspend fun setFilamentColor(index: Int, color: String): PresetsOutcome {
-            filamentCalls += "color:$index:$color"
+        override suspend fun setFilamentColor(index: Int, colors: List<String>, gradient: Boolean): PresetsOutcome {
+            filamentCalls += "color:$index:${colors.joinToString(" ")}:$gradient"
             return presets
         }
 
-        override suspend fun selectPreset(choice: PresetChoice, answers: List<PresetChangeAction>): PresetsOutcome {
+        override suspend fun selectPreset(choice: PresetChoice, answers: List<PresetChangeAnswer>): PresetsOutcome {
             choices += choice
             return selected(choice)
         }
@@ -5320,7 +5440,7 @@ class PlateUseCasesTest {
 
         override suspend fun setupFilaments(models: List<String>) = SetupFilamentsOutcome.Failure("not used")
 
-        override suspend fun applySetup(models: List<String>, filaments: List<String>, keepChanges: Boolean): PresetsOutcome {
+        override suspend fun applySetup(models: List<String>, filaments: List<String>, keepChanges: Boolean, unticked: Map<PresetKind, List<String>>): PresetsOutcome {
             appliedSetup = models to filaments
             return setup
         }

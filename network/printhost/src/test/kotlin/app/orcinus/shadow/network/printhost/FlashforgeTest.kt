@@ -54,7 +54,7 @@ class FlashforgeTest {
         val uploader = PrintHostUploader(http, console = RecordingConsole())
         val printer = printer(host = "http://192.168.1.31/", extra = mapOf("flashforge_serial_number" to "SNMOMC9900001", "printhost_apikey" to "1234"))
         val mapping = FlashforgeMapping(toolId = 0, slotId = 2, materialName = "PLA", toolMaterialColor = "#FF0000", slotMaterialColor = "#FE0000")
-        val options = FlashforgeOptions(levelingBeforePrint = true, timeLapseVideo = false, useMaterialStation = true, mappings = listOf(mapping))
+        val options = FlashforgeOptions(levelingBeforePrint = true, timeLapseVideo = false, useMaterialStation = true, mappings = listOf(mapping), flowCalibration = true)
 
         val outcome = run { uploader.upload(printer, gcode(10), "plate.gcode", startPrint = true, options = PrintOptions(flashforge = options)) }
 
@@ -68,6 +68,7 @@ class FlashforgeTest {
         assertEquals("10", request.headers["fileSize"])
         assertEquals("true", request.headers["printNow"])
         assertEquals("true", request.headers["levelingBeforePrint"])
+        assertEquals("true", request.headers["flowCalibration"])
         assertEquals("false", request.headers["timeLapseVideo"])
         assertEquals("true", request.headers["useMatlStation"])
         assertEquals("1", request.headers["gcodeToolCnt"])

@@ -23,6 +23,63 @@ enum class ToolpathsViewType {
     Tool,
 }
 
+/**
+ * view_type_config_map() of GCodeViewer.cpp: the locale independent name a
+ * view type is stored by in OrcaSlicer.conf; null for Tool, which the legend
+ * does not offer.
+ */
+val ToolpathsViewType.configName: String?
+    get() = when (this) {
+        ToolpathsViewType.Summary -> "summary"
+        ToolpathsViewType.FeatureType -> "feature_type"
+        ToolpathsViewType.ColorPrint -> "color_print"
+        ToolpathsViewType.Speed -> "speed"
+        ToolpathsViewType.ActualSpeed -> "actual_speed"
+        ToolpathsViewType.Acceleration -> "acceleration"
+        ToolpathsViewType.Jerk -> "jerk"
+        ToolpathsViewType.Height -> "height"
+        ToolpathsViewType.Width -> "width"
+        ToolpathsViewType.VolumetricFlowRate -> "volumetric_flow_rate"
+        ToolpathsViewType.ActualVolumetricFlowRate -> "actual_volumetric_flow_rate"
+        ToolpathsViewType.LayerTimeLinear -> "layer_time_linear"
+        ToolpathsViewType.LayerTimeLogarithmic -> "layer_time_logarithmic"
+        ToolpathsViewType.FanSpeed -> "fan_speed"
+        ToolpathsViewType.Temperature -> "temperature"
+        ToolpathsViewType.PressureAdvance -> "pressure_advance"
+        ToolpathsViewType.Tool -> null
+    }
+
+/** GCodeViewer::view_type_from_config_name(): the view type stored by [name]; null for none. */
+internal fun viewTypeOfConfigName(name: String): ToolpathsViewType? = ToolpathsViewType.entries.firstOrNull { it.configName == name }
+
+/**
+ * The G-code Preview preferences the viewer follows: the view type the
+ * preview opens with (preview_default_view_type, and preview_last_view_type
+ * for "last"), and what GCodeViewer::load() gives libvgcode
+ * (preview_translucent_filaments, preview_dim_previous_layers and its
+ * brightness in percent).
+ */
+data class ToolpathsDisplay(
+    val defaultViewType: String = "auto",
+    val lastViewType: String = "",
+    val translucentFilaments: Boolean = true,
+    val dimPreviousLayers: Boolean = false,
+    val dimBrightness: Int = 40,
+)
+
+/**
+ * GCodeViewer's belt view of a belt printer's G-code (is_belt_view()): the
+ * belt's tilt, whether the toolpaths show in the designed (upright) view, the
+ * tool marker's axis there (Marker::set_nozzle_axis()), and the print Z of
+ * every layer (m_belt_layer_zs).
+ */
+data class ToolpathsBelt(
+    val angle: Float,
+    val designedShown: Boolean,
+    val nozzleAxis: Vector3,
+    val layerZs: List<Float>,
+)
+
 /** libvgcode::EGCodeExtrusionRole, in its order. */
 enum class ToolpathsRole {
     None,

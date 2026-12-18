@@ -107,7 +107,7 @@ private fun VolumeRow(caption: String, selecting: Boolean, name: String?, onSele
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
         Text(caption, color = colors.onCanvasPanel, style = OrcaTheme.typography.body13, modifier = Modifier.width(CAPTION_WIDTH))
         OrcaButton(
-            text = if (name != null) "1 " + orcaString("selected") else orcaString("Select"),
+            text = orcaString(if (name != null) "1 selected" else "Select"),
             size = OrcaButtonSize.Compact,
             style = if (selecting) OrcaButtonStyle.Confirm else OrcaButtonStyle.Regular,
             onClick = onSelect,

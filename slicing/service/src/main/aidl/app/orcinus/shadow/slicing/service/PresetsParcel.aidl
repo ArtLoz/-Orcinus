@@ -1,5 +1,7 @@
 package app.orcinus.shadow.slicing.service;
 
+import app.orcinus.shadow.slicing.service.ExtruderCardParcel;
+import app.orcinus.shadow.slicing.service.MixedFilamentSlotParcel;
 import app.orcinus.shadow.slicing.service.PresetChangeParcel;
 import app.orcinus.shadow.slicing.service.PresetItemParcel;
 import app.orcinus.shadow.slicing.service.ProfilesParcel;
@@ -17,6 +19,9 @@ parcelable PresetsParcel {
     @nullable PresetItemParcel[] tabFilaments;
     /** The colour of every filament of the plate, "#RRGGBB". */
     @nullable String[] filamentColors;
+    /** Presets.filamentMultiColors and filamentColorTypes */
+    @nullable String[] filamentMultiColors;
+    @nullable String[] filamentColorTypes;
     /** filament_type of every filament of the plate. */
     @nullable String[] filamentTypes;
     /** The displayed type of every filament of the plate. */
@@ -49,8 +54,19 @@ parcelable PresetsParcel {
     @nullable String saveName;
     boolean saveNameCopySuffix;
     boolean saveCanOverwrite;
-    /** PresetsOutcome.UnsavedChanges' presetName, transferDropsVariants and cancelSelects */
+    /** PresetsOutcome.UnsavedChanges' presetName, transferDropped and cancelSelects */
     @nullable String changedPreset;
-    boolean transferDropsVariants;
+    @nullable String[] transferDropped;
     boolean cancelSelects;
+    /** Presets.physicalFilaments and mixedFilaments */
+    int physicalFilaments;
+    @nullable MixedFilamentSlotParcel[] mixedFilaments;
+    /** Presets.imexModes, the name and ImexModeKind name of each, and imexProcessMode */
+    @nullable String[] imexModes;
+    @nullable String[] imexModeKinds;
+    @nullable String imexProcessMode;
+    /** Presets.imexPhysicalExtruderMap */
+    @nullable int[] imexPhysicalExtruderMap;
+    /** Presets.extruderCards */
+    @nullable ExtruderCardParcel[] extruderCards;
 }

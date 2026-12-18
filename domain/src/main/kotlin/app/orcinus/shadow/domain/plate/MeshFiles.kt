@@ -334,16 +334,16 @@ class ReplaceAllVolumesUseCase(
             val name = (part?.name ?: target.volume.name).ifEmpty { (target as? PlateObject.ImportedModel)?.file?.displayName.orEmpty() }
             val document = folders.find(folder, inputFile.substringAfterLast('/'))
             if (document == null) {
-                status += OrcaText("✖ Skipped %1%: file does not exist.\n", listOf(name))
+                status += OrcaText("✖ Skipped %s: file does not exist.\n", listOf(name))
                 continue
             }
             val replaced = replace(mesh, index, document, selection)
             if (replaced == null) {
-                status += OrcaText("✖ Skipped %1%: failed to replace.\n", listOf(name))
+                status += OrcaText("✖ Skipped %s: failed to replace.\n", listOf(name))
                 continue
             }
             mesh = replaced
-            status += OrcaText("✔ Replaced %1%.\n", listOf(name))
+            status += OrcaText("✔ Replaced %s.\n", listOf(name))
         }
     }
 

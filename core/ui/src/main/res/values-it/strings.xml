@@ -81,4 +81,7 @@
     <string name="plate_locked">Piatto bloccato</string>
     <string name="post_process_skipped">Gli script di post-elaborazione del processo non sono stati eseguiti: Android non può eseguirli.</string>
     <string name="notification_minimize">Riduci</string>
+    <string name="obj_folder_title">File di materiali e texture</string>
+    <string name="obj_folder_message">%1$s usa file che si trovano accanto: %2$s. Android ha dato all\'app solo il file scelto. Scegli la cartella in cui si trova per caricare anche quelli.</string>
+    <string name="obj_folder_choose">Scegli cartella</string>
 </resources>

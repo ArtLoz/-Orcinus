@@ -27,12 +27,21 @@ import app.orcinus.shadow.core.model.PrinterSlotsOutcome
 import app.orcinus.shadow.core.model.ProfileUpdate
 import app.orcinus.shadow.core.model.ProfileUpdatesNotice
 import app.orcinus.shadow.core.model.ScenePath
+import app.orcinus.shadow.core.model.ClippingPlane
+import app.orcinus.shadow.core.model.SectionView
+import app.orcinus.shadow.core.model.Vector3
+import app.orcinus.shadow.core.model.sectionViewSphere
 import app.orcinus.shadow.core.model.SliceJobId
 import app.orcinus.shadow.core.model.SliceMode
 import app.orcinus.shadow.core.model.mesh
+import app.orcinus.shadow.core.model.ImexMarkerPlan
+import app.orcinus.shadow.core.model.effectiveImexMode
+import app.orcinus.shadow.core.model.imexHeadFilamentMap
+import app.orcinus.shadow.core.model.partPlates
 import app.orcinus.shadow.core.model.plateOrigins
 import app.orcinus.shadow.core.model.SentFilament
 import app.orcinus.shadow.core.model.BuildVolumeFit
+import app.orcinus.shadow.core.model.ColorRgba
 import app.orcinus.shadow.core.model.PlateNotice
 import app.orcinus.shadow.core.model.PlateProblem
 import app.orcinus.shadow.core.model.PrinterConnection
@@ -60,6 +69,8 @@ import app.orcinus.shadow.domain.plate.currentBedType
 import app.orcinus.shadow.domain.plate.FindValidationSettingUseCase
 import app.orcinus.shadow.domain.plate.PlateSlice
 import app.orcinus.shadow.domain.plate.SaveProjectUseCase
+import app.orcinus.shadow.domain.plate.SectionViewStore
+import app.orcinus.shadow.domain.plate.XrayViewStore
 import app.orcinus.shadow.domain.plate.plateSlices
 import app.orcinus.shadow.domain.preferences.AppPreferences
 import app.orcinus.shadow.domain.preferences.RecentSendChoicesUseCase
@@ -72,6 +83,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.channels.Channel
@@ -111,6 +123,18 @@ data class PreviewUiState(
     val canSelectPlate: Boolean = false,
     /** The plates' names, empty for one the user did not name. */
     val plateNames: List<String> = listOf(""),
+    /** The IDEX/IQEX mode every plate prints in (PartPlate::get_effective_imex_mode()), whose zones it shows. */
+    val plateImexModes: List<String> = emptyList(),
+    /** An IDEX/IQEX printer (is_imex), whose View menu offers its toolhead. */
+    val imexPrinter: Boolean = false,
+    /**
+     * GCodeViewer::render_markers()' plan of the current plate's mode: the
+     * markers of its secondary carriages; null while it prints with one.
+     */
+    val imexMarkerPlan: ImexMarkerPlan? = null,
+    /** effective_physical_extruder_map() and the current plate's imex_head_filament_map, which a carriage's filament colour is resolved with. */
+    val imexPhysicalExtruderMap: List<Int> = emptyList(),
+    val imexHeadFilamentMap: Map<Int, Int> = emptyMap(),
     /** The all plates stats item of the plate bar; null while there is none. */
     val allPlates: AllPlatesStats? = null,
     /** "Slice all" can start, which the all plates stats item does. */
@@ -140,6 +164,12 @@ data class PreviewUiState(
      */
     val validationError: PreviewValidationError? = null,
     val clashedObjects: List<PlateObject> = emptyList(),
+    /**
+     * The plates' collision volume previews (PartPlate::render_exclusion_volume_previews()):
+     * the height every plate's prisms rise to and the nozzles' border colours.
+     */
+    val exclusionHeights: List<Double> = emptyList(),
+    val exclusionColors: List<ColorRgba> = emptyList(),
     val plateNotices: List<PlateNotice> = emptyList(),
     val problem: PlateProblem? = null,
     /** The objects of [problem] still on the plate, which its "Jump to" names. */
@@ -169,6 +199,10 @@ data class PreviewUiState(
     val printAllSupported: Boolean = false,
     /** PartPlateList::is_all_slice_results_ready_for_print(), which "Print all" needs. */
     val allReadyForPrint: Boolean = false,
+    /** The canvas section view the Prepare page shares (share_section_view()); null for none. */
+    val section: SectionView? = null,
+    /** _get_section_view_plane() of the Prepare page's objects; null while it clips nothing or the plate has none. */
+    val sectionPlane: ClippingPlane? = null,
 ) {
     /** The codes changed since the slice: its G-code no longer holds them (PartPlate's invalid slice result). */
     val outdated: Boolean get() = result != null && result.layerGcodes != layerGcodes
@@ -209,8 +243,15 @@ class PreviewViewModel(
     private val findValidationSetting: FindValidationSettingUseCase? = null,
     /** "Export plate sliced file" of the print button (Plater::export_gcode_3mf()). */
     private val saveProject: SaveProjectUseCase? = null,
+    /** The canvas section view, shared with the Prepare page. */
+    private val sectionView: SectionViewStore? = null,
+    /** The canvas menu's "X-Ray", which the Prepare page's views draw with. */
+    xrayView: XrayViewStore? = null,
 ) : ViewModel() {
     private val plate = observePlate()
+
+    /** Plater::is_show_xray(), which the menu shows here disabled. */
+    val xray: StateFlow<Boolean> = xrayView?.shown ?: MutableStateFlow(false)
 
     /** What the Preferences change on the canvas. */
     val canvas: StateFlow<CanvasPreferences> = preferences.canvas
@@ -264,8 +305,10 @@ class PreviewViewModel(
         }
     }
 
-    val state: StateFlow<PreviewUiState> = combine(observePlate(), connection) { plateState, printer -> plateState.toPreviewUiState(printer) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), observePlate().value.toPreviewUiState(null))
+    val state: StateFlow<PreviewUiState> =
+        combine(observePlate(), connection, sectionView?.section ?: flowOf(null)) { plateState, printer, section ->
+            plateState.toPreviewUiState(printer, section)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), observePlate().value.toPreviewUiState(null, sectionView?.section?.value))
 
     /** The slice button: the plate or all plates, as its drop-down chose. */
     fun slice() = sliceAction()
@@ -277,6 +320,24 @@ class PreviewViewModel(
 
     /** The plate bar's all plates stats item: every plate is sliced, then their statistics show. */
     fun showAllPlates() = showAllPlatesStats()
+
+    /** The canvas section view's slider, its button's long press and "Set viewing angle". */
+    fun setSectionRatio(ratio: Double) {
+        sectionView?.setRatio(ratio)
+    }
+
+    fun toggleSection() {
+        sectionView?.toggle()
+    }
+
+    fun alignSectionToCamera() {
+        sectionView?.alignToCamera()
+    }
+
+    /** align_section_view_to_camera(): the view's camera direction the plane faces (-get_dir_forward()). */
+    fun sectionAimed(normal: Vector3) {
+        sectionView?.aimed(normal)
+    }
 
     /** The layer slider's menu (IMSlider::add_code_as_tick, add_custom_gcode, delete_tick). */
     fun addPause(printZ: Double) = editLayerGcodes.add(printZ, LayerGcodeType.PAUSE_PRINT)
@@ -410,7 +471,7 @@ class PreviewViewModel(
     }
 }
 
-private fun PlateState.toPreviewUiState(connection: PrinterConnection?) = PreviewUiState(
+private fun PlateState.toPreviewUiState(connection: PrinterConnection?, section: SectionView?) = PreviewUiState(
     plate = plate,
     result = result,
     canSlice = canSlice,
@@ -433,6 +494,14 @@ private fun PlateState.toPreviewUiState(connection: PrinterConnection?) = Previe
     bedType = currentBedType(),
     canSelectPlate = !busy && !slicingAll,
     plateNames = plates.map(PartPlate::name),
+    plateImexModes = partPlates().map { it.settings.effectiveImexMode(presets?.imexProcessMode.orEmpty()) },
+    imexPrinter = presets?.imexModes.orEmpty().isNotEmpty(),
+    // render_markers(): the plan of the mode the current plate prints in (resolve_imex_marker_plan()).
+    imexMarkerPlan = plateSettings.effectiveImexMode(presets?.imexProcessMode.orEmpty()).let { mode ->
+        plate?.geometry?.imexMarkerPlans?.firstOrNull { it.mode == mode }
+    },
+    imexPhysicalExtruderMap = presets?.imexPhysicalExtruderMap.orEmpty(),
+    imexHeadFilamentMap = plateSettings.imexHeadFilamentMap(),
     allPlates = allPlatesStats(),
     canSliceAll = canSliceAll,
     shells = validation?.printObjects.orEmpty().mapNotNull { printed -> objects.getOrNull(printed.objectIndex)?.let { it to printed.printZMin } },
@@ -447,7 +516,17 @@ private fun PlateState.toPreviewUiState(connection: PrinterConnection?) = Previe
         val target = objects.getOrNull(error.objectIndex)
         PreviewValidationError(error.text, target?.let { PlateInstanceId(it.mesh, error.instanceIndex.coerceAtLeast(0)) }, target, error.option)
     },
-    clashedObjects = objects.filter { plateObject -> plateObject.instances.any { it.printable && it.inspection.fit == BuildVolumeFit.PARTLY_OUTSIDE } },
+    // ... and the copies a collision volume turns Colliding (GLVolumeCollection::check_outside_state()).
+    clashedObjects = objects.filterIndexed { objectIndex, plateObject ->
+        plateObject.instances.withIndex().any { (index, instance) ->
+            instance.printable && (
+                instance.inspection.fit == BuildVolumeFit.PARTLY_OUTSIDE ||
+                    validation?.exclusionColliding.orEmpty().any { it.objectIndex == objectIndex && it.instanceIndex == index }
+                )
+        }
+    },
+    exclusionHeights = validation?.exclusionHeights.orEmpty(),
+    exclusionColors = validation?.exclusionColors?.takeIf { it.isNotEmpty() } ?: plate?.geometry?.exclusionColors.orEmpty(),
     plateNotices = validation?.notices.orEmpty(),
     problem = problem?.takeIf { it.kind.shownInPreview },
     problemObjects = problem?.objects.orEmpty().mapNotNull { mesh -> objects.firstOrNull { it.mesh == mesh } },
@@ -461,6 +540,9 @@ private fun PlateState.toPreviewUiState(connection: PrinterConnection?) = Previe
     printAllSupported = presets?.plateBedTypeSelectable == true && connection != null && !useBblNetwork(connection) &&
         connection.settings.values[HOST_TYPE] == PrintHostType.SIMPLYPRINT.key,
     allReadyForPrint = allSliceResultsReady(),
+    section = section,
+    // The owner's objects, so the preview cuts where the Prepare page does.
+    sectionPlane = section?.takeIf { it.active }?.let { active -> sectionViewSphere()?.let { (center, radius) -> active.plane(center, radius) } },
 )
 
 /** PresetBundle::use_bbl_network(): a Bambu Lab printer that is not sent to a host of its own (bbl_use_printhost). */

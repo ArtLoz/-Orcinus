@@ -103,9 +103,9 @@ class AppProjectInfoFiles(context: Context) : ProjectInfoFiles {
         val extension = old.name.substringAfterLast('.', "").let { if (it.isEmpty()) "" else ".$it" }
         val renamed = File(old.parentFile, name + extension)
         if (renamed.exists()) return invalid(OrcaText("The name \"%1%\" already exists.", listOf(name)))
-        if (name.isEmpty()) return invalid(OrcaText("The name is not allowed to be empty."))
-        if (name.startsWith(' ')) return invalid(OrcaText("The name is not allowed to start with space character."))
-        if (name.endsWith(' ')) return invalid(OrcaText("The name is not allowed to end with space character."))
+        if (name.isEmpty()) return invalid(OrcaText("The name field is not allowed to be empty."))
+        if (name.startsWith(' ')) return invalid(OrcaText("The name is not allowed to start with a space."))
+        if (name.endsWith(' ')) return invalid(OrcaText("The name is not allowed to end with a space."))
         return if (old.renameTo(renamed)) AuxiliaryRename.Renamed else invalid(OrcaText("%s", listOf(name)))
     }
 

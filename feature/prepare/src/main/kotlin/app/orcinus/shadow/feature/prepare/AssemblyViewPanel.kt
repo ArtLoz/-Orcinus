@@ -68,9 +68,7 @@ internal class AssemblyViewActions(
     val fillColor: (Int) -> Unit,
     /** A gizmo placed the copy at an index of the scene in the assembly. */
     val place: (index: Int, assemble: Transform3, manipulation: Manipulation) -> Unit,
-    /** "Section View", "Reset direction", and the plane the view put the section at. */
-    val setSectionPosition: (Double) -> Unit,
-    val resetSectionDirection: () -> Unit,
+    /** The plane the view put its canvas's section view at. */
     val sectionPlane: (normal: Vector3, offset: Double) -> Unit,
     /** "Selection Mode": "Part" (true) or "Object". */
     val setPartSelection: (Boolean) -> Unit,
@@ -78,7 +76,7 @@ internal class AssemblyViewActions(
     val selectVolume: (index: Int, key: String) -> Unit,
 ) {
     companion object {
-        val NONE = AssemblyViewActions({}, {}, {}, {}, {}, { _, _, _ -> }, {}, {}, { _, _ -> }, {}, { _, _ -> })
+        val NONE = AssemblyViewActions({}, {}, {}, {}, {}, { _, _, _ -> }, { _, _ -> }, {}, { _, _ -> })
     }
 }
 
@@ -225,37 +223,6 @@ internal fun AssemblyViewPanel(
     val colors = OrcaTheme.colors
     OrcaGizmoPanel(modifier.widthIn(max = ASSEMBLY_PANEL_WIDTH).fillMaxWidth()) {
         if (!painting) {
-            // "Section View", which gives way to "Reset direction" once the volumes are clipped.
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (mode.sectionPosition == 0.0) {
-                    Text(
-                        text = orcaString("Section View"),
-                        color = colors.onCanvasPanel,
-                        style = OrcaTheme.typography.body12,
-                        modifier = Modifier.padding(end = 8.dp),
-                    )
-                } else {
-                    OrcaButton(
-                        text = orcaString("Reset direction"),
-                        size = OrcaButtonSize.Compact,
-                        style = OrcaButtonStyle.Regular,
-                        onClick = actions.resetSectionDirection,
-                        modifier = Modifier.padding(end = 8.dp),
-                    )
-                }
-                Slider(
-                    value = mode.sectionPosition.toFloat(),
-                    onValueChange = { actions.setSectionPosition(it.toDouble()) },
-                    valueRange = 0f..1f,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    text = String.format(Locale.ROOT, "%.2f", mode.sectionPosition),
-                    color = colors.onCanvasPanel,
-                    style = OrcaTheme.typography.body12,
-                    modifier = Modifier.padding(start = 8.dp),
-                )
-            }
             PaintingSlider(
                 label = orcaString("Explosion Ratio"),
                 value = mode.explosionRatio.toFloat(),

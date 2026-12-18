@@ -13,6 +13,10 @@ import app.orcinus.shadow.core.model.CreatePrinterRequest
 import app.orcinus.shadow.core.model.CustomFilament
 import app.orcinus.shadow.core.model.CustomFilamentsOutcome
 import app.orcinus.shadow.core.model.DialogIcon
+import app.orcinus.shadow.core.model.ExtruderSync
+import app.orcinus.shadow.core.model.ExtruderSyncCell
+import app.orcinus.shadow.core.model.ExtruderSyncOutcome
+import app.orcinus.shadow.core.model.ExtruderSyncRow
 import app.orcinus.shadow.core.model.FilamentPresetChoice
 import app.orcinus.shadow.core.model.FilamentPresetList
 import app.orcinus.shadow.core.model.FilamentPresetsOutcome
@@ -29,6 +33,8 @@ import app.orcinus.shadow.core.model.PresetBundleInfo
 import app.orcinus.shadow.core.model.PresetBundleType
 import app.orcinus.shadow.core.model.PresetBundlesOutcome
 import app.orcinus.shadow.core.model.PresetChange
+import app.orcinus.shadow.core.model.PresetChangeAction
+import app.orcinus.shadow.core.model.PresetChangeAnswer
 import app.orcinus.shadow.core.model.PresetComparisonOutcome
 import app.orcinus.shadow.core.model.PresetCreationOutcome
 import app.orcinus.shadow.core.model.PresetKind
@@ -221,6 +227,7 @@ internal fun PresetSettingsOutcome.toParcel() = PresetSettingsParcel().also {
             it.activePage = settings.activePage
             it.variants = settings.variants.toTypedArray()
             it.variant = settings.variant
+            it.extruderSync = settings.extruderSync
             it.settings = settings.settings.map(SettingState::toParcel).toTypedArray()
             it.saveName = settings.saveName
             it.saveNameCopySuffix = settings.saveNameCopySuffix
@@ -249,6 +256,7 @@ internal fun PresetSettingsParcel.toPresetSettingsOutcome(): PresetSettingsOutco
             activePage = activePage.orEmpty(),
             variants = variants.orEmpty().toList(),
             variant = variant,
+            extruderSync = extruderSync,
             settings = settings.orEmpty().map { it.toState() },
             saveName = saveName.orEmpty(),
             saveNameCopySuffix = saveNameCopySuffix,
@@ -273,6 +281,8 @@ private fun SettingState.toParcel() = SettingStateParcel().also {
     it.mixed = mixed
     it.overrideEnabled = overrideEnabled
     it.listValues = listValues.toTypedArray()
+    it.disabledReason = listOfNotNull(disabledReason).toParcels()
+    it.savedListValues = savedListValues.toTypedArray()
 }
 
 private fun SettingStateParcel.toState() = SettingState(
@@ -289,6 +299,8 @@ private fun SettingStateParcel.toState() = SettingState(
     mixed = mixed,
     overrideEnabled = overrideEnabled,
     listValues = listValues.orEmpty().toList(),
+    savedListValues = savedListValues.orEmpty().toList(),
+    disabledReason = disabledReason.toTexts().firstOrNull(),
 )
 
 internal fun SettingsDialog.toParcel() = SettingsDialogParcel().also {
@@ -395,6 +407,67 @@ internal fun PresetNamesParcel.toPresetNamesOutcome(): PresetNamesOutcome {
 internal fun answersOf(ids: Array<String>, answers: BooleanArray): Map<String, Boolean> =
     ids.zip(answers.toList()).toMap(LinkedHashMap())
 
+/** The answers of UnsavedChangesDialog, with the changes each left unticked. */
+internal fun List<PresetChangeAnswer>.toParcels(): Array<PresetChangeAnswerParcel> = map { answer ->
+    PresetChangeAnswerParcel().also {
+        it.action = answer.action.name
+        it.unticked = answer.unticked.toTypedArray()
+    }
+}.toTypedArray()
+
+internal fun Array<PresetChangeAnswerParcel>?.toAnswers(): List<PresetChangeAnswer> = orEmpty().map { answer ->
+    PresetChangeAnswer(PresetChangeAction.valueOf(answer.action), answer.unticked.orEmpty().toList())
+}
+
+/** What the copy button's dialog offers (Tab::sync_excluder()). */
+internal fun ExtruderSyncOutcome.toParcel() = ExtruderSyncParcel().also { parcel ->
+    when (this) {
+        is ExtruderSyncOutcome.Failure -> parcel.error = message
+        is ExtruderSyncOutcome.Success -> {
+            parcel.columns = sync.columns.toTypedArray()
+            parcel.source = sync.source
+            parcel.title = sync.title.toParcels()
+            parcel.header = sync.header.toParcels()
+            parcel.rows = sync.rows.map { row ->
+                ExtruderSyncRowParcel().also {
+                    it.key = row.key
+                    it.category = row.category.toParcels()
+                    it.group = row.group.toParcels()
+                    it.label = row.label.toParcels()
+                    it.cells = row.cells.map { cell ->
+                        ExtruderSyncCellParcel().also { cellParcel ->
+                            cellParcel.index = cell.index
+                            cellParcel.copies = cell.copies
+                            cellParcel.value = cell.value.toParcels()
+                        }
+                    }.toTypedArray()
+                }
+            }.toTypedArray()
+        }
+    }
+}
+
+internal fun ExtruderSyncParcel.toExtruderSyncOutcome(): ExtruderSyncOutcome {
+    error?.let { return ExtruderSyncOutcome.Failure(it) }
+    return ExtruderSyncOutcome.Success(
+        ExtruderSync(
+            columns = columns.orEmpty().toList(),
+            source = source,
+            title = title.toTexts(),
+            header = header.toTexts(),
+            rows = rows.orEmpty().map { row ->
+                ExtruderSyncRow(
+                    key = row.key,
+                    category = row.category.toTexts(),
+                    group = row.group.toTexts(),
+                    label = row.label.toTexts(),
+                    cells = row.cells.orEmpty().map { ExtruderSyncCell(it.index, it.copies, it.value.toTexts()) },
+                )
+            },
+        ),
+    )
+}
+
 /** BedShapeDialog: the printable area of the edited printer. */
 internal fun BedShapeOutcome.toParcel() = BedShapeParcel().also {
     when (this) {
@@ -499,6 +572,8 @@ internal fun SearchCatalogOutcome.toParcel() = SearchCatalogParcel().also { parc
                 it.group = option.group.toParcels()
                 it.label = option.label.toParcels()
                 it.mode = option.mode.name
+                it.tooltip = option.tooltip.toParcels()
+                it.labelPath = option.labelPath
             }
         }.toTypedArray()
     }
@@ -516,6 +591,8 @@ internal fun SearchCatalogParcel.toSearchCatalogOutcome(): SearchCatalogOutcome 
                 group = option.group.toTexts(),
                 label = option.label.toTexts(),
                 mode = SettingsMode.valueOf(option.mode),
+                tooltip = option.tooltip.toTexts(),
+                labelPath = option.labelPath.orEmpty(),
             )
         },
     )

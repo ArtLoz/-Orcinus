@@ -81,4 +81,7 @@
     <string name="plate_locked">Deska zamčena</string>
     <string name="post_process_skipped">Post-processing skripty z nastavení procesu nebyly spuštěny: Android je spustit neumí.</string>
     <string name="notification_minimize">Minimalizovat</string>
+    <string name="obj_folder_title">Soubory materiálů a textur</string>
+    <string name="obj_folder_message">%1$s používá soubory, které leží vedle něj: %2$s. Android aplikaci zpřístupnil jen vybraný soubor. Vyberte složku, ve které je, aby se načetly i ony.</string>
+    <string name="obj_folder_choose">Vybrat složku</string>
 </resources>

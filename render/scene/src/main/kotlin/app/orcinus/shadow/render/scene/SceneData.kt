@@ -6,6 +6,9 @@ import app.orcinus.shadow.core.model.BedLogoKind
 import app.orcinus.shadow.core.model.BuildVolumeFit
 import app.orcinus.shadow.core.model.BuildVolumeShape
 import app.orcinus.shadow.core.model.ColorRgba
+import app.orcinus.shadow.core.model.ExclusionVolume
+import app.orcinus.shadow.core.model.ImexVizTheme
+import app.orcinus.shadow.core.model.ImexZoneKind
 import app.orcinus.shadow.core.model.ObjectPart
 import app.orcinus.shadow.core.model.PaintedMesh
 import app.orcinus.shadow.core.model.PlateCircle
@@ -39,6 +42,9 @@ const val WIPE_TOWER_INDEX = -1
 /** Orca: the tower's preview is drawn half transparent (load_wipe_tower_preview). */
 private const val WIPE_TOWER_ALPHA = 0.66f
 
+/** GLCanvas3D::reload_scene(): the belt purge prism's alpha. */
+private const val BELT_PURGE_TOWER_ALPHA = 0.66f
+
 /** The colour of a stripe whose filament the plate does not list. */
 private val WIPE_TOWER_FALLBACK = ColorRgba(1f, 1f, 1f)
 
@@ -71,6 +77,29 @@ internal class TextureImage(val width: Int, val height: Int, val rgba: ByteBuffe
  */
 internal class SceneBedLogo(val kind: BedLogoKind, val bedType: String, val image: TextureImage, val triangles: FloatBuffer)
 
+/**
+ * A zone PartPlate::calc_imex_zones() lays on a plate in [mode]: its kind and
+ * its triangles at the plate's ground, x, y, z per vertex, as
+ * init_model_from_poly() builds them.
+ */
+internal class SceneImexZone(val mode: String, val kind: ImexZoneKind, val triangles: FloatBuffer)
+
+/**
+ * PartPlate::update_exclusion_volume_preview_models() of a plate at its
+ * origin: the floors of the collision volumes from the bed
+ * (m_exclusion_volume_floor_triangles, a little over the plate), the ribbons
+ * of those above it (m_exclusion_volume_border_triangles, a little higher),
+ * every owned volume's border with its extruder
+ * (m_extruder_exclusion_volume_borders, higher still), as triangles, x, y, z
+ * per vertex; and the [volumes], whose prisms rise to the height a plate needs.
+ */
+internal class SceneExclusionVolumes(
+    val floor: FloatBuffer,
+    val ribbons: FloatBuffer,
+    val owners: List<Pair<Int, FloatBuffer>>,
+    val volumes: List<ExclusionVolume>,
+)
+
 /** The plate, loaded from the engine's description and files, ready for the GPU. */
 internal class SceneBed(
     /** Printable area triangles at the logo height: x, y, z, u, v per vertex, as init_model_from_poly() maps the texture. */
@@ -92,6 +121,13 @@ internal class SceneBed(
     val defaultBed: Boolean = false,
     /** The pictures of a Bambu Lab plate (PartPlate::render_logo()), which take the [texture]'s place. */
     val logos: List<SceneBedLogo> = emptyList(),
+    /** The IDEX/IQEX zones of every mode a plate can print in, and the theme they are drawn in (imex_viz_theme). */
+    val imexZones: List<SceneImexZone> = emptyList(),
+    val imexTheme: ImexVizTheme = ImexVizTheme.STANDARD,
+    /** The printer's toolhead collision volumes, which every plate shows; null for none. */
+    val exclusionVolumes: SceneExclusionVolumes? = null,
+    /** Bed3D::render_gravity_arrow(): the way the layers lean on a tilted plate; null for a level one. */
+    val gravityUp: Vec3? = null,
 ) {
     /** Bed3D::update_model_offset(): the model's origin at the plate centre, below the texture. */
     val modelOffset = Vec3(buildVolume.center().x, buildVolume.center().y, BED_MODEL_Z.toDouble())
@@ -164,6 +200,17 @@ internal class SceneObject(
     fun withWireframe(wireframe: Boolean) = SceneObject(
         index, key, mesh, world, color, sphereCenter, sphereRadius, autoDrop, printable, transparent, overlay, wireframe, partlyInside, paintedByTool, modifier,
         explosion, hidden, paintedOn,
+    )
+
+    /**
+     * GLCanvas3D::reload_scene()'s auto-generated belt purge prism
+     * (belt_purge_tower_object): a real sliced object, drawn semi-transparent
+     * in its filament's colour (force_transparent) so it reads as a purge tower
+     * rather than a solid part.
+     */
+    fun asBeltPurgeTower() = SceneObject(
+        index, key, mesh, world, color.copy(alpha = BELT_PURGE_TOWER_ALPHA), sphereCenter, sphereRadius, autoDrop, printable, true, overlay, wireframe,
+        partlyInside, paintedByTool, modifier, explosion, hidden, paintedOn,
     )
 
     /** The object as the painting tool draws it, in [color]. */
@@ -351,7 +398,6 @@ private const val RAY_EPSILON = 1e-12
 /** How OrcaSlicer colours a volume for rendering (3DScene.cpp). */
 internal object VolumeColors {
     private const val FULLY_TRANSPARENT_MATERIAL_THRESHOLD = 0.1f
-    private const val FULL_TRANSPARENT_MODIFIED_TO_FIX_ALPHA = 0.3f
     private const val FULL_BLACK_THRESHOLD = 0.2f
 
     /** GLVolume::MODEL_HIDDEN_COL, which the assembly view's "Hide" draws a volume in. */
@@ -366,6 +412,16 @@ internal object VolumeColors {
     private val SUPPORT_ENFORCER = ColorRgba(0.3f, 0.3f, 1f, 0.4f)
     private val SUPPORT_BLOCKER = ColorRgba(1f, 0.3f, 0.3f, 0.4f)
 
+    // Precise Seam modifier colors. Center, Left and Right are deliberately close shades of one orange:
+    // all three are strong modifiers, and distinct hues per mode would turn the scene into a rainbow.
+    // The object list icons tell the modes apart.
+    private val PRECISE_SEAM_CENTER = ColorRgba(1.0f, 0.627f, 0.082f, 0.6f) // FFA015 - orange
+    private val PRECISE_SEAM_LEFT = ColorRgba(1.0f, 0.753f, 0.0f, 0.6f) // FFC000 - golden
+    private val PRECISE_SEAM_RIGHT = ColorRgba(1.0f, 0.514f, 0.0f, 0.6f) // FF8300 - dark orange
+    private val PRECISE_SEAM_ENFORCED = ColorRgba(0.412f, 0.820f, 0.412f, 0.6f) // 69D169 - green
+    private val PRECISE_SEAM_NEUTRAL = ColorRgba(0.655f, 0.655f, 0.655f, 0.6f) // A7A7A7 - gray
+    private val PRECISE_SEAM_BLOCKED = ColorRgba(0.820f, 0.412f, 0.412f, 0.6f) // D16969 - red
+
     /** color_from_model_volume(): a part prints in the filament's colour, the others in their own. */
     fun of(type: VolumeType, color: ColorRgba): ColorRgba = when (type) {
         VolumeType.PART -> color
@@ -373,6 +429,12 @@ internal object VolumeColors {
         VolumeType.MODIFIER -> MODEL_MODIFIER
         VolumeType.SUPPORT_BLOCKER -> SUPPORT_BLOCKER
         VolumeType.SUPPORT_ENFORCER -> SUPPORT_ENFORCER
+        VolumeType.PRECISE_SEAM_CENTER -> PRECISE_SEAM_CENTER
+        VolumeType.PRECISE_SEAM_LEFT -> PRECISE_SEAM_LEFT
+        VolumeType.PRECISE_SEAM_RIGHT -> PRECISE_SEAM_RIGHT
+        VolumeType.PRECISE_SEAM_ENFORCED -> PRECISE_SEAM_ENFORCED
+        VolumeType.PRECISE_SEAM_NEUTRAL -> PRECISE_SEAM_NEUTRAL
+        VolumeType.PRECISE_SEAM_BLOCKED -> PRECISE_SEAM_BLOCKED
     }
 
     /** GLVolume::set_render_color(): the filament colour, brightened when selected. */
@@ -384,13 +446,28 @@ internal object VolumeColors {
         return if (selected) brighten(base) else base
     }
 
-    /** adjust_color_for_rendering(): fully transparent becomes faint white, black becomes dark grey. */
-    fun adjustForRendering(color: ColorRgba): ColorRgba = when {
-        color.alpha < FULLY_TRANSPARENT_MATERIAL_THRESHOLD -> ColorRgba(1f, 1f, 1f, FULL_TRANSPARENT_MODIFIED_TO_FIX_ALPHA)
-        color.red < FULL_BLACK_THRESHOLD && color.green < FULL_BLACK_THRESHOLD && color.blue < FULL_BLACK_THRESHOLD ->
-            ColorRgba(FULL_BLACK_THRESHOLD, FULL_BLACK_THRESHOLD, FULL_BLACK_THRESHOLD, color.alpha)
-        else -> color
+    /**
+     * adjust_color_for_rendering(): a clear colour keeps its hue, at the least
+     * opacity that still shows it; black is lifted so that the shading shows,
+     * the more the more translucent, as a dark translucent surface shows
+     * nothing through itself.
+     */
+    fun adjustForRendering(color: ColorRgba): ColorRgba {
+        val alpha = maxOf(color.alpha, FULLY_TRANSPARENT_MATERIAL_THRESHOLD)
+        if (color.red < FULL_BLACK_THRESHOLD && color.green < FULL_BLACK_THRESHOLD && color.blue < FULL_BLACK_THRESHOLD) {
+            val grey = FULL_BLACK_THRESHOLD + 0.3f * (1f - alpha)
+            return ColorRgba(grey, grey, grey, alpha)
+        }
+        return ColorRgba(color.red, color.green, color.blue, alpha)
     }
+
+    /**
+     * GLVolumeCollection::render()'s translucent_filament: a visible model
+     * part whose filament colour is partly transparent, which the transparent
+     * pass draws as its print would show, in premultiplied colour.
+     */
+    fun translucentFilament(sceneObject: SceneObject): Boolean =
+        !sceneObject.hidden && !sceneObject.modifier && !sceneObject.overlay && sceneObject.color.alpha < 1f
 
     /** GLVolume::brighten_color(): lightness raised by 0.25 in HSL. */
     fun brighten(color: ColorRgba): ColorRgba {
@@ -486,6 +563,19 @@ internal object SceneLoader {
                 logoImages.getOrPut(logo.texture.value) { decodeTexture(File(logo.texture.value)) }
                     ?.let { SceneBedLogo(logo.kind, logo.bedType, it, texturedTriangles(triangles)) }
             },
+            imexZones = geometry.imexZones.map { zone -> SceneImexZone(zone.mode, zone.kind, flatPoints(zone.triangles, GROUND_Z)) },
+            imexTheme = geometry.imexTheme,
+            exclusionVolumes = geometry.exclusionVolumes.takeIf { it.isNotEmpty() }?.let { volumes ->
+                SceneExclusionVolumes(
+                    // init_model_from_polygons() of the floor regions at GROUND_Z + 0.01, the
+                    // border regions at GROUND_Z + 0.018, and the nozzles' borders at GROUND_Z + 0.026.
+                    floor = flatPoints(volumes.filter(ExclusionVolume::floor).flatMap(ExclusionVolume::cap), GROUND_Z + 0.01f),
+                    ribbons = flatPoints(volumes.flatMap(ExclusionVolume::ribbon), GROUND_Z + 0.018f),
+                    owners = volumes.filter { it.ownerBorder.isNotEmpty() }.map { it.extruder to flatPoints(it.ownerBorder, GROUND_Z + 0.026f) },
+                    volumes = volumes,
+                )
+            },
+            gravityUp = geometry.gravityUp?.let { Vec3(it.x, it.y, it.z) },
         )
     }
 

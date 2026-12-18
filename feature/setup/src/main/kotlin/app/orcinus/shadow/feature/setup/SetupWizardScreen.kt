@@ -84,7 +84,6 @@ import app.orcinus.shadow.core.designsystem.layout.orcaContentWidth
 import app.orcinus.shadow.core.designsystem.theme.OrcaTheme
 import app.orcinus.shadow.core.model.SetupPrinterModel
 import app.orcinus.shadow.core.ui.orca.orcaString
-import app.orcinus.shadow.core.ui.orca.rememberOrcaWebText
 import app.orcinus.shadow.core.ui.settings.AddFilamentPresetDialog
 import app.orcinus.shadow.core.ui.settings.CreateFilamentDialog
 import app.orcinus.shadow.core.ui.settings.CreatePresetSuccessfulDialog
@@ -129,7 +128,6 @@ private fun SetupWizardScreen(
     onEditFilamentPreset: (filamentId: String, preset: String) -> Unit,
 ) {
     val colors = OrcaTheme.colors
-    val webText = rememberOrcaWebText()
     Column(
         Modifier
             .fillMaxSize()
@@ -139,7 +137,7 @@ private fun SetupWizardScreen(
             title = when (state.page) {
                 SetupPage.PRINTERS -> stringResource(R.string.printer_selection)
                 SetupPage.FILAMENTS -> stringResource(R.string.filament_selection)
-                SetupPage.STEALTH -> webText("orca3", "Stealth Mode")
+                SetupPage.STEALTH -> orcaString("Stealth Mode")
             },
             backDescription = stringResource(R.string.back),
             onBack = viewModel::back,
@@ -360,7 +358,6 @@ private fun Cover(path: String, modifier: Modifier) {
 @Composable
 private fun StealthPageContent(enabled: Boolean, onChange: (Boolean) -> Unit) {
     val colors = OrcaTheme.colors
-    val webText = rememberOrcaWebText()
     Column(
         Modifier
             .fillMaxSize()
@@ -370,15 +367,12 @@ private fun StealthPageContent(enabled: Boolean, onChange: (Boolean) -> Unit) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
-            webText(
-                "orca4",
-                "This disables all cloud features, including Orca Cloud profile syncing. Users who prefer to work entirely offline can enable this option.",
-            ),
+            orcaString("This disables all cloud features, including Orca Cloud profile syncing. Users who prefer to work entirely offline can enable this option."),
             color = colors.text,
             style = OrcaTheme.typography.body14,
         )
         Text(
-            webText("orca12", "Note: When Stealth Mode is enabled, your user profiles will not be backed up to Orca Cloud."),
+            orcaString("Note: When Stealth Mode is enabled, your user profiles will not be backed up to Orca Cloud."),
             color = colors.textSide,
             style = OrcaTheme.typography.body13,
         )
@@ -390,7 +384,7 @@ private fun StealthPageContent(enabled: Boolean, onChange: (Boolean) -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             OrcaCheckBox(checked = enabled, onCheckedChange = null)
-            Text(webText("orca5", "Enable Stealth Mode."), color = colors.text, style = OrcaTheme.typography.body14)
+            Text(orcaString("Enable Stealth Mode."), color = colors.text, style = OrcaTheme.typography.body14)
         }
     }
 }

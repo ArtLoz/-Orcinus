@@ -60,6 +60,7 @@ import app.orcinus.shadow.domain.plate.AssemblySectionUseCase
 import app.orcinus.shadow.domain.plate.AutoSliceUseCase
 import app.orcinus.shadow.domain.plate.ApplySimplifyUseCase
 import app.orcinus.shadow.domain.plate.BedShapeFilesUseCase
+import app.orcinus.shadow.domain.plate.BeltPurgeTowerUpdates
 import app.orcinus.shadow.domain.plate.BrowsePrintHostsUseCase
 import app.orcinus.shadow.domain.plate.CalibrateUseCase
 import app.orcinus.shadow.domain.plate.CloudLoginUseCase
@@ -102,6 +103,7 @@ import app.orcinus.shadow.domain.plate.FlushVolumesWarning
 import app.orcinus.shadow.domain.plate.GcodeSender
 import app.orcinus.shadow.domain.plate.GetSetupFilamentsUseCase
 import app.orcinus.shadow.domain.plate.GetSetupPrintersUseCase
+import app.orcinus.shadow.domain.plate.ImexSliceWarnings
 import app.orcinus.shadow.domain.plate.ImportConfigUseCase
 import app.orcinus.shadow.domain.plate.InvalidateCutInfoUseCase
 import app.orcinus.shadow.domain.plate.ListHostPrintersUseCase
@@ -112,7 +114,7 @@ import app.orcinus.shadow.domain.plate.MeasureUseCase
 import app.orcinus.shadow.domain.plate.MeshBooleanUseCase
 import app.orcinus.shadow.domain.plate.MovePlateToFrontUseCase
 import app.orcinus.shadow.domain.plate.MoveWipeTowerUseCase
-import app.orcinus.shadow.domain.plate.ObjColorPrompt
+import app.orcinus.shadow.domain.plate.ObjCompanionsPrompt
 import app.orcinus.shadow.domain.plate.ObjectMeshRetention
 import app.orcinus.shadow.domain.plate.ObjectOrderUseCase
 import app.orcinus.shadow.domain.plate.ObjectTableUseCase
@@ -137,6 +139,7 @@ import app.orcinus.shadow.domain.plate.PlatePresets
 import app.orcinus.shadow.domain.plate.PlateThumbnailRenderer
 import app.orcinus.shadow.domain.plate.PresetBundlesUseCase
 import app.orcinus.shadow.domain.plate.PresetSettingsTabs
+import app.orcinus.shadow.domain.plate.PrimitiveSizePrompt
 import app.orcinus.shadow.domain.plate.PrintHostCertificateUseCase
 import app.orcinus.shadow.domain.plate.PrintHostDiscovery
 import app.orcinus.shadow.domain.plate.PrintHostJobQueue
@@ -162,6 +165,9 @@ import app.orcinus.shadow.domain.plate.CanvasRequestsUseCase
 import app.orcinus.shadow.domain.plate.ObjectListColumnsUseCase
 import app.orcinus.shadow.domain.plate.PickListItemUseCase
 import app.orcinus.shadow.domain.plate.SaveProjectUseCase
+import app.orcinus.shadow.domain.plate.SectionViewCutUseCase
+import app.orcinus.shadow.domain.plate.SectionViewStore
+import app.orcinus.shadow.domain.plate.XrayViewStore
 import app.orcinus.shadow.domain.plate.SelectLayerRangeUseCase
 import app.orcinus.shadow.domain.plate.SelectObjectPartUseCase
 import app.orcinus.shadow.domain.plate.SelectPlateObjectUseCase
@@ -180,6 +186,8 @@ import app.orcinus.shadow.domain.plate.SetGizmoOpenUseCase
 import app.orcinus.shadow.domain.plate.SetNumberOfInstancesUseCase
 import app.orcinus.shadow.domain.plate.SetPlateObjectAutoDropUseCase
 import app.orcinus.shadow.domain.plate.SetPlateObjectPrintableUseCase
+import app.orcinus.shadow.domain.plate.SetImexHeadFilamentUseCase
+import app.orcinus.shadow.domain.plate.SetPlateImexModeUseCase
 import app.orcinus.shadow.domain.plate.SetPlateSettingsUseCase
 import app.orcinus.shadow.domain.plate.SetSettingsScopeUseCase
 import app.orcinus.shadow.domain.plate.SetSliceModeUseCase
@@ -194,16 +202,21 @@ import app.orcinus.shadow.domain.plate.TakePlateSnapshotUseCase
 import app.orcinus.shadow.domain.plate.TestPhysicalPrinterUseCase
 import app.orcinus.shadow.domain.plate.TextFontsUseCase
 import app.orcinus.shadow.domain.plate.TextStylesUseCase
+import app.orcinus.shadow.domain.plate.TextureDisplacementUseCase
+import app.orcinus.shadow.domain.plate.TextureImportPrompt
 import app.orcinus.shadow.domain.plate.UndoRedoPlateUseCase
 import app.orcinus.shadow.domain.plate.UndoStackMemoryLimit
 import app.orcinus.shadow.domain.plate.UpdateFlushVolumesUseCase
 import app.orcinus.shadow.domain.plate.OverhangUpdates
+import app.orcinus.shadow.domain.plate.CenterOfMassUpdates
 import app.orcinus.shadow.domain.plate.PlateValidationUpdates
 import app.orcinus.shadow.domain.plate.VolumeMenuUseCase
 import app.orcinus.shadow.domain.plate.WipeTowerUpdates
 import app.orcinus.shadow.domain.preferences.AppPreferences
+import app.orcinus.shadow.domain.preferences.ColorPickerPreferences
 import app.orcinus.shadow.domain.preferences.RecentSendChoicesUseCase
 import app.orcinus.shadow.domain.preferences.SetPreferenceUseCase
+import app.orcinus.shadow.domain.preferences.SpeedDialPreferences
 import app.orcinus.shadow.feature.about.NoticeViewModel
 import app.orcinus.shadow.feature.about.NetworkTestViewModel
 import app.orcinus.shadow.feature.about.ThirdPartyViewModel
@@ -238,12 +251,14 @@ import app.orcinus.shadow.storage.android.AppDocumentExport
 import app.orcinus.shadow.storage.android.AppDocumentFolders
 import app.orcinus.shadow.storage.android.AppFileShare
 import app.orcinus.shadow.storage.android.AppGcodeOutputs
+import app.orcinus.shadow.storage.android.AppModelCompanions
 import app.orcinus.shadow.storage.android.AppModelSources
 import app.orcinus.shadow.storage.android.AppPlateCache
 import app.orcinus.shadow.storage.android.AppProjectBackupFiles
 import app.orcinus.shadow.storage.android.AppProjectInfoFiles
 import app.orcinus.shadow.storage.android.AppSceneFiles
 import app.orcinus.shadow.storage.android.ContentResolverModelFileImporter
+import app.orcinus.shadow.ui.SpeedDialViewModel
 import java.io.File
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
@@ -271,6 +286,9 @@ class AppContainer(context: Context) : AboutViewModelFactory {
 
     // OrcaSlicer's Preferences, which the engine keeps in its app configuration.
     private val appPreferences = AppPreferences(engine)
+
+    /** ColorPickerDialog's favorites and palette sidebar, in the engine's app configuration. */
+    val colorPickerPreferences = ColorPickerPreferences(engine)
 
     /** The app's access to documents, which the recent projects and the model files' documents keep. */
     private val documentAccess = AppDocumentAccess(applicationContext)
@@ -363,8 +381,12 @@ class AppContainer(context: Context) : AboutViewModelFactory {
         EnginePlateSync(engine, plateRepository, placePlateObjects, applicationScope).start()
         // The wipe tower follows the plate, as the desktop canvas rebuilds it.
         wipeTowerUpdates.start()
+        // update_background_process()'s ensure_belt_purge_tower(): a belt printer's purge prisms follow the plates.
+        BeltPurgeTowerUpdates(engine, sceneFiles, plateRepository, applicationScope).start()
         // The overhangs' angle follows the support settings of the edited presets.
         OverhangUpdates(engine, plateRepository, applicationScope).start()
+        // The center of mass markers weigh the objects while "Center of mass" is on.
+        CenterOfMassUpdates(engine, plateRepository, appPreferences, applicationScope).start()
         // The colours painted on the objects, which the 3D view draws over them.
         PaintedColorUpdates(engine, sceneFiles, plateRepository, applicationScope).start()
         // Sidebar::set_flushing_volume_warning(): the flushing button's mark.
@@ -387,6 +409,10 @@ class AppContainer(context: Context) : AboutViewModelFactory {
     val startEngine = StartEngineUseCase(GetEngineStatusUseCase(engine), engine, platePresets, sceneFiles, plateCache, plateRepository, appPreferences) {
         profileUpdates.syncAtStartup()
         applicationScope.launch { arrangeSettings.load() }
+        // GUI_App::on_init_inner(): Space opens the Speed Dial by default, which the Preferences then show.
+        applicationScope.launch {
+            if (appPreferences[AppConfigKeys.ENABLE_SPEED_DIAL].isEmpty()) appPreferences.set(AppConfigKeys.ENABLE_SPEED_DIAL, "true")
+        }
     }
     // The desktop app renders the G-code thumbnails with its 3D view's
     // renderer; the app's renderer draws them offscreen before it slices.
@@ -395,8 +421,8 @@ class AppContainer(context: Context) : AboutViewModelFactory {
         thumbnailRenderer.render(objects, plate, origin, colors, sizes, picture, fileFor, thumbnailSmoothNormals())
     }
 
-    /** The realistic view with "Smooth normals", whose volumes the thumbnails are drawn with. */
-    private fun thumbnailSmoothNormals(): Boolean = appPreferences.canvas.value.let { it.realistic && it.smoothNormals }
+    /** "Smooth normals", whose volumes the thumbnails are drawn with (GLModel::init_from()). */
+    private fun thumbnailSmoothNormals(): Boolean = appPreferences.canvas.value.smoothNormals
     private val renderThumbnails = RenderThumbnailsUseCase(
         engine = engine,
         renderer = plateThumbnails,
@@ -412,7 +438,9 @@ class AppContainer(context: Context) : AboutViewModelFactory {
         projectModelName = { directory -> withContext(Dispatchers.IO) { AppProjectInfoFiles(applicationContext).read(directory).modelName } },
     )
     private val sliceAllPlates = SliceAllPlatesUseCase(slicePlate, plateRepository, applicationScope)
-    val sliceAction = SliceActionUseCase(slicePlate, sliceAllPlates, plateRepository)
+    /** Plater's IDEX/IQEX parallel mode warnings before the slice button slices. */
+    val imexSliceWarnings = ImexSliceWarnings(engine, appPreferences, plateRepository)
+    val sliceAction = SliceActionUseCase(slicePlate, sliceAllPlates, plateRepository, imexSliceWarnings, applicationScope)
     val setSliceMode = SetSliceModeUseCase(plateRepository)
     /** Android's share sheet for the G-code and the project. */
     private val fileShare = AppFileShare(applicationContext, "${applicationContext.packageName}.files")
@@ -443,16 +471,21 @@ class AppContainer(context: Context) : AboutViewModelFactory {
 
     // StepMeshDialog, which a load or a replacement of a STEP file waits for.
     val stepMeshPrompt = StepMeshPrompt(engine, appPreferences, plateRepository)
-    val objColorPrompt = ObjColorPrompt(
+    // TextureImportDialog, which a load of a file with a texture or colours waits for.
+    /** PrimitiveSizeDialog, which the Prepare page and the object list both open. */
+    val primitiveSizePrompt by lazy { PrimitiveSizePrompt(appPreferences, engine, plateRepository) }
+
+    val texturePrompt = TextureImportPrompt(
         engine,
-        engine,
-        platePresets,
-        flushVolumes,
+        { physical, mixed -> plateFilaments.addForImport(physical, mixed) },
         plateRepository,
         applicationScope,
         sceneFiles,
-        { plateObject, colors, view, size, file -> thumbnailRenderer.renderObject(plateObject, colors, view, size, file, thumbnailSmoothNormals()) },
+        engine,
     )
+
+    /** The folder of an OBJ file's MTL files and textures, which a load of it asks for when it cannot read them. */
+    val objCompanions = ObjCompanionsPrompt(AppModelCompanions(applicationContext), plateRepository)
 
     private val editPlateObject = EditPlateObjectUseCase(engine, sceneFiles, plateRepository, applicationScope)
 
@@ -481,10 +514,11 @@ class AppContainer(context: Context) : AboutViewModelFactory {
         applicationScope = applicationScope,
         preferences = appPreferences,
         stepMeshPrompt = stepMeshPrompt,
-        objColorPrompt = objColorPrompt,
+        texturePrompt = texturePrompt,
         editPlateObject = editPlateObject,
         recentProjects = recentProjects,
         loadGcode = loadGcode,
+        objCompanions = objCompanions,
     )
 
     /** Files another app hands over, and "Import Zip Archive". */
@@ -717,7 +751,6 @@ class AppContainer(context: Context) : AboutViewModelFactory {
         sceneFiles,
         plateRepository,
         applicationScope,
-        objColorPrompt,
     )
     val dismissPlateNotice = DismissPlateNoticeUseCase(plateRepository, appPreferences, applicationScope)
     private val dismissPlateProblem = DismissPlateProblemUseCase(plateRepository)
@@ -798,6 +831,19 @@ class AppContainer(context: Context) : AboutViewModelFactory {
                 AppDocumentFolders(applicationContext),
                 plateRepository,
             ),
+            textureDisplacement = TextureDisplacementUseCase(
+                engine,
+                sceneFiles,
+                plateRepository,
+                ImportModelUseCase(modelFiles),
+                { physical, mixed -> plateFilaments.addForImport(physical, mixed) },
+            ),
+            sectionView = sectionViewStore,
+            sectionViewCut = SectionViewCutUseCase(engine, sceneFiles, plateRepository),
+            primitiveSize = primitiveSizePrompt,
+            plateImexMode = SetPlateImexModeUseCase(plateRepository),
+            imexHeadFilament = SetImexHeadFilamentUseCase(plateRepository),
+            xrayView = xrayViewStore,
             replaceObjectVolume = replaceObjectVolume,
             openSimplify = openSimplify,
             previewSimplify = PreviewSimplifyUseCase(engine, sceneFiles, plateRepository),
@@ -861,7 +907,15 @@ class AppContainer(context: Context) : AboutViewModelFactory {
         openSimplify = openSimplify,
         findValidationSetting = FindValidationSettingUseCase(settingsTabs),
         saveProject = saveProject,
+        sectionView = sectionViewStore,
+        xrayView = xrayViewStore,
     )
+
+    /** The canvas section view the Prepare and Preview pages share while the app runs. */
+    private val sectionViewStore by lazy { SectionViewStore() }
+
+    /** The canvas menu's "X-Ray" the Prepare and Preview pages share while the app runs. */
+    private val xrayViewStore by lazy { XrayViewStore() }
 
     fun deviceViewModel() = DeviceViewModel(observePlate, devicePage, appPreferences)
 
@@ -889,6 +943,19 @@ class AppContainer(context: Context) : AboutViewModelFactory {
     val appLanguage = AndroidAppLanguage(applicationContext)
 
     fun preferencesViewModel() = PreferencesViewModel(appPreferences, setPreference, appLanguage)
+
+    /** The Speed Dial's pins, run history and footer state, in OrcaSlicer.conf's "speed_dial" section. */
+    private val speedDialPreferences = SpeedDialPreferences(engine)
+
+    fun speedDialViewModel() = SpeedDialViewModel(
+        preferences = speedDialPreferences,
+        appPreferences = appPreferences,
+        setPreference = setPreference,
+        settingsTabs = settingsTabs,
+        recentProjects = recentProjects,
+        addModelToPlate = addModelToPlate,
+        observePlate = observePlate,
+    )
 
     fun sidebarViewModel() = SidebarViewModel(
         observePlate = observePlate,
@@ -977,6 +1044,8 @@ class AppContainer(context: Context) : AboutViewModelFactory {
         objectColumns = ObjectListColumnsUseCase(sceneFiles, plateRepository, placePlateObject),
         canvasRequests = canvasRequests,
         preferences = appPreferences,
+        primitiveSize = primitiveSizePrompt,
+        openFiles = openFiles,
     )
 
     fun presetSettingsViewModel(kind: PresetKind) = PresetSettingsViewModel(
@@ -986,6 +1055,7 @@ class AppContainer(context: Context) : AboutViewModelFactory {
         settingsTabs = settingsTabs,
         setBedShape = setBedShape,
         bedShapeFiles = bedShapeFiles,
+        preferences = appPreferences,
     )
 
     // The Parameter Table (ObjectTableDialog), which the sidebar and the object menus open.

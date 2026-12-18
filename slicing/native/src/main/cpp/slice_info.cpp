@@ -144,7 +144,7 @@ bool read_slice_info(const std::string& path, Slic3r::PlateData& plate, Slic3r::
         plate.toolpath_outside = j.at("toolpath_outside").get<bool>();
         plate.timelapse_warning_code = j.at("timelapse_warning_code").get<int>();
         plate.is_label_object_enabled = j.at("is_label_object_enabled").get<bool>();
-        plate.limit_filament_maps = j.at("limit_filament_maps").get<std::vector<int>>();
+        plate.limit_filament_maps = j.at("limit_filament_maps").get<std::vector<std::uint64_t>>();
         for (const nlohmann::json& entry : j.at("layer_filaments")) {
             plate.layer_filaments[entry.at("filaments").get<std::vector<unsigned int>>()] = entry.at("layers").get<std::vector<std::pair<int, int>>>();
         }

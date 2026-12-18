@@ -1,5 +1,6 @@
 package app.orcinus.shadow.ui
 
+import android.net.Uri
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -52,6 +53,7 @@ import app.orcinus.shadow.core.designsystem.layout.OrcaSidebarLayout
 import app.orcinus.shadow.core.designsystem.layout.OrcaWindowLayout
 import app.orcinus.shadow.core.designsystem.layout.currentOrcaSidebarDocked
 import app.orcinus.shadow.core.designsystem.layout.currentOrcaWindowLayout
+import app.orcinus.shadow.core.designsystem.theme.OrcaTheme
 import app.orcinus.shadow.core.model.ArchiveEntry
 import app.orcinus.shadow.core.model.ArchivePreview
 import app.orcinus.shadow.core.model.DialogIcon
@@ -69,13 +71,18 @@ import app.orcinus.shadow.core.model.SettingsDialog
 import app.orcinus.shadow.core.model.SettingsItem
 import app.orcinus.shadow.core.model.ShortcutPage
 import app.orcinus.shadow.core.model.SliceMode
+import app.orcinus.shadow.core.model.SpeedDialAction
+import app.orcinus.shadow.core.model.SpeedDialTab
 import app.orcinus.shadow.core.model.StepMeshChoice
+import app.orcinus.shadow.core.model.TexturePreviewMode
 import app.orcinus.shadow.core.model.notificationLevel
+import app.orcinus.shadow.core.model.previewPalette
 import app.orcinus.shadow.core.ui.orca.orcaString
 import app.orcinus.shadow.core.ui.plate.ArchivePreviewSheet
+import app.orcinus.shadow.core.ui.plate.ImexWarningDialog
 import app.orcinus.shadow.core.ui.plate.LoadProgressDialog
-import app.orcinus.shadow.core.ui.plate.ObjColorActions
-import app.orcinus.shadow.core.ui.plate.ObjColorDialog
+import app.orcinus.shadow.core.ui.plate.ObjFolderDialog
+import app.orcinus.shadow.core.ui.plate.PrimitiveSizeDialog
 import app.orcinus.shadow.core.ui.plate.ProfileUpdateDialog
 import app.orcinus.shadow.core.ui.plate.ProjectDropSheet
 import app.orcinus.shadow.core.ui.plate.ProjectPresetChangesDialog
@@ -83,6 +90,8 @@ import app.orcinus.shadow.core.ui.plate.ProjectRestoreDialog
 import app.orcinus.shadow.core.ui.plate.ProjectSaveChangesDialog
 import app.orcinus.shadow.core.ui.plate.SliceButton
 import app.orcinus.shadow.core.ui.plate.StepMeshDialog
+import app.orcinus.shadow.core.ui.plate.TextureImportActions
+import app.orcinus.shadow.core.ui.plate.TextureImportDialog
 import app.orcinus.shadow.core.ui.settings.SettingsNoticeDialog
 import app.orcinus.shadow.core.ui.settings.SettingsQuestionDialog
 import app.orcinus.shadow.core.ui.shortcuts.LocalKeyboardShortcuts
@@ -91,9 +100,11 @@ import app.orcinus.shadow.domain.plate.AddModelToPlateUseCase
 import app.orcinus.shadow.domain.plate.AnswerPlateQuestionUseCase
 import app.orcinus.shadow.domain.plate.AutoSliceUseCase
 import app.orcinus.shadow.domain.plate.DismissPlateNoticeUseCase
-import app.orcinus.shadow.domain.plate.ObjColorPrompt
+import app.orcinus.shadow.domain.plate.ImexSliceWarnings
+import app.orcinus.shadow.domain.plate.ObjCompanionsPrompt
 import app.orcinus.shadow.domain.plate.ObservePlateUseCase
 import app.orcinus.shadow.domain.plate.OpenFilesUseCase
+import app.orcinus.shadow.domain.plate.PrimitiveSizePrompt
 import app.orcinus.shadow.domain.plate.ProfileUpdatesUseCase
 import app.orcinus.shadow.domain.plate.ProjectBackupUseCase
 import app.orcinus.shadow.domain.plate.ProjectLifecycleUseCase
@@ -102,6 +113,7 @@ import app.orcinus.shadow.domain.plate.SetSliceModeUseCase
 import app.orcinus.shadow.domain.plate.SliceActionUseCase
 import app.orcinus.shadow.domain.plate.StartEngineUseCase
 import app.orcinus.shadow.domain.plate.StepMeshPrompt
+import app.orcinus.shadow.domain.plate.TextureImportPrompt
 import app.orcinus.shadow.feature.about.navigation.AboutNavKey
 import app.orcinus.shadow.feature.about.navigation.NetworkTestNavKey
 import app.orcinus.shadow.feature.about.navigation.TroubleshootNavKey
@@ -131,6 +143,8 @@ import app.orcinus.shadow.feature.sidebar.PlateSidebar
 import app.orcinus.shadow.feature.sidebar.PresetWizardPage
 import app.orcinus.shadow.feature.sidebar.ProjectShortcuts
 import app.orcinus.shadow.feature.sidebar.R as SidebarR
+import app.orcinus.shadow.render.scene.ColoredMesh
+import app.orcinus.shadow.render.scene.TexturePreview
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -156,9 +170,15 @@ class AppShellViewModel(
     val defaultPage: Flow<String?>,
     private val openFiles: OpenFilesUseCase,
     private val reloadFromDisk: ReloadFromDiskUseCase,
-    /** ObjColorDialog's panel and answer. */
-    val objColorPrompt: ObjColorPrompt,
+    /** TextureImportDialog's controls and answer. */
+    val texturePrompt: TextureImportPrompt,
+    /** PrimitiveSizeDialog's question and answer. */
+    val primitiveSizePrompt: PrimitiveSizePrompt,
     private val profileUpdates: ProfileUpdatesUseCase,
+    /** The IDEX/IQEX parallel mode warning before the slice button slices, and its answer. */
+    val imexSliceWarnings: ImexSliceWarnings? = null,
+    /** The folder of an OBJ file's MTL files and textures, which its load waits for. */
+    private val objCompanions: ObjCompanionsPrompt? = null,
 ) : ViewModel() {
     val plate: StateFlow<PlateState> = observePlate()
 
@@ -207,7 +227,7 @@ class AppShellViewModel(
 
     fun answerPresetChanges(answer: PresetChangesAnswer?, remember: Boolean) = projectLifecycle.answerPresetChanges(answer, remember)
 
-    /** "Previous unsaved project detected, do you want to restore it?" */
+    /** "Previously unsaved items have been detected. Do you want to restore them?" */
     fun answerRestore(yes: Boolean) = projectBackup.answerRestore(yes)
 
     suspend fun checkPresetName(kind: PresetKind, name: String): PresetNameOutcome = presetNames(kind, name)
@@ -220,7 +240,10 @@ class AppShellViewModel(
     /** "Reload from disk": the file the user picked for one the app can no longer read; null for Cancel. */
     fun reloadPick(document: ExternalDocumentReference?) = reloadFromDisk.pick(document)
 
-    /** "Do you want to replace it ?" of "Reload from disk". */
+    /** The folder the user picked for an OBJ file's MTL files and textures; null loads it without them. */
+    fun answerObjFolder(folder: ExternalDocumentReference?) = objCompanions?.answer(folder)
+
+    /** "Do you want to replace it?" of "Reload from disk". */
     fun reloadReplace(yes: Boolean) = reloadFromDisk.replace(yes)
 
     /** MsgUpdateConfig's OK, which installs the configuration packages, or Cancel. */
@@ -264,8 +287,11 @@ fun OrcinusApp(
             container.defaultPage,
             container.openFiles,
             container.reloadFromDisk,
-            container.objColorPrompt,
+            container.texturePrompt,
+            container.primitiveSizePrompt,
             container.profileUpdates,
+            container.imexSliceWarnings,
+            container.objCompanions,
         )
     }
     val backStack = rememberNavBackStack(WorkspaceNavKey)
@@ -416,7 +442,10 @@ private fun Workspace(
     val projectPrompt = plate.projectPrompt
     val reloadPrompt = plate.reloadPrompt
     val stepMesh = plate.stepMesh
-    val objColor = plate.objColor
+    val textureImport = plate.textureImport
+    val objFolder = plate.objFolder
+    val primitiveSize = shell.primitiveSizePrompt.question.collectAsStateWithLifecycle().value
+    val imexWarning = shell.imexSliceWarnings?.question?.collectAsStateWithLifecycle()?.value
     val profileUpdates = plate.profileUpdates?.takeIf { it.confirming }
     val archivePreview = shell.archivePreview.collectAsStateWithLifecycle().value
     // "Reload from disk"'s file dialog for a file the app can no longer read.
@@ -425,23 +454,63 @@ private fun Workspace(
         reloadPicking = false
         shell.reloadPick(uri?.let { ExternalDocumentReference(it.toString()) })
     }
+    // The system's folder picker for an OBJ file's MTL files and textures.
+    var objFolderPicking by remember { mutableStateOf(false) }
+    val objFolderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        objFolderPicking = false
+        shell.answerObjFolder(uri?.let { ExternalDocumentReference(it.toString()) })
+    }
     when {
         loadProgress != null -> LoadProgressDialog(loadProgress, onCancel = shell::cancelLoad)
         notice != null -> SettingsNoticeDialog(notice, onDismissChecked = shell::dismissNotice)
         question != null -> SettingsQuestionDialog(question, onAnswerChecked = shell::answer, onCancel = shell::cancelQuestion)
+        primitiveSize != null -> PrimitiveSizeDialog(primitiveSize, onAnswer = shell.primitiveSizePrompt::answer, onCancel = shell.primitiveSizePrompt::cancel)
+        imexWarning != null -> ImexWarningDialog(imexWarning) { yes, dontShowAgain -> shell.imexSliceWarnings?.answer(yes, dontShowAgain) }
         stepMesh != null -> StepMeshDialog(stepMesh, countTriangles = shell::stepTriangleCount, onAnswer = shell::answerStepMesh)
-        objColor != null -> ObjColorDialog(
-            objColor,
-            ObjColorActions(
-                setClusterNumber = shell.objColorPrompt::setClusterNumber,
-                setView = shell.objColorPrompt::setView,
-                select = shell.objColorPrompt::select,
-                append = shell.objColorPrompt::append,
-                colorMatch = shell.objColorPrompt::colorMatch,
-                reset = shell.objColorPrompt::reset,
-                answer = shell.objColorPrompt::answer,
-            ),
+        objFolder != null && !objFolderPicking -> ObjFolderDialog(
+            objFolder,
+            onChoose = {
+                objFolderPicking = true
+                objFolderPicker.launch(objFolder.folder?.let { Uri.parse(it.value) })
+            },
+            onSkip = { shell.answerObjFolder(null) },
         )
+        textureImport != null -> TextureImportDialog(
+            textureImport,
+            TextureImportActions(
+                setColorCount = shell.texturePrompt::setColorCount,
+                setSmooth = shell.texturePrompt::setSmooth,
+                apply = shell.texturePrompt::apply,
+                auto = shell.texturePrompt::auto,
+                cancelComputation = shell.texturePrompt::cancelComputation,
+                setAutoMerge = shell.texturePrompt::setAutoMerge,
+                setView = shell.texturePrompt::setView,
+                select = shell.texturePrompt::select,
+                addMaterial = shell.texturePrompt::addMaterial,
+                answerRepair = shell.texturePrompt::answerRepair,
+                dismissFailure = shell.texturePrompt::dismissFailure,
+                skip = shell.texturePrompt::skip,
+                confirm = shell.texturePrompt::confirm,
+                cancel = shell.texturePrompt::cancel,
+                autoMix = shell.texturePrompt::autoMix,
+                resetAutoMix = shell.texturePrompt::resetAutoMix,
+                decomposition = shell.texturePrompt::decomposition,
+                decompose = shell.texturePrompt::decompose,
+            ),
+        ) { dialog, resets, modifier ->
+            // TexturePreviewCanvas: the original mesh, or the painting in its or the filaments' colours.
+            TexturePreview(
+                original = dialog.question.originalMesh?.let { mesh ->
+                    dialog.question.originalColors?.let { ColoredMesh(mesh, it, dialog.question.originalTexture) }
+                },
+                painted = dialog.paintedMesh?.let { mesh -> dialog.paintedColors?.let { ColoredMesh(mesh, it) } },
+                showPainted = dialog.view != TexturePreviewMode.ORIGINAL,
+                palette = dialog.previewPalette(),
+                resets = resets,
+                background = OrcaTheme.colors.buttonBackground,
+                modifier = modifier,
+            )
+        }
         projectPrompt is ProjectPrompt.SaveChanges -> ProjectSaveChangesDialog(onAnswer = shell::answerSaveChanges)
         projectPrompt is ProjectPrompt.RestoreBackup -> ProjectRestoreDialog(onAnswer = shell::answerRestore)
         projectPrompt is ProjectPrompt.PresetChanges ->
@@ -474,7 +543,7 @@ private fun Workspace(
                 id = "reload_replace",
                 icon = DialogIcon.QUESTION,
                 title = listOf(OrcaText("Message")),
-                text = listOf(OrcaText("Do you want to replace it"), OrcaText("%s", listOf(" ?"))),
+                text = listOf(OrcaText("Do you want to replace it?")),
                 question = true,
                 yes = null,
                 no = null,
@@ -572,7 +641,7 @@ private fun Workspace(
                 id = "preview_only_hint",
                 icon = DialogIcon.WARNING,
                 title = listOf(OrcaText("Warning")),
-                text = listOf(OrcaText("%s", listOf(previewOnly.fileName + " ")), OrcaText("will be closed before creating a new model. Do you want to continue?")),
+                text = listOf(OrcaText("%s will be closed before creating a new model. Do you want to continue?", listOf(previewOnly.fileName))),
                 question = true,
                 yes = OrcaText("Yes"),
                 no = OrcaText("No"),
@@ -657,6 +726,20 @@ private fun Workspace(
         }
     }
     val tabIndex = destinations.indexOf(backStack.lastOrNull()).coerceAtLeast(0)
+    // The Speed Dial (GUI_App::open_speed_dial()), with the notebook's pages by their ids for "Go to tab...".
+    val speedDial = viewModel { container.speedDialViewModel() }
+    val speedDialKeyboard by speedDial.keyboardEnabled.collectAsStateWithLifecycle()
+    val tabIds = listOf(TAB_HOME, TAB_PREPARE, TAB_PREVIEW, TAB_MONITOR, TAB_PROJECT)
+    val deviceTitle = orcaString("Device")
+    val speedDialTabs = listOf(
+        // MainFrame adds the Home page without a label.
+        SpeedDialTab(TAB_HOME, ""),
+        SpeedDialTab(TAB_PREPARE, tabs[1].title),
+        SpeedDialTab(TAB_PREVIEW, tabs[2].title),
+        // tab_options()'s English label of the Device page, whose id is no English name.
+        SpeedDialTab(TAB_MONITOR, deviceTitle, SpeedDialAction.alias("Device", deviceTitle)),
+        SpeedDialTab(TAB_PROJECT, tabs[4].title),
+    )
     WorkspaceShortcuts(
         page = when (shownTab) {
             PrepareNavKey -> ShortcutPage.PREPARE
@@ -672,9 +755,24 @@ private fun Workspace(
             container.slicePlate()
         },
         onOpenPreferences = onOpenPreferences,
+        speedDialEnabled = speedDialKeyboard,
+        onOpenSpeedDial = speedDial::open,
     )
     // The File menu's shortcuts, which work with the sidebar collapsed too.
     ProjectShortcuts(createViewModel = container::sidebarViewModel)
+    SpeedDialHost(
+        viewModel = speedDial,
+        shownTab = tabIds.getOrNull(destinations.indexOf(shownTab)).orEmpty(),
+        tabs = speedDialTabs,
+        onShowTab = { id -> tabIds.indexOf(id).takeIf { it >= 0 }?.let(selectTab) },
+        onShowSidebar = { showSidebar(true) },
+        onOpenSetting = onOpenSetting,
+        onOpenPreferences = onOpenPreferences,
+        onOpenSetupWizard = { onOpenWizard(PresetWizardPage.GUIDE) },
+        onOpenTroubleshoot = onOpenTroubleshoot,
+        onOpenNetworkTest = onOpenNetworkTest,
+        onOpenAbout = onOpenAbout,
+    )
 
     OrcaSidebarLayout(
         modifier = Modifier.dragAndDropTarget(shouldStartDragAndDrop = { true }, target = fileDrop),
@@ -747,6 +845,10 @@ private fun Workspace(
                 },
                 createPrinterPending = createPrinterPending,
                 onCreatePrinterTaken = onCreatePrinterTaken,
+                onOpenSpeedDial = {
+                    sidebarOpened = false
+                    speedDial.open()
+                },
             )
         },
     ) {

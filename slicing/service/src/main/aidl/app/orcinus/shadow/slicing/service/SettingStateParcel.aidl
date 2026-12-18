@@ -1,5 +1,7 @@
 package app.orcinus.shadow.slicing.service;
 
+import app.orcinus.shadow.slicing.service.OrcaTextParcel;
+
 /** SettingState; the choices are parallel arrays, null for the definition's. */
 parcelable SettingStateParcel {
     String id;
@@ -17,4 +19,8 @@ parcelable SettingStateParcel {
     boolean mixed;
     boolean overrideEnabled;
     @nullable String[] listValues;
+    /** Why the field is disabled or its line hidden; empty for no reason. */
+    @nullable OrcaTextParcel[] disabledReason;
+    /** SettingState.savedListValues */
+    @nullable String[] savedListValues;
 }
