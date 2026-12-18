@@ -95,6 +95,37 @@ class OpenFilesUseCase(
     fun importZip(reference: ExternalDocumentReference) = open(listOf(reference))
 
     /**
+     * Plater::add_model() of the documents the user picked. The desktop app's
+     * file dialog offers no ZIP archive there (FT_MODEL), but the phone's
+     * document picker cannot leave them out: an archive picked is previewed
+     * as "Import Zip Archive" previews it, and the other files load as
+     * add_model() loads them.
+     */
+    fun addModels(references: List<ExternalDocumentReference>) {
+        if (references.isEmpty()) return
+        applicationScope.launch {
+            val (zips, files) = references.map { it to name(it) }.partition { it.second.endsWith(ZIP, ignoreCase = true) }
+            if (zips.isEmpty()) {
+                addModelToPlate(references)
+                return@launch
+            }
+            // MainFrame::can_add_models(): no model joins a G-code file or an exported file the preview shows.
+            if (repository.state.value.previewOnly != null) {
+                notice(AddModelToPlateUseCase.CANNOT_ADD_MODELS)
+                return@launch
+            }
+            opening.withLock {
+                zips.forEach { (zip, zipName) -> previewArchive(zip, zipName) }
+                if (files.isNotEmpty()) {
+                    awaitIdle()
+                    addModelToPlate(files.map { it.first })
+                    awaitIdle()
+                }
+            }
+        }
+    }
+
+    /**
      * PlaterDropTarget::OnDropFiles(): files dropped on the 3D view are one
      * SVG alone, which emboss_svg() places where it was dropped rather than
      * load_files() loading it.

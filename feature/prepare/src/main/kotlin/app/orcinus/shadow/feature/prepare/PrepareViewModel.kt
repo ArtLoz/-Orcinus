@@ -941,7 +941,7 @@ class PrepareViewModel(
     }
 
     /** The documents the user picked at once (Plater::add_file()). */
-    fun addModels(references: List<String>) = addModelToPlate(references.map(::ExternalDocumentReference))
+    fun addModels(references: List<String>) = openFiles.addModels(references.map(::ExternalDocumentReference))
 
     /** "Import Zip Archive": Plater::import_zip_archive() of the archive the user picked. */
     fun importZip(reference: String) = openFiles.importZip(ExternalDocumentReference(reference))

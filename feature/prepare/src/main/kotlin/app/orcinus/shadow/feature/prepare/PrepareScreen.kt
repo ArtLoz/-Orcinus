@@ -1512,9 +1512,12 @@ internal fun PrepareScreen(
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)),
         ) {
-            // The texture tool's UV editor (Plater's "uv_editor" pane): over the lower part of the view, or all of it,
-            // while it is open on a layer mapped with Unwrap; the tool's window gives it the room meanwhile.
+            // The texture tool's UV editor (Plater's "uv_editor" pane): over the lower part of the view, or all of it
+            // under the toolbar and the sidebar button, while it is open on a layer mapped with Unwrap; the tool's
+            // window gives it the room meanwhile.
             state.painting?.texture?.takeIf { it.uvEditor != null && it.unwrapLayer }?.let { texture ->
+                val expanded = texture.uvEditor?.expanded == true
+                val density = LocalDensity.current
                 TextureUvEditorPane(
                     texture,
                     textureActions.uv,
@@ -1522,7 +1525,8 @@ internal fun PrepareScreen(
                         .align(Alignment.BottomCenter)
                         .zIndex(2f)
                         .fillMaxWidth()
-                        .fillMaxHeight(if (texture.uvEditor?.expanded == true) 1f else UV_EDITOR_HEIGHT),
+                        .padding(top = if (expanded) with(density) { topControlsBottom.toDp() } + CanvasMargin else 0.dp)
+                        .fillMaxHeight(if (expanded) 1f else UV_EDITOR_HEIGHT),
                 )
             }
             // OrcaSlicer's 3D navigator and canvas toolbar (the View menu and the zoom button) of its

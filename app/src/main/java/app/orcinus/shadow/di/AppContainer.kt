@@ -1045,6 +1045,7 @@ class AppContainer(context: Context) : AboutViewModelFactory {
         canvasRequests = canvasRequests,
         preferences = appPreferences,
         primitiveSize = primitiveSizePrompt,
+        openFiles = openFiles,
     )
 
     fun presetSettingsViewModel(kind: PresetKind) = PresetSettingsViewModel(

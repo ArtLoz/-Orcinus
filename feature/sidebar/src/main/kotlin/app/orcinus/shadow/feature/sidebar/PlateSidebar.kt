@@ -281,6 +281,7 @@ import app.orcinus.shadow.domain.plate.ObjectListColumnsUseCase
 import app.orcinus.shadow.domain.plate.ObjectOrderUseCase
 import app.orcinus.shadow.domain.plate.ObservePlateUseCase
 import app.orcinus.shadow.domain.plate.ObservePrinterConnectionUseCase
+import app.orcinus.shadow.domain.plate.OpenFilesUseCase
 import app.orcinus.shadow.domain.plate.OpenSimplifyUseCase
 import app.orcinus.shadow.domain.plate.PasteFromClipboardUseCase
 import app.orcinus.shadow.domain.plate.PasteProcessSettingsUseCase
@@ -528,6 +529,8 @@ class SidebarViewModel(
     private val preferences: AppPreferences,
     /** PrimitiveSizeDialog before a shape is added. */
     private val primitiveSize: PrimitiveSizePrompt? = null,
+    /** A ZIP archive picked with the models, which "Import Zip Archive" previews. */
+    private val openFiles: OpenFilesUseCase? = null,
 ) : ViewModel() {
     /** What the Preferences change on the clone dialog. */
     val canvas: StateFlow<CanvasPreferences> = preferences.canvas
@@ -627,7 +630,7 @@ class SidebarViewModel(
 
     fun addHandyModel(model: HandyModel) = addModelToPlate.handy(model)
 
-    fun addModels(documents: List<ExternalDocumentReference>) = addModelToPlate(documents)
+    fun addModels(documents: List<ExternalDocumentReference>) = openFiles?.addModels(documents) ?: addModelToPlate(documents)
 
     /** Plater::new_project() */
     fun newProject() = projectLifecycle.newProject()

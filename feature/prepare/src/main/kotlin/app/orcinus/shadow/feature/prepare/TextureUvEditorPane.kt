@@ -45,6 +45,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.PointerInputChange
@@ -310,10 +311,10 @@ internal fun TextureUvEditorPane(texture: TextureToolMode, actions: TextureUvAct
                 modifier = Modifier.rotate(if (editor.expanded) 0f else 180f),
             )
             OrcaIconButton(
-                icon = DesignR.drawable.orca_cross,
+                icon = DesignR.drawable.orca_notification_close,
                 contentDescription = orcaString("Close"),
                 onClick = actions.close,
-                tint = colors.onCanvasPanel,
+                tint = Color.Unspecified,
             )
         }
         // ---- settings: what the next Unwrap will do ----
