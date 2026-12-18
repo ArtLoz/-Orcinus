@@ -11,12 +11,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -84,6 +86,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -756,65 +759,10 @@ internal fun PrepareRoute(
             setDeleteInput = viewModel::setMeshBooleanDeleteInput,
             apply = viewModel::applyMeshBoolean,
         ),
-        textureActions = TextureActions(
-            pick = viewModel::pickTexture,
-            choose = viewModel::textureChosen,
-            import = { texturePicker.launch(arrayOf("image/png", "image/jpeg", "image/bmp")) },
-            removeUserTexture = viewModel::removeUserTexture,
-            select = viewModel::selectTextureLayer,
-            remove = viewModel::removeTextureLayer,
-            move = viewModel::moveTextureLayer,
-            setLayer = viewModel::setTextureLayer,
-            commitLayer = viewModel::commitTextureLayer,
-            setQuality = viewModel::setTextureQuality,
-            commitQuality = viewModel::commitTextureQuality,
-            togglePreview = viewModel::toggleTexturePreview,
-            bake = viewModel::bakeTexture,
-            stop = viewModel::stopTexture,
-            setPro = viewModel::setTexturePro,
-            selectWholeModel = viewModel::selectWholeTextureModel,
-            setOptions = viewModel::setTextureOptions,
-            commitOptions = viewModel::commitTextureOptions,
-            setMesh = viewModel::setTextureMesh,
-            commitMesh = viewModel::commitTextureMesh,
-            toggleSubdivision = viewModel::toggleSubdivisionPreview,
-            subdivide = viewModel::subdivideTexture,
-            remesh = viewModel::remeshTexture,
-            smooth = viewModel::smoothTextureMesh,
-            setMapping = viewModel::setTextureMapping,
-            captureView = viewModel::captureTextureView,
-            setProjectOnlyVisible = viewModel::setTextureProjectOnlyVisible,
-            toggleFrame = viewModel::toggleTextureFrame,
-            setFrame = viewModel::setTextureFrame,
-            applyFrame = viewModel::applyTextureFrame,
-            clearFrame = viewModel::clearTextureFrame,
-            openAdjust = viewModel::openTextureAdjust,
-            setAdjust = viewModel::setTextureAdjust,
-            commitAdjust = viewModel::commitTextureAdjust,
-            closeAdjust = viewModel::closeTextureAdjust,
-            saveAdjust = viewModel::saveTextureAdjust,
-            moveTo = viewModel::moveTextureLayerTo,
-            setAutoUpdate = viewModel::setTextureAutoUpdate,
-            toggleWireframe = viewModel::toggleTextureWireframe,
-            toggleAdjustPlacement = viewModel::toggleTextureAdjust,
-            adjustPlacement = viewModel::adjustTexture,
-            endStroke = viewModel::endTextureStroke,
-            setView = viewModel::setTextureView,
-            openUvEditor = viewModel::openTextureUvEditor,
-            uv = TextureUvActions(
-                close = viewModel::closeTextureUvEditor,
-                expand = viewModel::expandTextureUvEditor,
-                command = viewModel::textureUvCommand,
-                setBackground = viewModel::setTextureUvBackground,
-                setSelectMode = viewModel::setTextureUvSelectMode,
-                setMarkSeams = viewModel::setTextureUvMarkSeams,
-                setSeamPath = viewModel::setTextureUvSeamPath,
-                toggleSnap = viewModel::toggleTextureUvSnap,
-                select = viewModel::selectTextureIslands,
-                drag = viewModel::dragTextureIslands,
-                editVertices = viewModel::editTextureUvVertices,
-                pickTexture = { state.painting?.texture?.activeSlot?.let(viewModel::pickTexture) },
-            ),
+        textureActions = textureActionsOf(
+            viewModel,
+            importTexture = { texturePicker.launch(arrayOf("image/png", "image/jpeg", "image/bmp")) },
+            activeSlot = { state.painting?.texture?.activeSlot },
         ),
         brimEarsActions = BrimEarsActions(
             toggle = viewModel::toggleBrimEars,
@@ -1512,23 +1460,7 @@ internal fun PrepareScreen(
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)),
         ) {
-            // The texture tool's UV editor (Plater's "uv_editor" pane): over the lower part of the view, or all of it
-            // under the toolbar and the sidebar button, while it is open on a layer mapped with Unwrap; the tool's
-            // window gives it the room meanwhile.
-            state.painting?.texture?.takeIf { it.uvEditor != null && it.unwrapLayer }?.let { texture ->
-                val expanded = texture.uvEditor?.expanded == true
-                val density = LocalDensity.current
-                TextureUvEditorPane(
-                    texture,
-                    textureActions.uv,
-                    Modifier
-                        .align(Alignment.BottomCenter)
-                        .zIndex(2f)
-                        .fillMaxWidth()
-                        .padding(top = if (expanded) with(density) { topControlsBottom.toDp() } + CanvasMargin else 0.dp)
-                        .fillMaxHeight(if (expanded) 1f else UV_EDITOR_HEIGHT),
-                )
-            }
+            state.painting?.texture?.let { texture -> UvEditorPane(texture, textureActions.uv) { topControlsBottom } }
             // OrcaSlicer's 3D navigator and canvas toolbar (the View menu and the zoom button) of its
             // bottom-left corner; a phone keeps them in the top right corner under the toolbar, as
             // mobile CAD apps place their view cube, clear of the plates, Undo and the slice button.
@@ -3249,19 +3181,29 @@ internal val LocalToolWindowFolds = compositionLocalOf<SnapshotStateMap<String, 
 /**
  * The window of a painting tool: its title with "Done", and its controls,
  * which fold away into the title row so the finger reaches the model under
- * them; the desktop window stands beside the model instead.
+ * them; the desktop window stands beside the model instead. [folded] are the
+ * tool's main actions, which stay in the title row while the controls are
+ * folded away, so painting and then using them needs no unfolding.
  */
 @Composable
-internal fun PaintingPanelFrame(title: String, done: String, onDone: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+internal fun PaintingPanelFrame(
+    title: String,
+    done: String,
+    onDone: () -> Unit,
+    folded: (@Composable RowScope.() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     val folds = LocalToolWindowFolds.current
     var ownExpanded by rememberSaveable { mutableStateOf(true) }
     val expanded = folds?.let { it[title] != true } ?: ownExpanded
     OrcaGizmoPanel {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
                 text = title,
                 color = OrcaTheme.colors.onCanvasPanel,
                 style = OrcaTheme.typography.head14,
+                maxLines = if (!expanded && folded != null) 1 else Int.MAX_VALUE,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
             OrcaIconButton(
@@ -3271,6 +3213,7 @@ internal fun PaintingPanelFrame(title: String, done: String, onDone: () -> Unit,
                 tint = OrcaTheme.colors.onCanvasPanel,
                 modifier = Modifier.rotate(if (expanded) 180f else 0f),
             )
+            if (!expanded) folded?.invoke(this)
             OrcaButton(
                 text = done,
                 size = OrcaButtonSize.Compact,
@@ -3288,6 +3231,96 @@ internal fun PaintingPanelFrame(title: String, done: String, onDone: () -> Unit,
         }
     }
 }
+
+/**
+ * The texture tool's UV editor (Plater's "uv_editor" pane): over the lower
+ * part of the view, or all of it under the toolbar and the sidebar button
+ * ([topControlsBottom], in pixels), while it is open on a layer mapped with
+ * Unwrap; the tool's window gives it the room meanwhile.
+ */
+@Composable
+private fun BoxScope.UvEditorPane(texture: TextureToolMode, actions: TextureUvActions, topControlsBottom: () -> Float) {
+    if (texture.uvEditor == null || !texture.unwrapLayer) return
+    val expanded = texture.uvEditor.expanded
+    val density = LocalDensity.current
+    TextureUvEditorPane(
+        texture,
+        actions,
+        Modifier
+            .align(Alignment.BottomCenter)
+            .zIndex(2f)
+            .fillMaxWidth()
+            .padding(top = if (expanded) with(density) { topControlsBottom().toDp() } + CanvasMargin else 0.dp)
+            .fillMaxHeight(if (expanded) 1f else UV_EDITOR_HEIGHT),
+    )
+}
+
+/**
+ * The texture tool's actions: built apart from PrepareRoute, which the JVM's
+ * limit on a method's size would otherwise not take. [importTexture] opens
+ * the document picker for an image; [activeSlot] is the layer the UV
+ * editor's thumbnail picks a texture for.
+ */
+private fun textureActionsOf(viewModel: PrepareViewModel, importTexture: () -> Unit, activeSlot: () -> Int?) = TextureActions(
+        pick = viewModel::pickTexture,
+        choose = viewModel::textureChosen,
+        import = importTexture,
+        removeUserTexture = viewModel::removeUserTexture,
+        select = viewModel::selectTextureLayer,
+        remove = viewModel::removeTextureLayer,
+        move = viewModel::moveTextureLayer,
+        setLayer = viewModel::setTextureLayer,
+        commitLayer = viewModel::commitTextureLayer,
+        setQuality = viewModel::setTextureQuality,
+        commitQuality = viewModel::commitTextureQuality,
+        togglePreview = viewModel::toggleTexturePreview,
+        bake = viewModel::bakeTexture,
+        stop = viewModel::stopTexture,
+        setPro = viewModel::setTexturePro,
+        selectWholeModel = viewModel::selectWholeTextureModel,
+        setOptions = viewModel::setTextureOptions,
+        commitOptions = viewModel::commitTextureOptions,
+        setMesh = viewModel::setTextureMesh,
+        commitMesh = viewModel::commitTextureMesh,
+        toggleSubdivision = viewModel::toggleSubdivisionPreview,
+        subdivide = viewModel::subdivideTexture,
+        remesh = viewModel::remeshTexture,
+        smooth = viewModel::smoothTextureMesh,
+        setMapping = viewModel::setTextureMapping,
+        captureView = viewModel::captureTextureView,
+        setProjectOnlyVisible = viewModel::setTextureProjectOnlyVisible,
+        toggleFrame = viewModel::toggleTextureFrame,
+        setFrame = viewModel::setTextureFrame,
+        applyFrame = viewModel::applyTextureFrame,
+        clearFrame = viewModel::clearTextureFrame,
+        openAdjust = viewModel::openTextureAdjust,
+        setAdjust = viewModel::setTextureAdjust,
+        commitAdjust = viewModel::commitTextureAdjust,
+        closeAdjust = viewModel::closeTextureAdjust,
+        saveAdjust = viewModel::saveTextureAdjust,
+        moveTo = viewModel::moveTextureLayerTo,
+        setAutoUpdate = viewModel::setTextureAutoUpdate,
+        toggleWireframe = viewModel::toggleTextureWireframe,
+        toggleAdjustPlacement = viewModel::toggleTextureAdjust,
+        adjustPlacement = viewModel::adjustTexture,
+        endStroke = viewModel::endTextureStroke,
+        setView = viewModel::setTextureView,
+        openUvEditor = viewModel::openTextureUvEditor,
+        uv = TextureUvActions(
+            close = viewModel::closeTextureUvEditor,
+            expand = viewModel::expandTextureUvEditor,
+            command = viewModel::textureUvCommand,
+            setBackground = viewModel::setTextureUvBackground,
+            setSelectMode = viewModel::setTextureUvSelectMode,
+            setMarkSeams = viewModel::setTextureUvMarkSeams,
+            setSeamPath = viewModel::setTextureUvSeamPath,
+            toggleSnap = viewModel::toggleTextureUvSnap,
+            select = viewModel::selectTextureIslands,
+            drag = viewModel::dragTextureIslands,
+            editVertices = viewModel::editTextureUvVertices,
+            pickTexture = { activeSlot()?.let(viewModel::pickTexture) },
+        ),
+)
 
 /** How much of the screen's height a tool's window takes at most before it scrolls. */
 private const val TOOL_WINDOW_HEIGHT = 0.6f

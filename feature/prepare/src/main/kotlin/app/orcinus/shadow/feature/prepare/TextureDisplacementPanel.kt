@@ -187,7 +187,25 @@ internal fun TextureDisplacementPanel(
     val texture = painting.texture ?: return
     val colors = OrcaTheme.colors
     val busy = texture.busy
-    PaintingPanelFrame(orcaString("Texture displacement"), orcaString("Done"), paintingActions.close) {
+    PaintingPanelFrame(
+        orcaString("Texture displacement"),
+        orcaString("Done"),
+        paintingActions.close,
+        // Paint with the window folded, then Bake (or stop it) without unfolding it.
+        folded = {
+            if (texture.progress != null) {
+                OrcaButton(orcaString("Stop"), size = OrcaButtonSize.Compact, style = OrcaButtonStyle.Regular, onClick = actions.stop)
+            } else {
+                OrcaButton(
+                    text = orcaString("Bake", "Texture Displacement"),
+                    size = OrcaButtonSize.Compact,
+                    style = OrcaButtonStyle.Regular,
+                    enabled = !busy && texture.painted,
+                    onClick = actions.bake,
+                )
+            }
+        },
+    ) {
         // Standard / Pro is a mode, not an option.
         PaintingChoices(
             listOf(false to orcaString("Standard", "Mode"), true to orcaString("Pro")),
