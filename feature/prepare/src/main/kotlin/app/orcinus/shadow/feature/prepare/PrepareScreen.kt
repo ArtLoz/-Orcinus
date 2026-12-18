@@ -296,6 +296,106 @@ internal fun PrepareRoute(
     // The default styles of the text tool are named in the app's language (_u8L()).
     val catalog = LocalOrcaCatalog.current
     SideEffect { viewModel.styleNames = { name -> catalog.translate(name) } }
+    val pickers = rememberPreparePickers(viewModel)
+    val sliceRequested = rememberUpdatedState(onSliceRequested)
+    val openSidebar = rememberUpdatedState(onOpenSidebar)
+    val openObjectTable = rememberUpdatedState(onOpenObjectTable)
+    val actions = remember(viewModel, pickers) {
+        PrepareRouteActions(viewModel, pickers, { sliceRequested.value() }, { openSidebar.value() }, { openObjectTable.value(it) })
+    }
+    PrepareScreen(
+        state = state,
+        layout = currentOrcaWindowLayout(),
+        tall = currentOrcaWindowTall(),
+        canvas = canvas,
+        textFamilies = textFamilies,
+        onAddModel = actions.onAddModel,
+        onAddCalibrationCube = actions.onAddCalibrationCube,
+        onSelectObject = actions.onSelectObject,
+        onToggleSelected = actions.onToggleSelected,
+        onAddToSelection = actions.onAddToSelection,
+        onDoubleTap = actions.onDoubleTap,
+        onDropFiles = actions.onDropFiles,
+        onMoveWipeTower = actions.onMoveWipeTower,
+        plateActions = actions.plateActions,
+        onTogglePainting = actions.onTogglePainting,
+        paintingActions = actions.paintingActions,
+        onPlaceObject = actions.onPlaceObject,
+        onPlaceObjects = actions.onPlaceObjects,
+        onGroupSphere = actions.onGroupSphere,
+        onSetAutoDrop = actions.onSetAutoDrop,
+        onDeleteObject = actions.onDeleteObject,
+        objectMenuActions = actions.objectMenuActions,
+        onPaste = actions.onPaste,
+        plateMenuActions = actions.plateMenuActions,
+        onToggleGizmo = actions.onToggleGizmo,
+        onCloseGizmo = actions.onCloseGizmo,
+        onSetPosition = actions.onSetPosition,
+        onSetMoveObjectCoordinates = actions.onSetMoveObjectCoordinates,
+        onTranslateInObject = actions.onTranslateInObject,
+        onPlaceVolume = actions.onPlaceVolume,
+        onAutoOrient = actions.onAutoOrient,
+        onAddInstance = actions.onAddInstance,
+        onRemoveInstance = actions.onRemoveInstance,
+        arrangeActions = actions.arrangeActions,
+        rotationActions = actions.rotationActions,
+        scaleActions = actions.scaleActions,
+        onSlice = actions.onSlice,
+        onSliceModeChange = actions.onSliceModeChange,
+        onCancelSlicing = actions.onCancelSlicing,
+        onUndo = actions.onUndo,
+        onRedo = actions.onRedo,
+        onDismissProblem = actions.onDismissProblem,
+        notificationActions = actions.notificationActions,
+        onRepairObject = actions.onRepairObject,
+        onJumpTo = actions.onJumpTo,
+        onSetCanvas = actions.onSetCanvas,
+        sectionActions = actions.sectionActions,
+        onSectionAim = actions.onSectionAim,
+        onToggleXray = actions.onToggleXray,
+        cutActions = actions.cutActions,
+        textActions = actions.textActions,
+        svgActions = actions.svgActions,
+        measureActions = actions.measureActions,
+        assemblyActions = actions.assemblyActions,
+        assemblyViewActions = actions.assemblyViewActions,
+        meshBooleanActions = actions.meshBooleanActions,
+        textureActions = actions.textureActions,
+        brimEarsActions = actions.brimEarsActions,
+        layerActions = actions.layerActions,
+        simplifyActions = actions.simplifyActions,
+    )
+}
+
+
+/**
+ * The Prepare page's document pickers, the desktop app's file dialogs: each
+ * opens the system's picker and keeps what the picked document is for, over
+ * a configuration change, until it comes back.
+ */
+private class PreparePickers(
+    val addModels: () -> Unit,
+    val importZip: () -> Unit,
+    /** "Export as one STL/DRC" of the object [mesh]. */
+    val exportMesh: (mesh: String, format: MeshFormat, name: String) -> Unit,
+    /** The multi-selection menu's export: one file, or the folder of a file each. */
+    val exportSelection: (format: MeshFormat, multi: Boolean) -> Unit,
+    /** The folder whose files replace the selection's objects. */
+    val replaceSelection: () -> Unit,
+    /** The plate menu's "Replace all with 3D files". */
+    val replaceAllOnPlate: (plate: Int) -> Unit,
+    val replaceAllVolumes: (mesh: String, instance: Int) -> Unit,
+    /** ObjectList::load_subobject(). */
+    val loadVolumes: (mesh: String, type: VolumeType) -> Unit,
+    /** "Replace 3D file" of the object's own mesh ([volume] 0) or of a part. */
+    val replaceMesh: (mesh: String, instance: Int, volume: Int) -> Unit,
+    val pickSvg: () -> Unit,
+    val saveSvg: (name: String) -> Unit,
+    val importTexture: () -> Unit,
+)
+
+@Composable
+private fun rememberPreparePickers(viewModel: PrepareViewModel): PreparePickers {
     // The file dialog of the desktop app takes several files at once.
     val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) viewModel.addModels(uris.map { it.toString() })
@@ -321,7 +421,7 @@ internal fun PrepareRoute(
     val selectionExportFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) viewModel.exportSelection(selectionExportFormat, multi = true, uri.toString())
     }
-    val untitledName = orcaString("Untitled")
+    val untitledName by rememberUpdatedState(orcaString("Untitled"))
     val selectionReplacementFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) viewModel.replaceAllInSelection(uri.toString())
     }
@@ -364,442 +464,468 @@ internal fun PrepareRoute(
     val svgSaver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(SVG_MIME_TYPE)) { uri ->
         if (uri != null) viewModel.saveSvgAs(uri.toString())
     }
-    PrepareScreen(
-        state = state,
-        layout = currentOrcaWindowLayout(),
-        tall = currentOrcaWindowTall(),
-        onAddModel = { modelPicker.launch(arrayOf("*/*")) },
-        onAddCalibrationCube = viewModel::addCalibrationCube,
-        onSelectObject = viewModel::selectObject,
-        onToggleSelected = viewModel::toggleSelected,
-        onAddToSelection = viewModel::addToSelection,
-        onDoubleTap = viewModel::switchSettingsScope,
-        onDropFiles = viewModel::dropFiles,
-        onMoveWipeTower = viewModel::moveWipeTower,
-        plateActions = PlateActions(
-            select = viewModel::selectPlate,
-            add = viewModel::addPlate,
-            delete = viewModel::deletePlate,
-            lock = viewModel::lockPlate,
-            rename = viewModel::renamePlate,
-            moveToFront = viewModel::movePlateToFront,
-            orient = viewModel::orientPlate,
-            arrange = viewModel::arrangePlate,
-            settings = viewModel::setPlateSettings,
-            cancelSettings = viewModel::cancelPlateSettings,
-            imexMode = viewModel::setPlateImexMode,
-            cycleImexMode = viewModel::cycleImexMode,
-            imexHeadFilament = viewModel::setImexHeadFilament,
-        ),
-        onTogglePainting = viewModel::togglePainting,
-        paintingActions = PaintingActions(
-            paint = viewModel::paint,
-            setState = viewModel::paintWith,
-            setRadius = viewModel::setBrushRadius,
-            setTool = viewModel::setPaintTool,
-            setFillAngle = viewModel::setFillAngle,
-            setHighlightAngle = viewModel::setHighlightAngle,
-            setOverhangsOnly = viewModel::setOverhangsOnly,
-            setVerticalOnly = viewModel::setVerticalOnly,
-            setGapArea = viewModel::setGapArea,
-            fillGaps = viewModel::fillGaps,
-            enableFuzzySkin = viewModel::enablePaintedFuzzySkin,
-            clear = viewModel::clearPainting,
-            close = viewModel::closePainting,
-            setHorizontalOnly = viewModel::setHorizontalOnly,
-            setEdgeDetection = viewModel::setEdgeDetection,
-            setCursorHeight = viewModel::setCursorHeight,
-            setRemap = viewModel::setRemap,
-            resetRemap = viewModel::resetRemap,
-            remap = viewModel::remapFilaments,
-            sectionPlane = viewModel::setPaintingSectionPlane,
-        ),
-        onPlaceObject = viewModel::placeObject,
-        onPlaceObjects = viewModel::placeObjects,
-        onGroupSphere = viewModel::setGroupSphere,
-        onSetAutoDrop = viewModel::setAutoDrop,
-        onDeleteObject = viewModel::deleteObject,
-        objectMenuActions = PrepareObjectMenuActions(
-            selection = SelectionMenuActions(
-                cut = { viewModel.cutSelection() },
-                copy = { viewModel.copySelection() },
-                paste = { viewModel.pasteIntoSelection() },
-                edit = { viewModel.editSelection(it) },
-                center = { viewModel.centerSelection() },
-                drop = { viewModel.dropSelection() },
-                delete = { viewModel.deleteSelection() },
-                setPrintable = { viewModel.setSelectionPrintable(it) },
-                setAutoDrop = { viewModel.setSelectionAutoDrop(it) },
-                editProcessSettings = {
-                    viewModel.editSelectionProcessSettings()
-                    onOpenSidebar()
-                },
-                pasteProcessSettings = { viewModel.pasteSelectionProcessSettings() },
-                setFilament = { viewModel.setSelectionFilament(it) },
-                replaceAll = { if (viewModel.toolsClosedForReplace()) selectionReplacementFolder.launch(null) },
-                export = { format, multi ->
-                    selectionExportFormat = format
-                    if (multi) selectionExportFolder.launch(null) else selectionExport.launch(viewModel.selectionExportName(format, untitledName))
-                },
-            ),
-            addInstance = viewModel::addInstanceOf,
-            removeInstance = viewModel::removeInstanceOf,
-            setNumberOfInstances = viewModel::setInstancesOf,
-            manipulate = viewModel::manipulate,
-            addPart = viewModel::addPartTo,
-            addHeightRange = viewModel::addHeightRangeTo,
-            edit = viewModel::editObjectAt,
-            fillBed = viewModel::fillBedWith,
-            setAsIndividual = viewModel::setAsIndividualObject,
-            clone = viewModel::clone,
-            cut = viewModel::cutObjectAt,
-            copy = viewModel::copyObjectAt,
-            paste = viewModel::pasteInto,
-            setPrintable = viewModel::setPrintableAt,
-            setFilament = viewModel::setFilamentAt,
-            toggleFlushOption = viewModel::toggleFlushOptionAt,
-            editProcessSettings = { index ->
-                viewModel.editProcessSettingsAt(index)
+    return remember(viewModel) {
+        PreparePickers(
+            addModels = { modelPicker.launch(arrayOf("*/*")) },
+            importZip = { zipPicker.launch(arrayOf(ZIP_MIME_TYPE)) },
+            exportMesh = { mesh, format, name ->
+                exportTarget = mesh
+                exportFormat = format
+                meshExport.launch(exportFileName(name, format))
+            },
+            exportSelection = { format, multi ->
+                selectionExportFormat = format
+                if (multi) selectionExportFolder.launch(null) else selectionExport.launch(viewModel.selectionExportName(format, untitledName))
+            },
+            replaceSelection = { selectionReplacementFolder.launch(null) },
+            replaceAllOnPlate = { plate ->
+                replaceAllPlate = plate
+                plateReplacementFolder.launch(null)
+            },
+            replaceAllVolumes = { mesh, instance ->
+                replaceAllTarget = mesh
+                replaceAllInstance = instance
+                replacementFolder.launch(null)
+            },
+            loadVolumes = { mesh, type ->
+                loadTarget = mesh to type.name
+                volumePicker.launch(arrayOf("*/*"))
+            },
+            replaceMesh = { mesh, instance, volume ->
+                replaceTarget = mesh
+                replaceInstance = instance
+                replaceVolume = volume
+                replacement.launch(arrayOf("*/*"))
+            },
+            pickSvg = { svgPicker.launch(arrayOf(SVG_MIME_TYPE)) },
+            saveSvg = { name -> svgSaver.launch(name) },
+            importTexture = { texturePicker.launch(arrayOf("image/png", "image/jpeg", "image/bmp")) },
+        )
+    }
+}
+
+/**
+ * What the Prepare page's controls do, wired to the view model and the
+ * page's document pickers once for the view model, apart from PrepareRoute:
+ * there the wiring made one method past the size the JVM and ART take.
+ * [onSliceRequested], [onOpenSidebar] and [onOpenObjectTable] are the
+ * route's callbacks as they are at the time.
+ */
+private class PrepareRouteActions(
+    viewModel: PrepareViewModel,
+    pickers: PreparePickers,
+    onSliceRequested: () -> Unit,
+    onOpenSidebar: () -> Unit,
+    onOpenObjectTable: (SettingsItem?) -> Unit,
+) {
+    val onAddModel: () -> Unit = pickers.addModels
+    val onAddCalibrationCube: () -> Unit = viewModel::addCalibrationCube
+    val onSelectObject: (Int?) -> Unit = viewModel::selectObject
+    val onToggleSelected: (Int) -> Unit = viewModel::toggleSelected
+    val onAddToSelection: (Set<Int>) -> Unit = viewModel::addToSelection
+    val onDoubleTap: () -> Unit = viewModel::switchSettingsScope
+    val onDropFiles: (documents: List<String>, copy: Int?, hit: SurfaceHit?, bedPoint: Point2?) -> Unit = viewModel::dropFiles
+    val onMoveWipeTower: (Double, Double) -> Unit = viewModel::moveWipeTower
+    val plateActions: PlateActions = PlateActions(
+        select = viewModel::selectPlate,
+        add = viewModel::addPlate,
+        delete = viewModel::deletePlate,
+        lock = viewModel::lockPlate,
+        rename = viewModel::renamePlate,
+        moveToFront = viewModel::movePlateToFront,
+        orient = viewModel::orientPlate,
+        arrange = viewModel::arrangePlate,
+        settings = viewModel::setPlateSettings,
+        cancelSettings = viewModel::cancelPlateSettings,
+        imexMode = viewModel::setPlateImexMode,
+        cycleImexMode = viewModel::cycleImexMode,
+        imexHeadFilament = viewModel::setImexHeadFilament,
+    )
+    val onTogglePainting: (PaintKind) -> Unit = viewModel::togglePainting
+    val paintingActions: PaintingActions = PaintingActions(
+        paint = viewModel::paint,
+        setState = viewModel::paintWith,
+        setRadius = viewModel::setBrushRadius,
+        setTool = viewModel::setPaintTool,
+        setFillAngle = viewModel::setFillAngle,
+        setHighlightAngle = viewModel::setHighlightAngle,
+        setOverhangsOnly = viewModel::setOverhangsOnly,
+        setVerticalOnly = viewModel::setVerticalOnly,
+        setGapArea = viewModel::setGapArea,
+        fillGaps = viewModel::fillGaps,
+        enableFuzzySkin = viewModel::enablePaintedFuzzySkin,
+        clear = viewModel::clearPainting,
+        close = viewModel::closePainting,
+        setHorizontalOnly = viewModel::setHorizontalOnly,
+        setEdgeDetection = viewModel::setEdgeDetection,
+        setCursorHeight = viewModel::setCursorHeight,
+        setRemap = viewModel::setRemap,
+        resetRemap = viewModel::resetRemap,
+        remap = viewModel::remapFilaments,
+        sectionPlane = viewModel::setPaintingSectionPlane,
+    )
+    val onPlaceObject: (Int, Transform3, Manipulation) -> Unit = viewModel::placeObject
+    val onPlaceObjects: (List<Pair<Int, Transform3>>, Manipulation) -> Unit = viewModel::placeObjects
+    val onGroupSphere: (BoundingSphere?) -> Unit = viewModel::setGroupSphere
+    val onSetAutoDrop: (index: Int, enabled: Boolean) -> Unit = viewModel::setAutoDrop
+    val onDeleteObject: (index: Int) -> Unit = viewModel::deleteObject
+    val objectMenuActions: PrepareObjectMenuActions = PrepareObjectMenuActions(
+        selection = SelectionMenuActions(
+            cut = { viewModel.cutSelection() },
+            copy = { viewModel.copySelection() },
+            paste = { viewModel.pasteIntoSelection() },
+            edit = { viewModel.editSelection(it) },
+            center = { viewModel.centerSelection() },
+            drop = { viewModel.dropSelection() },
+            delete = { viewModel.deleteSelection() },
+            setPrintable = { viewModel.setSelectionPrintable(it) },
+            setAutoDrop = { viewModel.setSelectionAutoDrop(it) },
+            editProcessSettings = {
+                viewModel.editSelectionProcessSettings()
                 onOpenSidebar()
             },
-            copyProcessSettings = viewModel::copyProcessSettingsAt,
-            pasteProcessSettings = viewModel::pasteProcessSettingsAt,
-            invalidateCutInfo = viewModel::invalidateCutInfoAt,
-            simplify = viewModel::simplifyAt,
-            replace = { index ->
+            pasteProcessSettings = { viewModel.pasteSelectionProcessSettings() },
+            setFilament = { viewModel.setSelectionFilament(it) },
+            replaceAll = { if (viewModel.toolsClosedForReplace()) pickers.replaceSelection() },
+            export = pickers.exportSelection,
+        ),
+        addInstance = viewModel::addInstanceOf,
+        removeInstance = viewModel::removeInstanceOf,
+        setNumberOfInstances = viewModel::setInstancesOf,
+        manipulate = viewModel::manipulate,
+        addPart = viewModel::addPartTo,
+        addHeightRange = viewModel::addHeightRangeTo,
+        edit = viewModel::editObjectAt,
+        fillBed = viewModel::fillBedWith,
+        setAsIndividual = viewModel::setAsIndividualObject,
+        clone = viewModel::clone,
+        cut = viewModel::cutObjectAt,
+        copy = viewModel::copyObjectAt,
+        paste = viewModel::pasteInto,
+        setPrintable = viewModel::setPrintableAt,
+        setFilament = viewModel::setFilamentAt,
+        toggleFlushOption = viewModel::toggleFlushOptionAt,
+        editProcessSettings = { index ->
+            viewModel.editProcessSettingsAt(index)
+            onOpenSidebar()
+        },
+        copyProcessSettings = viewModel::copyProcessSettingsAt,
+        pasteProcessSettings = viewModel::pasteProcessSettingsAt,
+        invalidateCutInfo = viewModel::invalidateCutInfoAt,
+        simplify = viewModel::simplifyAt,
+        replace = { index ->
+            viewModel.copyOf(index)?.takeIf { viewModel.toolsClosedForReplace() }?.let { copy ->
+                pickers.replaceMesh(copy.mesh.value, copy.instance, 0)
+            }
+        },
+        reloadFromDisk = viewModel::reloadFromDiskAt,
+        loadPart = { index, type ->
+            viewModel.copyOf(index)?.let { copy -> pickers.loadVolumes(copy.mesh.value, type) }
+        },
+        replaceAll = { index ->
+            viewModel.copyOf(index)?.takeIf { viewModel.toolsClosedForReplace() }?.let { copy ->
+                pickers.replaceAllVolumes(copy.mesh.value, copy.instance)
+            }
+        },
+        export = { index, format, name ->
+            viewModel.copyOf(index)?.let { copy -> pickers.exportMesh(copy.mesh.value, format, name) }
+        },
+        part = PreparePartMenuActions(
+            rename = viewModel::renameVolume,
+            copy = viewModel::copyVolumeAt,
+            delete = viewModel::removeVolume,
+            edit = viewModel::editVolume,
+            simplify = viewModel::simplifyVolumeAt,
+            center = viewModel::centerVolumeAt,
+            drop = viewModel::dropVolumeAt,
+            mirror = viewModel::mirrorVolumeAt,
+            editProcessSettings = { index, volume ->
+                viewModel.editVolumeProcessSettingsAt(index, volume)
+                onOpenSidebar()
+            },
+            copyProcessSettings = viewModel::copyVolumeProcessSettings,
+            pasteProcessSettings = viewModel::pasteVolumeProcessSettings,
+            changeType = viewModel::setVolumeType,
+            setPreciseSeamType = viewModel::setPreciseSeamType,
+            reloadFromDisk = viewModel::reloadVolumeFromDisk,
+            replace = { index, volume ->
                 viewModel.copyOf(index)?.takeIf { viewModel.toolsClosedForReplace() }?.let { copy ->
-                    replaceTarget = copy.mesh.value
-                    replaceInstance = copy.instance
-                    replaceVolume = 0
-                    replacement.launch(arrayOf("*/*"))
+                    pickers.replaceMesh(copy.mesh.value, copy.instance, volume)
                 }
             },
-            reloadFromDisk = viewModel::reloadFromDiskAt,
-            loadPart = { index, type ->
-                viewModel.copyOf(index)?.let { copy ->
-                    loadTarget = copy.mesh.value to type.name
-                    volumePicker.launch(arrayOf("*/*"))
-                }
-            },
-            replaceAll = { index ->
-                viewModel.copyOf(index)?.takeIf { viewModel.toolsClosedForReplace() }?.let { copy ->
-                    replaceAllTarget = copy.mesh.value
-                    replaceAllInstance = copy.instance
-                    replacementFolder.launch(null)
-                }
-            },
-            export = { index, format, name ->
-                viewModel.copyOf(index)?.let { copy ->
-                    exportTarget = copy.mesh.value
-                    exportFormat = format
-                    meshExport.launch(exportFileName(name, format))
-                }
-            },
-            part = PreparePartMenuActions(
-                rename = viewModel::renameVolume,
-                copy = viewModel::copyVolumeAt,
-                delete = viewModel::removeVolume,
-                edit = viewModel::editVolume,
-                simplify = viewModel::simplifyVolumeAt,
-                center = viewModel::centerVolumeAt,
-                drop = viewModel::dropVolumeAt,
-                mirror = viewModel::mirrorVolumeAt,
-                editProcessSettings = { index, volume ->
-                    viewModel.editVolumeProcessSettingsAt(index, volume)
+            setFilament = viewModel::setVolumeFilament,
+        ),
+        volumes = { index ->
+            VolumesMenuActions(
+                center = { viewModel.centerVolumesAt(index) },
+                drop = { viewModel.dropVolumesAt(index) },
+                delete = viewModel::removeSelectedVolumes,
+                edit = viewModel::editSelectedVolumes,
+                replaceAll = { if (viewModel.toolsClosedForReplace()) pickers.replaceSelection() },
+                editProcessSettings = {
+                    viewModel.editSelectedVolumesProcessSettings()
                     onOpenSidebar()
                 },
-                copyProcessSettings = viewModel::copyVolumeProcessSettings,
-                pasteProcessSettings = viewModel::pasteVolumeProcessSettings,
-                changeType = viewModel::setVolumeType,
-                setPreciseSeamType = viewModel::setPreciseSeamType,
-                reloadFromDisk = viewModel::reloadVolumeFromDisk,
-                replace = { index, volume ->
-                    viewModel.copyOf(index)?.takeIf { viewModel.toolsClosedForReplace() }?.let { copy ->
-                        replaceTarget = copy.mesh.value
-                        replaceInstance = copy.instance
-                        replaceVolume = volume
-                        replacement.launch(arrayOf("*/*"))
-                    }
-                },
-                setFilament = viewModel::setVolumeFilament,
-            ),
-            volumes = { index ->
-                VolumesMenuActions(
-                    center = { viewModel.centerVolumesAt(index) },
-                    drop = { viewModel.dropVolumesAt(index) },
-                    delete = viewModel::removeSelectedVolumes,
-                    edit = viewModel::editSelectedVolumes,
-                    replaceAll = { if (viewModel.toolsClosedForReplace()) selectionReplacementFolder.launch(null) },
-                    editProcessSettings = {
-                        viewModel.editSelectedVolumesProcessSettings()
-                        onOpenSidebar()
-                    },
-                    pasteProcessSettings = viewModel::pasteSelectedProcessSettings,
-                    changeType = viewModel::setSelectedVolumesType,
-                    setPreciseSeamType = viewModel::setSelectedPreciseSeamType,
-                    setFilament = viewModel::setSelectedFilament,
-                )
-            },
-            openParameterTable = onOpenObjectTable,
-        ),
-        onPaste = viewModel::paste,
-        plateMenuActions = PlateMenuActions(
-            addPrimitive = viewModel::addPrimitiveShape,
-            addHandyModel = viewModel::addHandyModel,
-            showLabels = { viewModel.setCanvasOption(AppConfigKeys.SHOW_LABELS, it.toString()) },
-            deleteAll = viewModel::deleteAllObjects,
-            duplicatePlate = viewModel::duplicatePlate,
-            importZip = { zipPicker.launch(arrayOf(ZIP_MIME_TYPE)) },
-            selectPlateObjects = viewModel::selectPlateObjects,
-            selectAllPlates = viewModel::selectAllPlates,
-            deletePlateObjects = viewModel::deletePlateObjects,
-            reloadAll = viewModel::reloadAll,
-            replaceAllOnPlate = { index ->
-                if (viewModel.toolsClosedForReplace()) {
-                    replaceAllPlate = index
-                    plateReplacementFolder.launch(null)
-                }
-            },
-        ),
-        onToggleGizmo = viewModel::toggleGizmo,
-        onCloseGizmo = viewModel::closeGizmo,
-        onSetPosition = viewModel::setPosition,
-        onSetMoveObjectCoordinates = viewModel::setMoveObjectCoordinates,
-        onTranslateInObject = viewModel::translateInObject,
-        onPlaceVolume = viewModel::placeVolume,
-        onAutoOrient = viewModel::autoOrient,
-        onAddInstance = viewModel::addInstance,
-        onRemoveInstance = viewModel::removeInstance,
-        arrangeActions = ArrangeActions(
-            toggle = viewModel::toggleArrangeOptions,
-            change = viewModel::changeArrangeSettings,
-            reset = viewModel::resetArrangeSettings,
-            arrange = viewModel::arrange,
-            clearCalibrationRegion = viewModel::clearCalibrationRegion,
-        ),
-        rotationActions = RotationActions(
-            rotateBy = viewModel::rotateBy,
-            setRotation = viewModel::setRotation,
-            reset = viewModel::resetRotation,
-            resetToZero = viewModel::resetRotationToZero,
-        ),
-        scaleActions = ScaleActions(
-            setScale = viewModel::setScale,
-            setSize = viewModel::setSize,
-            setUniform = viewModel::setUniformScale,
-            reset = viewModel::resetScale,
-            setCoordinates = viewModel::setScaleCoordinates,
-            setObjectCoordinates = viewModel::setMoveObjectCoordinates,
-        ),
-        onSlice = {
-            onSliceRequested()
-            viewModel.slice()
+                pasteProcessSettings = viewModel::pasteSelectedProcessSettings,
+                changeType = viewModel::setSelectedVolumesType,
+                setPreciseSeamType = viewModel::setSelectedPreciseSeamType,
+                setFilament = viewModel::setSelectedFilament,
+            )
         },
-        onSliceModeChange = viewModel::chooseSliceMode,
-        onCancelSlicing = viewModel::cancelSlicing,
-        onUndo = viewModel::undo,
-        onRedo = viewModel::redo,
-        onDismissProblem = viewModel::dismissProblem,
-        notificationActions = NotificationActions(
-            closeSeqPrintInfo = viewModel::dismissSeqPrintInfo,
-            closeExportFinished = viewModel::dismissExportFinished,
-            closeNotice = viewModel::dismissNoticeNotification,
-            simplify = viewModel::simplifySuggested,
-            closeSimplifySuggestion = viewModel::dismissSimplifySuggestion,
-            profileUpdates = viewModel::closeProfileUpdates,
-            closeProfileUpdateInstalled = viewModel::dismissProfileUpdateInstalled,
-            jumpToObjects = viewModel::jumpToObjects,
-            cancelPlateJob = viewModel::cancelPlateJob,
-            closeArrangeOngoing = viewModel::dismissArrangeOngoing,
-            closeZeroSizeObject = viewModel::dismissZeroSizeObject,
+        openParameterTable = onOpenObjectTable,
+    )
+    val onPaste: () -> Unit = viewModel::paste
+    val plateMenuActions: PlateMenuActions = PlateMenuActions(
+        addPrimitive = viewModel::addPrimitiveShape,
+        addHandyModel = viewModel::addHandyModel,
+        showLabels = { viewModel.setCanvasOption(AppConfigKeys.SHOW_LABELS, it.toString()) },
+        deleteAll = viewModel::deleteAllObjects,
+        duplicatePlate = viewModel::duplicatePlate,
+        importZip = pickers.importZip,
+        selectPlateObjects = viewModel::selectPlateObjects,
+        selectAllPlates = viewModel::selectAllPlates,
+        deletePlateObjects = viewModel::deletePlateObjects,
+        reloadAll = viewModel::reloadAll,
+        replaceAllOnPlate = { index ->
+            if (viewModel.toolsClosedForReplace()) pickers.replaceAllOnPlate(index)
+        },
+    )
+    val onToggleGizmo: (PlateGizmo) -> Unit = viewModel::toggleGizmo
+    val onCloseGizmo: () -> Unit = viewModel::closeGizmo
+    val onSetPosition: (axis: Int, value: Double) -> Unit = viewModel::setPosition
+    val onSetMoveObjectCoordinates: (Boolean) -> Unit = viewModel::setMoveObjectCoordinates
+    val onTranslateInObject: (axis: Int, value: Double) -> Unit = viewModel::translateInObject
+    val onPlaceVolume: (index: Int, change: Transform3, manipulation: VolumeManipulation) -> Unit = viewModel::placeVolume
+    val onAutoOrient: () -> Unit = viewModel::autoOrient
+    val onAddInstance: () -> Unit = viewModel::addInstance
+    val onRemoveInstance: () -> Unit = viewModel::removeInstance
+    val arrangeActions: ArrangeActions = ArrangeActions(
+        toggle = viewModel::toggleArrangeOptions,
+        change = viewModel::changeArrangeSettings,
+        reset = viewModel::resetArrangeSettings,
+        arrange = viewModel::arrange,
+        clearCalibrationRegion = viewModel::clearCalibrationRegion,
+    )
+    val rotationActions: RotationActions = RotationActions(
+        rotateBy = viewModel::rotateBy,
+        setRotation = viewModel::setRotation,
+        reset = viewModel::resetRotation,
+        resetToZero = viewModel::resetRotationToZero,
+    )
+    val scaleActions: ScaleActions = ScaleActions(
+        setScale = viewModel::setScale,
+        setSize = viewModel::setSize,
+        setUniform = viewModel::setUniformScale,
+        reset = viewModel::resetScale,
+        setCoordinates = viewModel::setScaleCoordinates,
+        setObjectCoordinates = viewModel::setMoveObjectCoordinates,
+    )
+    val onSlice: () -> Unit = {
+        onSliceRequested()
+        viewModel.slice()
+    }
+    val onSliceModeChange: (SliceMode) -> Unit = viewModel::chooseSliceMode
+    val onCancelSlicing: () -> Unit = viewModel::cancelSlicing
+    val onUndo: () -> Unit = viewModel::undo
+    val onRedo: () -> Unit = viewModel::redo
+    val onDismissProblem: () -> Unit = viewModel::dismissProblem
+    val notificationActions: NotificationActions = NotificationActions(
+        closeSeqPrintInfo = viewModel::dismissSeqPrintInfo,
+        closeExportFinished = viewModel::dismissExportFinished,
+        closeNotice = viewModel::dismissNoticeNotification,
+        simplify = viewModel::simplifySuggested,
+        closeSimplifySuggestion = viewModel::dismissSimplifySuggestion,
+        profileUpdates = viewModel::closeProfileUpdates,
+        closeProfileUpdateInstalled = viewModel::dismissProfileUpdateInstalled,
+        jumpToObjects = viewModel::jumpToObjects,
+        cancelPlateJob = viewModel::cancelPlateJob,
+        closeArrangeOngoing = viewModel::dismissArrangeOngoing,
+        closeZeroSizeObject = viewModel::dismissZeroSizeObject,
+    )
+    val onRepairObject: () -> Unit = viewModel::repairSelected
+    val onJumpTo: (ValidationNotice) -> Unit = viewModel::jumpTo
+    val onSetCanvas: (key: String, value: String) -> Unit = viewModel::setCanvasOption
+    val sectionActions: SectionViewActions = SectionViewActions(
+        setRatio = viewModel::setSectionRatio,
+        toggle = viewModel::toggleSection,
+        alignToCamera = viewModel::alignSectionToCamera,
+    )
+    val onSectionAim: (Vector3) -> Unit = viewModel::sectionAimed
+    val onToggleXray: () -> Unit = viewModel::toggleXray
+    val cutActions: CutActions = CutActions(
+        toggle = viewModel::toggleCut,
+        setPlane = viewModel::setCutPlane,
+        flip = viewModel::flipCutPlane,
+        setPosition = viewModel::setCutPosition,
+        resetPlane = viewModel::resetCutPlane,
+        setKeep = viewModel::setCutKeep,
+        setPlaceOnCut = viewModel::setCutPlaceOnCut,
+        setFlip = viewModel::setCutFlip,
+        setCutToParts = viewModel::setCutToParts,
+        perform = viewModel::performCut,
+        cancel = viewModel::closeCut,
+        setKind = viewModel::setCutKind,
+        pixelSize = viewModel::setViewPixel,
+        setGroove = viewModel::setCutGroove,
+        resetGroove = viewModel::resetCutGroove,
+        selectPart = viewModel::selectCutPart,
+        drawLine = viewModel::setCutLineDrawing,
+        line = viewModel::cutLineEvent,
+        reset = viewModel::resetCut,
+        shift = viewModel::shiftCutPlane,
+        connectors = CutConnectorActions(
+            edit = viewModel::editCutConnectors,
+            confirm = viewModel::confirmCutConnectors,
+            cancel = viewModel::cancelCutConnectors,
+            removeAll = viewModel::removeCutConnectors,
+            flipPlane = viewModel::flipCutPlaneForConnectors,
+            event = viewModel::cutConnectorEvent,
+            selectAll = viewModel::selectAllCutConnectors,
+            deleteSelected = viewModel::deleteCutConnectors,
+            setSettings = viewModel::setCutConnectorSettings,
+            setSnap = viewModel::setCutSnap,
+            settingsDone = viewModel::finishCutConnectorEdit,
+            setAngle = viewModel::setCutConnectorAngle,
+            resetAngle = viewModel::resetCutConnectorAngle,
         ),
-        onRepairObject = viewModel::repairSelected,
-        onJumpTo = viewModel::jumpTo,
-        canvas = canvas,
-        onSetCanvas = viewModel::setCanvasOption,
-        sectionActions = SectionViewActions(
-            setRatio = viewModel::setSectionRatio,
-            toggle = viewModel::toggleSection,
-            alignToCamera = viewModel::alignSectionToCamera,
-        ),
-        onSectionAim = viewModel::sectionAimed,
-        onToggleXray = viewModel::toggleXray,
-        cutActions = CutActions(
-            toggle = viewModel::toggleCut,
-            setPlane = viewModel::setCutPlane,
-            flip = viewModel::flipCutPlane,
-            setPosition = viewModel::setCutPosition,
-            resetPlane = viewModel::resetCutPlane,
-            setKeep = viewModel::setCutKeep,
-            setPlaceOnCut = viewModel::setCutPlaceOnCut,
-            setFlip = viewModel::setCutFlip,
-            setCutToParts = viewModel::setCutToParts,
-            perform = viewModel::performCut,
-            cancel = viewModel::closeCut,
-            setKind = viewModel::setCutKind,
-            pixelSize = viewModel::setViewPixel,
-            setGroove = viewModel::setCutGroove,
-            resetGroove = viewModel::resetCutGroove,
-            selectPart = viewModel::selectCutPart,
-            drawLine = viewModel::setCutLineDrawing,
-            line = viewModel::cutLineEvent,
-            reset = viewModel::resetCut,
-            shift = viewModel::shiftCutPlane,
-            connectors = CutConnectorActions(
-                edit = viewModel::editCutConnectors,
-                confirm = viewModel::confirmCutConnectors,
-                cancel = viewModel::cancelCutConnectors,
-                removeAll = viewModel::removeCutConnectors,
-                flipPlane = viewModel::flipCutPlaneForConnectors,
-                event = viewModel::cutConnectorEvent,
-                selectAll = viewModel::selectAllCutConnectors,
-                deleteSelected = viewModel::deleteCutConnectors,
-                setSettings = viewModel::setCutConnectorSettings,
-                setSnap = viewModel::setCutSnap,
-                settingsDone = viewModel::finishCutConnectorEdit,
-                setAngle = viewModel::setCutConnectorAngle,
-                resetAngle = viewModel::resetCutConnectorAngle,
-            ),
-        ),
-        textActions = TextActions(
-            toggle = viewModel::toggleText,
-            add = viewModel::addText,
-            addRequested = viewModel::addRequestedText,
-            edit = viewModel::editText,
-            close = viewModel::closeText,
-            setText = viewModel::setText,
-            setStyle = viewModel::setTextStyle,
-            setFont = viewModel::setTextFont,
-            toggleItalic = viewModel::toggleTextItalic,
-            toggleBold = viewModel::toggleTextBold,
-            selectStyle = viewModel::selectTextStyle,
-            reset = viewModel::resetTextStyle,
-            setAdvanced = viewModel::setTextAdvanced,
-            setType = viewModel::setTextType,
-            saveStyle = viewModel::saveTextStyle,
-            addStyle = viewModel::addTextStyle,
-            renameStyle = viewModel::renameTextStyle,
-            askDeleteStyle = viewModel::askDeleteTextStyle,
-            deleteStyle = viewModel::deleteTextStyle,
-            swapStyles = viewModel::swapTextStyles,
-            dismissNotice = viewModel::dismissTextNotice,
-            moveText = viewModel::moveText,
-            rotateText = viewModel::rotateText,
-            setKeepUp = viewModel::setTextKeepUp,
-            faceCamera = viewModel::faceTextToCamera,
-            setCollection = viewModel::setTextCollection,
-            drag = viewModel::dragText,
-            turn = viewModel::turnText,
-            openByDoubleTap = viewModel::doubleTapVolume,
-        ),
-        textFamilies = textFamilies,
-        svgActions = SvgActions(
-            choose = viewModel::chooseSvg,
-            chooseRequested = viewModel::chooseRequestedSvg,
-            pickFile = { svgPicker.launch(arrayOf(SVG_MIME_TYPE)) },
-            changeFile = {
-                viewModel.chooseSvgFile()
-                svgPicker.launch(arrayOf(SVG_MIME_TYPE))
-            },
-            edit = viewModel::editSvg,
-            close = viewModel::closeSvg,
-            setDepth = viewModel::setSvgDepth,
-            setUseSurface = viewModel::setSvgUseSurface,
-            setSize = viewModel::setSvgSize,
-            resetSize = viewModel::resetSvgSize,
-            setKeepRatio = viewModel::setSvgKeepRatio,
-            move = viewModel::moveSvg,
-            rotate = viewModel::rotateSvg,
-            setKeepUp = viewModel::setSvgKeepUp,
-            mirror = viewModel::mirrorSvg,
-            faceCamera = viewModel::faceSvgToCamera,
-            setType = viewModel::setSvgType,
-            reload = viewModel::reloadSvg,
-            forgetPath = viewModel::forgetSvgPath,
-            bake = viewModel::bakeSvg,
-            saveAs = { viewModel.svgSaveName()?.let(svgSaver::launch) },
-            drag = viewModel::dragSvg,
-            turn = viewModel::turnSvg,
-        ),
-        measureActions = MeasureActions(
-            toggle = viewModel::toggleMeasure,
-            close = viewModel::closeMeasure,
-            touch = viewModel::measureTouch,
-            reset = viewModel::resetMeasure,
-            escape = viewModel::escapeMeasure,
-            setPointSelection = viewModel::setMeasurePointSelection,
-            editDistance = viewModel::editMeasureDistance,
-            scale = viewModel::scaleMeasure,
-            cancelScale = viewModel::cancelMeasureScale,
-        ),
-        assemblyActions = AssemblyActions(
-            toggle = viewModel::toggleAssembly,
-            setMode = viewModel::setAssemblyMode,
-            assemble = viewModel::assemble,
-            flip = viewModel::flipByFace2,
-        ),
-        assemblyViewActions = AssemblyViewActions(
-            open = viewModel::openAssemblyView,
-            back = viewModel::returnFromAssemblyView,
-            setExplosionRatio = viewModel::setExplosionRatio,
-            setVisible = viewModel::setAssemblyVisible,
-            fillColor = viewModel::fillColor,
-            place = viewModel::placeObjectInAssembly,
-            sectionPlane = viewModel::setSectionPlane,
-            setPartSelection = viewModel::setAssemblyPartSelection,
-            selectVolume = viewModel::selectAssemblyVolume,
-        ),
-        meshBooleanActions = MeshBooleanActions(
-            toggle = viewModel::toggleMeshBoolean,
-            close = viewModel::closeMeshBoolean,
-            pick = viewModel::pickMeshBooleanVolume,
-            setOperation = viewModel::setMeshBooleanOperation,
-            selectTool = viewModel::selectMeshBooleanTool,
-            clear = viewModel::clearMeshBooleanVolume,
-            setDeleteInput = viewModel::setMeshBooleanDeleteInput,
-            apply = viewModel::applyMeshBoolean,
-        ),
-        textureActions = textureActionsOf(
-            viewModel,
-            importTexture = { texturePicker.launch(arrayOf("image/png", "image/jpeg", "image/bmp")) },
-            activeSlot = { state.painting?.texture?.activeSlot },
-        ),
-        brimEarsActions = BrimEarsActions(
-            toggle = viewModel::toggleBrimEars,
-            close = viewModel::closeBrimEars,
-            touch = viewModel::brimEarsTouch,
-            setRadius = viewModel::setBrimEarRadius,
-            typeRadius = viewModel::typeBrimEarRadius,
-            setMaxAngle = viewModel::setBrimEarMaxAngle,
-            setDetectionRadius = viewModel::setBrimEarDetectionRadius,
-            generate = viewModel::generateBrimEars,
-            removeSelected = viewModel::removeSelectedBrimEars,
-            removeAll = viewModel::removeAllBrimEars,
-            setPainted = viewModel::setPaintedBrim,
-        ),
-        layerActions = LayerEditingActions(
-            toggle = viewModel::toggleLayerEditing,
-            close = viewModel::closeLayerEditing,
-            press = viewModel::pressLayerBar,
-            move = viewModel::moveLayerBar,
-            release = viewModel::releaseLayerBar,
-            setAction = viewModel::setLayerEditAction,
-            setBandWidth = viewModel::setLayerBandWidth,
-            setAdaptiveQuality = viewModel::setAdaptiveQuality,
-            adaptive = viewModel::adaptiveLayers,
-            setSmoothRadius = viewModel::setSmoothRadius,
-            setKeepMin = viewModel::setKeepMin,
-            smooth = viewModel::smoothLayers,
-            reset = viewModel::resetLayers,
-        ),
-        simplifyActions = SimplifyActions(
-            setUseCount = viewModel::setSimplifyUseCount,
-            setReduction = viewModel::setSimplifyReduction,
-            setDecimateRatio = viewModel::setSimplifyDecimateRatio,
-            setWireframe = viewModel::setSimplifyWireframe,
-            apply = viewModel::applySimplify,
-            cancel = viewModel::closeSimplify,
-        ),
+    )
+    val textActions: TextActions = TextActions(
+        toggle = viewModel::toggleText,
+        add = viewModel::addText,
+        addRequested = viewModel::addRequestedText,
+        edit = viewModel::editText,
+        close = viewModel::closeText,
+        setText = viewModel::setText,
+        setStyle = viewModel::setTextStyle,
+        setFont = viewModel::setTextFont,
+        toggleItalic = viewModel::toggleTextItalic,
+        toggleBold = viewModel::toggleTextBold,
+        selectStyle = viewModel::selectTextStyle,
+        reset = viewModel::resetTextStyle,
+        setAdvanced = viewModel::setTextAdvanced,
+        setType = viewModel::setTextType,
+        saveStyle = viewModel::saveTextStyle,
+        addStyle = viewModel::addTextStyle,
+        renameStyle = viewModel::renameTextStyle,
+        askDeleteStyle = viewModel::askDeleteTextStyle,
+        deleteStyle = viewModel::deleteTextStyle,
+        swapStyles = viewModel::swapTextStyles,
+        dismissNotice = viewModel::dismissTextNotice,
+        moveText = viewModel::moveText,
+        rotateText = viewModel::rotateText,
+        setKeepUp = viewModel::setTextKeepUp,
+        faceCamera = viewModel::faceTextToCamera,
+        setCollection = viewModel::setTextCollection,
+        drag = viewModel::dragText,
+        turn = viewModel::turnText,
+        openByDoubleTap = viewModel::doubleTapVolume,
+    )
+    val svgActions: SvgActions = SvgActions(
+        choose = viewModel::chooseSvg,
+        chooseRequested = viewModel::chooseRequestedSvg,
+        pickFile = pickers.pickSvg,
+        changeFile = {
+            viewModel.chooseSvgFile()
+            pickers.pickSvg()
+        },
+        edit = viewModel::editSvg,
+        close = viewModel::closeSvg,
+        setDepth = viewModel::setSvgDepth,
+        setUseSurface = viewModel::setSvgUseSurface,
+        setSize = viewModel::setSvgSize,
+        resetSize = viewModel::resetSvgSize,
+        setKeepRatio = viewModel::setSvgKeepRatio,
+        move = viewModel::moveSvg,
+        rotate = viewModel::rotateSvg,
+        setKeepUp = viewModel::setSvgKeepUp,
+        mirror = viewModel::mirrorSvg,
+        faceCamera = viewModel::faceSvgToCamera,
+        setType = viewModel::setSvgType,
+        reload = viewModel::reloadSvg,
+        forgetPath = viewModel::forgetSvgPath,
+        bake = viewModel::bakeSvg,
+        saveAs = { viewModel.svgSaveName()?.let(pickers.saveSvg) },
+        drag = viewModel::dragSvg,
+        turn = viewModel::turnSvg,
+    )
+    val measureActions: MeasureActions = MeasureActions(
+        toggle = viewModel::toggleMeasure,
+        close = viewModel::closeMeasure,
+        touch = viewModel::measureTouch,
+        reset = viewModel::resetMeasure,
+        escape = viewModel::escapeMeasure,
+        setPointSelection = viewModel::setMeasurePointSelection,
+        editDistance = viewModel::editMeasureDistance,
+        scale = viewModel::scaleMeasure,
+        cancelScale = viewModel::cancelMeasureScale,
+    )
+    val assemblyActions: AssemblyActions = AssemblyActions(
+        toggle = viewModel::toggleAssembly,
+        setMode = viewModel::setAssemblyMode,
+        assemble = viewModel::assemble,
+        flip = viewModel::flipByFace2,
+    )
+    val assemblyViewActions: AssemblyViewActions = AssemblyViewActions(
+        open = viewModel::openAssemblyView,
+        back = viewModel::returnFromAssemblyView,
+        setExplosionRatio = viewModel::setExplosionRatio,
+        setVisible = viewModel::setAssemblyVisible,
+        fillColor = viewModel::fillColor,
+        place = viewModel::placeObjectInAssembly,
+        sectionPlane = viewModel::setSectionPlane,
+        setPartSelection = viewModel::setAssemblyPartSelection,
+        selectVolume = viewModel::selectAssemblyVolume,
+    )
+    val meshBooleanActions: MeshBooleanActions = MeshBooleanActions(
+        toggle = viewModel::toggleMeshBoolean,
+        close = viewModel::closeMeshBoolean,
+        pick = viewModel::pickMeshBooleanVolume,
+        setOperation = viewModel::setMeshBooleanOperation,
+        selectTool = viewModel::selectMeshBooleanTool,
+        clear = viewModel::clearMeshBooleanVolume,
+        setDeleteInput = viewModel::setMeshBooleanDeleteInput,
+        apply = viewModel::applyMeshBoolean,
+    )
+    val textureActions: TextureActions = textureActionsOf(
+        viewModel,
+        importTexture = pickers.importTexture,
+        activeSlot = { viewModel.state.value.painting?.texture?.activeSlot },
+    )
+    val brimEarsActions: BrimEarsActions = BrimEarsActions(
+        toggle = viewModel::toggleBrimEars,
+        close = viewModel::closeBrimEars,
+        touch = viewModel::brimEarsTouch,
+        setRadius = viewModel::setBrimEarRadius,
+        typeRadius = viewModel::typeBrimEarRadius,
+        setMaxAngle = viewModel::setBrimEarMaxAngle,
+        setDetectionRadius = viewModel::setBrimEarDetectionRadius,
+        generate = viewModel::generateBrimEars,
+        removeSelected = viewModel::removeSelectedBrimEars,
+        removeAll = viewModel::removeAllBrimEars,
+        setPainted = viewModel::setPaintedBrim,
+    )
+    val layerActions: LayerEditingActions = LayerEditingActions(
+        toggle = viewModel::toggleLayerEditing,
+        close = viewModel::closeLayerEditing,
+        press = viewModel::pressLayerBar,
+        move = viewModel::moveLayerBar,
+        release = viewModel::releaseLayerBar,
+        setAction = viewModel::setLayerEditAction,
+        setBandWidth = viewModel::setLayerBandWidth,
+        setAdaptiveQuality = viewModel::setAdaptiveQuality,
+        adaptive = viewModel::adaptiveLayers,
+        setSmoothRadius = viewModel::setSmoothRadius,
+        setKeepMin = viewModel::setKeepMin,
+        smooth = viewModel::smoothLayers,
+        reset = viewModel::resetLayers,
+    )
+    val simplifyActions: SimplifyActions = SimplifyActions(
+        setUseCount = viewModel::setSimplifyUseCount,
+        setReduction = viewModel::setSimplifyReduction,
+        setDecimateRatio = viewModel::setSimplifyDecimateRatio,
+        setWireframe = viewModel::setSimplifyWireframe,
+        apply = viewModel::applySimplify,
+        cancel = viewModel::closeSimplify,
     )
 }
 

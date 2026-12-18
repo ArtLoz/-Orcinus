@@ -30,6 +30,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -132,9 +133,13 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -485,253 +490,75 @@ fun PlateView(
         val colors = OrcaTheme.colors
         val surface = remember { PlateSurfaceView(context, antialiasingSamples) }
         val controller = surface.controller
-        LaunchedEffect(orbitSpeed) { controller.orbitSpeed = orbitSpeed }
-        LaunchedEffect(graphics.fxaa) { controller.setFxaa(graphics.fxaa) }
-        LaunchedEffect(options) { controller.setOptions(options) }
         // The assembly view's canvas shows no overhangs ("Overhangs" works on the
         // Prepare page's 3D view alone), no clearance and no labels.
         val inAssembly = assembly != null
         val shownLabels = if (inAssembly) emptyMap() else labels
-        LaunchedEffect(overhangNormalZ, inAssembly) { controller.setOverhangs(overhangNormalZ.takeUnless { inAssembly }) }
-        LaunchedEffect(clearance, inAssembly) { controller.setClearance(clearance.takeUnless { inAssembly }) }
-        LaunchedEffect(layerRangeHint, inAssembly) { controller.setLayerRangeHint(layerRangeHint.takeUnless { inAssembly }) }
-        LaunchedEffect(sidebarHint) { controller.setSidebarHint(sidebarHint) }
-        SideEffect { controller.printsByObject = printsByObject }
-        // The assembly view's canvas has no plates, so no height limits, and no clearance.
-        LaunchedEffect(sequentialPrint, copyClearances, inAssembly) {
-            controller.setSequentialPrint(sequentialPrint.takeUnless { inAssembly }, copyClearances.takeUnless { inAssembly }.orEmpty())
-        }
-        LaunchedEffect(bedType, calibrationLogo) { controller.setPlateLogo(bedType, calibrationLogo) }
-        LaunchedEffect(selectionCoordinates, gizmoRunning) { controller.setSelectionBox(selectionCoordinates, gizmoRunning) }
-        LaunchedEffect(shownLabels.keys) { controller.setLabelled(shownLabels.keys) }
         val labelPlacements by controller.labelPlacements.collectAsState()
         val measureDimensions by controller.measureDimensions.collectAsState()
-        SideEffect { controller.onPerspectiveChange = onPerspectiveChange }
-        DisposableEffect(camera, controller) {
-            camera?.takeRestoredState()?.let(controller::restoreCameraState)
-            camera?.controller = controller
-            onDispose { if (camera?.controller === controller) camera.controller = null }
-        }
-        LaunchedEffect(graphics.fpsCap) { surface.fpsCap = graphics.fpsCap }
         val fps by controller.fps.collectAsState()
-        LaunchedEffect(freeCamera, zoomToFingers) {
-            controller.freeCamera = freeCamera
-            controller.zoomToFingers = zoomToFingers
-        }
+        PlateViewSettings(
+            controller = controller,
+            surface = surface,
+            inAssembly = inAssembly,
+            shownLabels = shownLabels,
+            plate = plate,
+            layer = layer,
+            plateOrigins = plateOrigins,
+            currentPlate = currentPlate,
+            followCurrentPlate = followCurrentPlate,
+            plateNames = plateNames,
+            plateImexModes = plateImexModes,
+            orbitSpeed = orbitSpeed,
+            freeCamera = freeCamera,
+            zoomToFingers = zoomToFingers,
+            graphics = graphics,
+            options = options,
+            onPerspectiveChange = onPerspectiveChange,
+            camera = camera,
+            overhangNormalZ = overhangNormalZ,
+            smoothNormals = smoothNormals,
+            clearance = clearance,
+            layerRangeHint = layerRangeHint,
+            sidebarHint = sidebarHint,
+            printsByObject = printsByObject,
+            sequentialPrint = sequentialPrint,
+            copyClearances = copyClearances,
+            bedType = bedType,
+            calibrationLogo = calibrationLogo,
+            selectionCoordinates = selectionCoordinates,
+            gizmoRunning = gizmoRunning,
+        )
+        PlateSceneLoading(
+            controller = controller,
+            inAssembly = inAssembly,
+            plate = plate,
+            objects = objects,
+            wipeTower = wipeTower,
+            filamentColors = filamentColors,
+            builtWipeTower = builtWipeTower,
+            painting = painting,
+            wireframes = wireframes,
+            plateOrigins = plateOrigins,
+            currentPlate = currentPlate,
+            smoothNormals = smoothNormals,
+            shells = shells,
+            toolMarker = toolMarker,
+            toolMarkerAxis = toolMarkerAxis,
+            imexMarkers = imexMarkers,
+            assembly = assembly,
+        )
 
-        val lifecycle = LocalLifecycleOwner.current.lifecycle
-        DisposableEffect(lifecycle) {
-            val observer = LifecycleEventObserver { _, event ->
-                when (event) {
-                    Lifecycle.Event.ON_RESUME -> surface.onResume()
-                    Lifecycle.Event.ON_PAUSE -> surface.onPause()
-                    else -> Unit
-                }
-            }
-            lifecycle.addObserver(observer)
-            if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) surface.onResume()
-            onDispose {
-                lifecycle.removeObserver(observer)
-                surface.onPause()
-            }
-        }
-
-        LaunchedEffect(colors.canvas, colors.isDark, density) {
-            controller.setAppearance(colors.canvas, colors.isDark, density)
-        }
-
-        val bed by produceState<SceneBed?>(null, plate, smoothNormals) {
-            value = plate?.let { description ->
-                withContext(Dispatchers.IO) { runCatching { SceneLoader.loadBed(description, smoothNormals) }.getOrNull() }
-            }
-        }
-        LaunchedEffect(bed) { controller.setBed(bed) }
-        LaunchedEffect(plateOrigins, currentPlate, plateNames, plateImexModes) {
-            controller.setPlates(plateOrigins, currentPlate, followCurrentPlate, plateNames, plateImexModes)
-        }
-        LaunchedEffect(layer) { controller.setLayer(layer) }
-
-        val color = plate?.filamentColor ?: DEFAULT_FILAMENT_COLOR
-        val meshes = remember { MeshCache(hulls = true) }
-        val shellMeshes = remember { MeshCache(hulls = true) }
-        // Marker::init(): the hotend of the printer, read once for the plate.
-        val hotendPath = plate?.hotendModel
-        val hotend by produceState<MeshData?>(null, hotendPath) {
-            value = hotendPath?.let { path -> withContext(Dispatchers.IO) { runCatching { MeshFiles.read(File(path.value)) }.getOrNull() } }
-        }
-        LaunchedEffect(hotend, toolMarker, imexMarkers, toolMarkerAxis) {
-            controller.setToolMarker(hotend, toolMarker?.let { Vec3(it.x, it.y, it.z) }, imexMarkers, toolMarkerAxis?.let { Vec3(it.x, it.y, it.z) })
-        }
-        LaunchedEffect(shells, color, filamentColors, smoothNormals) {
-            val loaded = withContext(Dispatchers.IO) {
-                shellMeshes.smoothNormals = smoothNormals
-                val objects = shells?.objects.orEmpty().map { it.first }
-                shellMeshes.retain(objects.flatMapTo(HashSet()) { listOf(it.mesh.value) + it.parts.map { part -> part.mesh.value } })
-                shells?.let { runCatching { ShellLoader.load(it, filamentColors, color, shellMeshes) }.getOrNull() }.orEmpty()
-            }
-            controller.setShells(loaded)
-        }
-        // The tower stands on the current plate, where wipe_tower_x and wipe_tower_y of the plate put it.
-        val towerOrigin = plateOrigins.getOrElse(currentPlate) { Point2(0.0, 0.0) }
-        LaunchedEffect(wipeTower, filamentColors, builtWipeTower, towerOrigin, smoothNormals, inAssembly) {
-            // GLCanvas3D::reload_scene(): the assembly view loads no wipe tower.
-            val tower = withContext(Dispatchers.IO) {
-                wipeTower?.takeUnless { inAssembly }?.let { SceneLoader.loadWipeTower(it, filamentColors, builtWipeTower, towerOrigin, smoothNormals) }.orEmpty()
-            }
-            controller.setWipeTower(tower)
-        }
-        val paintedByTool = painting?.takeIf { it.kind != PaintKind.COLOR }?.mesh
-        // GLCanvas3D::toggle_model_objects_visibility() under GLGizmoTextureDisplacement: the object
-        // shows its model parts alone, its modifiers and other volumes hidden.
-        val modelPartsOnly = painting?.takeIf { it.kind == PaintKind.TEXTURE_DISPLACEMENT }?.mesh
-        val hiddenCopies = assembly?.hidden.orEmpty()
-        LaunchedEffect(objects, color, filamentColors, wireframes, paintedByTool, modelPartsOnly, smoothNormals, inAssembly, hiddenCopies) {
-            val loaded = withContext(Dispatchers.IO) {
-                meshes.smoothNormals = smoothNormals
-                meshes.retain(
-                    objects.flatMapTo(HashSet()) { plateObject ->
-                        listOf(plateObject.mesh.value) +
-                            plateObject.parts.map { part -> part.mesh.value } +
-                            plateObject.paintedMeshes.map { painted -> painted.mesh.value }
-                    },
-                )
-                // The scene draws every copy of every object, numbered in the
-                // plate's order, as the app's selection counts them.
-                var index = 0
-                objects.flatMap { plateObject ->
-                    plateObject.instances.flatMapIndexed { instanceIndex, instance ->
-                        // The copy itself is picked and moved; its parts carry its
-                        // own index, so they are picked and moved with it.
-                        val copyIndex = index++
-                        // GLVolumeCollection::update_colors_by_extruder(): every
-                        // volume is drawn in the colour of the filament it prints
-                        // with; a part without one of its own takes its object's.
-                        val objectColor = filamentColors.getOrNull(plateObject.extruderNumber - 1) ?: color
-                        // GLGizmoPainterBase: a painting tool of another kind than
-                        // colour draws the model parts of its object itself, the
-                        // facets it has not painted in the neutral colour.
-                        val byTool = plateObject.mesh == paintedByTool
-                        // GLCanvas3D::reload_scene(): the volumes of the belt purge prism are translucent.
-                        val prism = plateObject.settings.beltPurgeTowerObject
-                        val copy = runCatching { SceneLoader.loadObject(copyIndex, plateObject, instance, objectColor, meshes) }.getOrNull()
-                            ?.let { if (prism) it.asBeltPurgeTower() else it }
-                            ?.let { it.withWireframe(instance.inspection.mesh in wireframes) }
-                            ?.let { if (byTool) it.paintedByTool(GizmoColors.NEUTRAL) else it }
-                        val shownParts = if (plateObject.mesh == modelPartsOnly) plateObject.parts.filter { it.type == VolumeType.PART } else plateObject.parts
-                        val parts = shownParts.mapNotNull { part ->
-                            val extruder = part.settings.extruderNumber.takeIf { it > 0 } ?: plateObject.extruderNumber
-                            val partColor = filamentColors.getOrNull(extruder - 1) ?: color
-                            runCatching { SceneLoader.loadPart(copyIndex, part, instance, partColor, meshes) }.getOrNull()
-                                ?.let { if (prism) it.asBeltPurgeTower() else it }
-                                ?.let { it.withWireframe(part.mesh in wireframes) }
-                                ?.let { if (byTool && part.type == VolumeType.PART) it.paintedByTool(GizmoColors.NEUTRAL) else it }
-                                ?.let { part to it }
-                        }
-                        // The colours the object is painted with, over its surface, or
-                        // the paint of the open painting tool of another kind.
-                        val painted = plateObject.paintedMeshes.mapNotNull { mesh ->
-                            val paint = when (mesh.kind) {
-                                // A colour of its own: the texture tool's preview of a mix no slot has yet.
-                                PaintKind.COLOR -> mesh.color?.let(::parseFilamentColor) ?: filamentColors.getOrNull(mesh.state - 1) ?: color
-                                PaintKind.TEXTURE_DISPLACEMENT -> GizmoColors.TEXTURE_DISPLACEMENT
-                                else -> if (mesh.state == PaintState.BLOCKER) GizmoColors.BLOCKERS else GizmoColors.ENFORCERS
-                            }
-                            // The paint of a part lies on the part, where it stands in the object.
-                            val part = plateObject.parts.getOrNull(mesh.volume - 1)
-                            runCatching { SceneLoader.loadPaintedMesh(copyIndex, mesh, instance, paint, meshes, part) }.getOrNull()
-                                ?.let { if (byTool) it.paintedByTool(paint) else it }
-                                ?.let { part to it }
-                        }
-                        if (!inAssembly) {
-                            listOfNotNull(copy) + parts.map { it.second } + painted.map { it.second }
-                        } else {
-                            // GLCanvas3D::reload_scene() for the assembly view: the
-                            // copy's model parts alone, where it stands in the assembly.
-                            val placement = AssemblyPlacement(instance, (plateObject as? PlateObject.ImportedModel)?.frame ?: Transform3.IDENTITY)
-                            val hidden = PlateInstanceId(plateObject.mesh, instanceIndex) in hiddenCopies
-                            // GLVolume::render(): a hidden volume under paint keeps the paint's colours.
-                            val faint = hidden && painted.isNotEmpty()
-                            listOfNotNull(copy?.let { placement.place(it, hidden = hidden && !faint, faint = faint) }) +
-                                parts.filter { (part, _) -> part.type == VolumeType.PART }.map { (part, volume) -> placement.place(volume, part.placement, hidden = hidden) } +
-                                painted.map { (part, volume) -> placement.place(volume, part?.placement, faint = hidden) }
-                        }
-                    }
-                }
-            }
-            controller.setObjects(loaded, inAssembly, source = objects)
-            // The trees a tap finds large meshes' triangles with are built now, not on the tap.
-            withContext(Dispatchers.Default) { loaded.forEach { it.mesh.tree } }
-        }
-
-        // GLGizmoTextureDisplacement's view of its part: the file the engine wrote for it, with its images.
-        val textureViewPath = textureView?.view
-        LaunchedEffect(textureViewPath) {
-            val loaded = withContext(Dispatchers.IO) { textureViewPath?.let { LoadedTextureView.load(it) } }
-            controller.setTextureViewFile(loaded)
-        }
-        // GLGizmoCut3D: the outline and the section of the plane, which the
-        // engine writes for every position of it.
-        LaunchedEffect(cut?.contour, cut?.section) {
-            val contour = cut?.contour
-            val section = cut?.section
-            val loaded = withContext(Dispatchers.IO) {
-                listOf(contour, section).map { path -> path?.let { runCatching { MeshFiles.read(java.io.File(it.value)).cornerPositions() }.getOrNull() } }
-            }
-            controller.setCutMeshes(loaded[0], loaded[1])
-        }
-        // ModelObjectsClipper::render_cut(): the cut the engine made of the assembly view's section.
-        val sectionPath = assembly?.section
-        LaunchedEffect(sectionPath) {
-            val loaded = withContext(Dispatchers.IO) {
-                sectionPath?.let { runCatching { MeshFiles.read(java.io.File(it.value)).cornerPositions() }.getOrNull() }
-            }
-            controller.setAssemblySection(loaded)
-        }
-        // _render_section_view_caps(): the cut faces the engine made of the plate's objects.
-        val canvasCutPath = canvasSection?.cut
-        LaunchedEffect(canvasCutPath) {
-            val loaded = withContext(Dispatchers.IO) {
-                canvasCutPath?.let { runCatching { MeshFiles.read(java.io.File(it.value)).cornerPositions() }.getOrNull() }
-            }
-            controller.setCanvasSectionCut(loaded)
-        }
-        // ObjectClipper::render_cut() of the painting tool's section, or of the brim ears tool's.
-        val paintCutPath = (painting?.section ?: brimEars?.section)?.cut
-        LaunchedEffect(paintCutPath) {
-            val loaded = withContext(Dispatchers.IO) {
-                paintCutPath?.let { runCatching { MeshFiles.read(java.io.File(it.value)).cornerPositions() }.getOrNull() }
-            }
-            controller.setPaintSectionCut(loaded)
-        }
-        // The dovetail's plane, and the pieces shown in the object's place.
-        val dovetailPaths = listOfNotNull(cut?.groovePlane?.value) + cut?.previewParts?.map { it.mesh.value }.orEmpty()
-        LaunchedEffect(dovetailPaths, smoothNormals) {
-            val loaded = withContext(Dispatchers.IO) {
-                dovetailPaths.mapNotNull { path -> runCatching { MeshFiles.read(java.io.File(path), smoothNormals) }.getOrNull()?.let { path to it } }.toMap()
-            }
-            controller.setCutPartMeshes(loaded)
-        }
-        // The shapes of the cut's connectors.
-        val connectorMeshPaths = cut?.connectors?.mapNotNull { it.mesh?.value }?.distinct().orEmpty()
-        LaunchedEffect(connectorMeshPaths, smoothNormals) {
-            val loaded = withContext(Dispatchers.IO) {
-                connectorMeshPaths.mapNotNull { path -> runCatching { MeshFiles.read(java.io.File(path), smoothNormals) }.getOrNull()?.let { path to it } }.toMap()
-            }
-            controller.setCutConnectorMeshes(loaded)
-        }
-        // The copy the cut gizmo is open on, numbered as the scene numbers the copies.
-        val cutIndex = cut?.let { open ->
-            var index = 0
-            var found: Int? = null
-            for (plateObject in objects) {
-                for (instance in plateObject.instances.indices) {
-                    if (plateObject.mesh == open.mesh && instance == open.instance) found = index
-                    index++
-                }
-            }
-            found
-        }
-
+        PlateToolMeshes(
+            controller = controller,
+            painting = painting,
+            textureView = textureView,
+            cut = cut,
+            smoothNormals = smoothNormals,
+            brimEars = brimEars,
+            assembly = assembly,
+            canvasSection = canvasSection,
+        )
         // The copies of the object the variable layer height edits, numbered as the scene numbers the copies.
         val layerEditingIndexes = layerEditing?.let { open ->
             var index = 0
@@ -745,177 +572,70 @@ fun PlateView(
             }
         }.orEmpty()
 
-        // The copies the measuring tool measures, numbered as the scene numbers the copies.
-        val measuredIndexes = measure?.let { open ->
-            var index = 0
-            buildSet {
-                for (plateObject in objects) {
-                    for (instance in plateObject.instances.indices) {
-                        if (PlateInstanceId(plateObject.mesh, instance) in open.copies) add(index)
-                        index++
-                    }
-                }
-            }
-        }.orEmpty()
-
-        // The copy the mesh boolean tool is open on, numbered as the scene numbers the copies.
-        val meshBooleanIndex = meshBoolean?.let { open ->
-            var index = 0
-            var found: Int? = null
-            for (plateObject in objects) {
-                for (instance in plateObject.instances.indices) {
-                    if (PlateInstanceId(plateObject.mesh, instance) == open.copy) found = index
-                    index++
-                }
-            }
-            found
-        }
-
-        // The copy the brim ears tool is open on, numbered as the scene numbers the copies.
-        val brimEarsIndex = brimEars?.let { open ->
-            var index = 0
-            var found: Int? = null
-            for (plateObject in objects) {
-                for (instance in plateObject.instances.indices) {
-                    if (PlateInstanceId(plateObject.mesh, instance) == open.copy) found = index
-                    index++
-                }
-            }
-            found
-        }
-
-        // The copies of the current plate the ghosts are of, numbered as the scene numbers the copies.
-        val sceneGhosts = remember(imexGhosts, objects) {
-            imexGhosts?.let { ghosts ->
-                var index = 0
-                val copies = buildSet {
-                    for (plateObject in objects) {
-                        for (instance in plateObject.instances.indices) {
-                            if (PlateInstanceId(plateObject.mesh, instance) in ghosts.copies) add(index)
-                            index++
-                        }
-                    }
-                }
-                SceneImexGhosts(
-                    ghosts.heads.map { head ->
-                        SceneImexGhostHead(head.head, Affine3(head.transform.columns.toDoubleArray()), ghosts.colors[head.head] ?: ColorRgba(0f, 0f, 0f, 0.55f))
-                    },
-                    copies,
-                )
-            }
-        }
-
-        // The copies the center of mass markers weigh, numbered as the scene numbers the copies:
-        // the object's own mesh, which stands at the copy's transformation, and its model parts.
-        val sceneMasses = remember(centerOfMass, objects) {
-            centerOfMass?.let { view ->
-                var index = 0
-                objects.flatMap { plateObject ->
-                    val parts = plateObject.parts.filter { it.type == VolumeType.PART }.map { it.mesh.value }
-                    plateObject.instances.mapIndexedNotNull { instanceIndex, instance ->
-                        val copyIndex = index++
-                        view.objects[plateObject.mesh]?.let { mass ->
-                            val own = instance.inspection.mesh.value
-                            SceneCopyMass(copyIndex, own, setOf(own) + parts, mass, view.plates[PlateInstanceId(plateObject.mesh, instanceIndex)])
-                        }
-                    }
-                }
-            }
-        }
-
-        val haptics = LocalHapticFeedback.current
-        SideEffect {
-            controller.setCenterOfMass(sceneMasses, gcodeCenterOfMass)
-            controller.setImexGhosts(sceneGhosts)
-            controller.setExclusion(exclusion)
-            controller.onImexGhostTap = onImexGhostTap
-            controller.onSelectObject = onSelectObject
-            controller.onSelectVolume = onSelectVolume
-            controller.onDoubleTapVolume = onDoubleTapVolume
-            controller.onDoubleTap = onDoubleTap
-            controller.selectionMode = selectionMode
-            controller.onToggleObject = onToggleObject
-            controller.onAddObjects = onAddObjects
-            controller.onSelectPlate = onSelectPlate
-            controller.onPlaceObject = onPlaceObject
-            controller.onPlaceObjects = onPlaceObjects
-            controller.onMoveWipeTower = onMoveWipeTower
-            controller.onPaint = { rays, starts ->
-                onPaint(
-                    rays.map { ray ->
-                        val direction = ray.b - ray.a
-                        PaintRay(Vector3(ray.a.x, ray.a.y, ray.a.z), Vector3(direction.x, direction.y, direction.z))
-                    },
-                    starts,
-                )
-            }
-            controller.onPaintEnd = onPaintEnd
-            controller.onTextureAdjust = onTextureAdjust
-            controller.setTextureAdjust(textureAdjust)
-            controller.setTextureView(textureView)
-            controller.onCutPlane = { plane, finished -> onCutPlane(Transform3(plane.elements().toList()), finished) }
-            controller.onFlipCutPlane = onFlipCutPlane
-            controller.onCutConnector = onCutConnector
-            controller.onCutPart = { ray ->
-                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                val direction = ray.b - ray.a
-                onCutPart(Vector3(ray.a.x, ray.a.y, ray.a.z), Vector3(direction.x, direction.y, direction.z))
-            }
-            controller.onCutLine = onCutLine
-            controller.onTextDragged = { volume -> onTextDragged(Transform3(volume.elements().toList())) }
-            controller.onTextTurned = onTextTurned
-            controller.setTextDrag(textDrag)
-            controller.onMeasure = onMeasure
-            controller.setMeasure(measure, measuredIndexes)
-            controller.onBrimEars = { touch ->
-                if (touch is BrimEarsTouch.Delete) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                onBrimEars(touch)
-            }
-            controller.setBrimEars(brimEars, brimEarsIndex)
-            controller.onMeshBooleanPick = onMeshBooleanPick
-            controller.setMeshBoolean(meshBoolean, meshBooleanIndex)
-            controller.setMoveFrame(moveFrame)
-            controller.onPixelSize = onPixelSize
-            controller.setCut(cut, cutIndex)
-            controller.setPainting(painting != null)
-            controller.setPaintCursor(painting?.cursor)
-            controller.setVerticalOnly(painting?.verticalOnly == true)
-            controller.setHorizontalOnly(painting?.horizontalOnly == true)
-            // GLGizmoFdmSupports::on_opening() turns the slope on; the painting's
-            // highlight angle sets it (-cos of m_highlight_by_angle_threshold_deg).
-            controller.setSlope(painting?.takeIf { it.kind == PaintKind.SUPPORTS }?.let { -cos(Math.toRadians(it.overhangAngle)).toFloat() })
-            controller.onOpenObjectMenu = { index, x, y ->
-                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                onOpenObjectMenu(index, Offset(x, y))
-            }
-            controller.onOpenPlateMenu = onOpenPlateMenu?.let { open ->
-                { x, y, plate ->
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    open(Offset(x, y), plate)
-                }
-            }
-            controller.onAssemblySelection = onAssemblySelection
-            controller.onPlaceInAssembly = onPlaceInAssembly
-            controller.onPlaceVolume = onPlaceVolume
-            controller.onAssemblySection = onAssemblySection
-            controller.onSectionAim = onSectionAim
-            controller.setAssembly(assembly)
-            controller.setCanvasSection(canvasSection)
-            controller.setSelection(selectedObject)
-            controller.setSelected(selectedObjects)
-            controller.setGizmo(gizmo)
-            controller.setFlatteningPlanes(flatteningPlanes)
-            controller.setEditable(editable)
-            controller.setSelectedVolume(selectedVolume)
-            controller.setHighlightedVolumes(highlightedVolumes)
-            controller.volumeSphere = selectedVolumeSphere
-            controller.groupUniformScale = groupUniformScale
-            controller.onGroupSphere = onGroupSphere
-            controller.volumeScale = selectedVolumeScale
-            controller.onPaintSection = onPaintSection
-            controller.setPaintSection(painting?.section ?: brimEars?.section)
-            controller.settleVolume(editable, objects)
-        }
+        PlateControllerBinding(
+            controller = controller,
+            objects = objects,
+            onMoveWipeTower = onMoveWipeTower,
+            painting = painting,
+            onPaint = onPaint,
+            onPaintEnd = onPaintEnd,
+            textureAdjust = textureAdjust,
+            onTextureAdjust = onTextureAdjust,
+            textureView = textureView,
+            cut = cut,
+            onCutPlane = onCutPlane,
+            onFlipCutPlane = onFlipCutPlane,
+            onCutConnector = onCutConnector,
+            onCutPart = onCutPart,
+            onCutLine = onCutLine,
+            onPixelSize = onPixelSize,
+            selectedObject = selectedObject,
+            selectedObjects = selectedObjects,
+            gizmo = gizmo,
+            flatteningPlanes = flatteningPlanes,
+            editable = editable,
+            onSelectObject = onSelectObject,
+            onSelectVolume = onSelectVolume,
+            onDoubleTapVolume = onDoubleTapVolume,
+            onDoubleTap = onDoubleTap,
+            selectionMode = selectionMode,
+            onToggleObject = onToggleObject,
+            onAddObjects = onAddObjects,
+            onPlaceObject = onPlaceObject,
+            onOpenObjectMenu = onOpenObjectMenu,
+            onPlaceObjects = onPlaceObjects,
+            onOpenPlateMenu = onOpenPlateMenu,
+            onSelectPlate = onSelectPlate,
+            imexGhosts = imexGhosts,
+            exclusion = exclusion,
+            onImexGhostTap = onImexGhostTap,
+            centerOfMass = centerOfMass,
+            gcodeCenterOfMass = gcodeCenterOfMass,
+            textDrag = textDrag,
+            onTextDragged = onTextDragged,
+            onTextTurned = onTextTurned,
+            measure = measure,
+            onMeasure = onMeasure,
+            brimEars = brimEars,
+            onBrimEars = onBrimEars,
+            meshBoolean = meshBoolean,
+            onMeshBooleanPick = onMeshBooleanPick,
+            moveFrame = moveFrame,
+            assembly = assembly,
+            onAssemblySelection = onAssemblySelection,
+            onPlaceInAssembly = onPlaceInAssembly,
+            onAssemblySection = onAssemblySection,
+            canvasSection = canvasSection,
+            onSectionAim = onSectionAim,
+            selectedVolume = selectedVolume,
+            highlightedVolumes = highlightedVolumes,
+            selectedVolumeSphere = selectedVolumeSphere,
+            groupUniformScale = groupUniformScale,
+            onGroupSphere = onGroupSphere,
+            selectedVolumeScale = selectedVolumeScale,
+            onPaintSection = onPaintSection,
+            onPlaceVolume = onPlaceVolume,
+        )
 
         val touchSlop = LocalViewConfiguration.current.touchSlop
         val doubleTapTimeout = LocalViewConfiguration.current.doubleTapTimeoutMillis
@@ -1659,6 +1379,599 @@ private const val TWIST_SLOP = 15.0 * PI / 180.0
 
 /** How far from a grabber, in touch slops, a finger still takes it: a fingertip is wider than a mouse pointer. */
 private const val GRABBER_TOUCH_SLOPS = 3f
+
+/** The view's settings, the plate and the tools' markers it draws, told to its [controller] as they change. */
+@Composable
+private fun PlateViewSettings(
+    controller: PlateViewController,
+    surface: PlateSurfaceView,
+    inAssembly: Boolean,
+    shownLabels: Map<Int, PlateLabel>,
+    plate: PlateDescription?,
+    layer: PlateLayer?,
+    plateOrigins: List<Point2>,
+    currentPlate: Int,
+    followCurrentPlate: Boolean,
+    plateNames: List<String>,
+    plateImexModes: List<String>,
+    orbitSpeed: Double,
+    freeCamera: Boolean,
+    zoomToFingers: Boolean,
+    graphics: PlateGraphics,
+    options: PlateViewOptions,
+    onPerspectiveChange: (Boolean) -> Unit,
+    camera: PlateViewCamera?,
+    overhangNormalZ: Float?,
+    smoothNormals: Boolean,
+    clearance: PlateClearance?,
+    layerRangeHint: LayerRangeHint?,
+    sidebarHint: SidebarHint?,
+    printsByObject: Boolean,
+    sequentialPrint: ExtruderClearance?,
+    copyClearances: List<CopyClearance>,
+    bedType: String?,
+    calibrationLogo: Boolean,
+    selectionCoordinates: CoordinateSystem,
+    gizmoRunning: Boolean,
+) {
+    LaunchedEffect(orbitSpeed) { controller.orbitSpeed = orbitSpeed }
+    LaunchedEffect(graphics.fxaa) { controller.setFxaa(graphics.fxaa) }
+    LaunchedEffect(options) { controller.setOptions(options) }
+    LaunchedEffect(overhangNormalZ, inAssembly) { controller.setOverhangs(overhangNormalZ.takeUnless { inAssembly }) }
+    LaunchedEffect(clearance, inAssembly) { controller.setClearance(clearance.takeUnless { inAssembly }) }
+    LaunchedEffect(layerRangeHint, inAssembly) { controller.setLayerRangeHint(layerRangeHint.takeUnless { inAssembly }) }
+    LaunchedEffect(sidebarHint) { controller.setSidebarHint(sidebarHint) }
+    SideEffect { controller.printsByObject = printsByObject }
+    // The assembly view's canvas has no plates, so no height limits, and no clearance.
+    LaunchedEffect(sequentialPrint, copyClearances, inAssembly) {
+        controller.setSequentialPrint(sequentialPrint.takeUnless { inAssembly }, copyClearances.takeUnless { inAssembly }.orEmpty())
+    }
+    LaunchedEffect(bedType, calibrationLogo) { controller.setPlateLogo(bedType, calibrationLogo) }
+    LaunchedEffect(selectionCoordinates, gizmoRunning) { controller.setSelectionBox(selectionCoordinates, gizmoRunning) }
+    LaunchedEffect(shownLabels.keys) { controller.setLabelled(shownLabels.keys) }
+    SideEffect { controller.onPerspectiveChange = onPerspectiveChange }
+    DisposableEffect(camera, controller) {
+        camera?.takeRestoredState()?.let(controller::restoreCameraState)
+        camera?.controller = controller
+        onDispose { if (camera?.controller === controller) camera.controller = null }
+    }
+    LaunchedEffect(graphics.fpsCap) { surface.fpsCap = graphics.fpsCap }
+    LaunchedEffect(freeCamera, zoomToFingers) {
+        controller.freeCamera = freeCamera
+        controller.zoomToFingers = zoomToFingers
+    }
+
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> surface.onResume()
+                Lifecycle.Event.ON_PAUSE -> surface.onPause()
+                else -> Unit
+            }
+        }
+        lifecycle.addObserver(observer)
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) surface.onResume()
+        onDispose {
+            lifecycle.removeObserver(observer)
+            surface.onPause()
+        }
+    }
+
+    val colors = OrcaTheme.colors
+    val density = LocalDensity.current.density
+    LaunchedEffect(colors.canvas, colors.isDark, density) {
+        controller.setAppearance(colors.canvas, colors.isDark, density)
+    }
+
+    val bed by produceState<SceneBed?>(null, plate, smoothNormals) {
+        value = plate?.let { description ->
+            withContext(Dispatchers.IO) { runCatching { SceneLoader.loadBed(description, smoothNormals) }.getOrNull() }
+        }
+    }
+    LaunchedEffect(bed) { controller.setBed(bed) }
+    LaunchedEffect(plateOrigins, currentPlate, plateNames, plateImexModes) {
+        controller.setPlates(plateOrigins, currentPlate, followCurrentPlate, plateNames, plateImexModes)
+    }
+    LaunchedEffect(layer) { controller.setLayer(layer) }
+}
+
+/** What the scene shows: the hotend marker, the shells, the wipe tower and the plate's objects, loaded as they change. */
+@Composable
+private fun PlateSceneLoading(
+    controller: PlateViewController,
+    inAssembly: Boolean,
+    plate: PlateDescription?,
+    objects: List<PlateObject>,
+    wipeTower: WipeTower?,
+    filamentColors: List<ColorRgba>,
+    builtWipeTower: ScenePath?,
+    painting: PaintingView?,
+    wireframes: Set<ScenePath>,
+    plateOrigins: List<Point2>,
+    currentPlate: Int,
+    smoothNormals: Boolean,
+    shells: PlateShells?,
+    toolMarker: Vector3?,
+    toolMarkerAxis: Vector3?,
+    imexMarkers: ImexMarkers?,
+    assembly: AssemblyView?,
+) {
+    val color = plate?.filamentColor ?: DEFAULT_FILAMENT_COLOR
+    val meshes = remember { MeshCache(hulls = true) }
+    val shellMeshes = remember { MeshCache(hulls = true) }
+    // Marker::init(): the hotend of the printer, read once for the plate.
+    val hotendPath = plate?.hotendModel
+    val hotend by produceState<MeshData?>(null, hotendPath) {
+        value = hotendPath?.let { path -> withContext(Dispatchers.IO) { runCatching { MeshFiles.read(File(path.value)) }.getOrNull() } }
+    }
+    LaunchedEffect(hotend, toolMarker, imexMarkers, toolMarkerAxis) {
+        controller.setToolMarker(hotend, toolMarker?.let { Vec3(it.x, it.y, it.z) }, imexMarkers, toolMarkerAxis?.let { Vec3(it.x, it.y, it.z) })
+    }
+    LaunchedEffect(shells, color, filamentColors, smoothNormals) {
+        val loaded = withContext(Dispatchers.IO) {
+            shellMeshes.smoothNormals = smoothNormals
+            val objects = shells?.objects.orEmpty().map { it.first }
+            shellMeshes.retain(objects.flatMapTo(HashSet()) { listOf(it.mesh.value) + it.parts.map { part -> part.mesh.value } })
+            shells?.let { runCatching { ShellLoader.load(it, filamentColors, color, shellMeshes) }.getOrNull() }.orEmpty()
+        }
+        controller.setShells(loaded)
+    }
+    // The tower stands on the current plate, where wipe_tower_x and wipe_tower_y of the plate put it.
+    val towerOrigin = plateOrigins.getOrElse(currentPlate) { Point2(0.0, 0.0) }
+    LaunchedEffect(wipeTower, filamentColors, builtWipeTower, towerOrigin, smoothNormals, inAssembly) {
+        // GLCanvas3D::reload_scene(): the assembly view loads no wipe tower.
+        val tower = withContext(Dispatchers.IO) {
+            wipeTower?.takeUnless { inAssembly }?.let { SceneLoader.loadWipeTower(it, filamentColors, builtWipeTower, towerOrigin, smoothNormals) }.orEmpty()
+        }
+        controller.setWipeTower(tower)
+    }
+    val paintedByTool = painting?.takeIf { it.kind != PaintKind.COLOR }?.mesh
+    // GLCanvas3D::toggle_model_objects_visibility() under GLGizmoTextureDisplacement: the object
+    // shows its model parts alone, its modifiers and other volumes hidden.
+    val modelPartsOnly = painting?.takeIf { it.kind == PaintKind.TEXTURE_DISPLACEMENT }?.mesh
+    val hiddenCopies = assembly?.hidden.orEmpty()
+    // GLCanvas3D::reload_scene() for every change of what the scene shows. A reload under way is let
+    // finish rather than dropped for a newer one, as a painting tool's stroke changes the painted
+    // meshes at every touch: the newest change waiting loads next, the ones between are skipped.
+    val sceneInput = rememberUpdatedState(
+        SceneInput(objects, color, filamentColors, wireframes, paintedByTool, modelPartsOnly, smoothNormals, inAssembly, hiddenCopies),
+    )
+    LaunchedEffect(controller) {
+        var trees: Job? = null
+        snapshotFlow { sceneInput.value }.conflate().collect { input ->
+            val loaded = withContext(Dispatchers.IO) { loadSceneObjects(input, meshes) }
+            controller.setObjects(loaded, input.inAssembly, source = input.objects)
+            // The trees a tap finds large meshes' triangles with are built now, not on the tap;
+            // a newer scene's take their place.
+            trees?.cancel()
+            trees = launch(Dispatchers.Default) {
+                loaded.forEach {
+                    ensureActive()
+                    it.mesh.tree
+                }
+            }
+        }
+    }
+}
+
+/** What the scene's reload takes; equal inputs load the same scene. */
+private data class SceneInput(
+    val objects: List<PlateObject>,
+    val color: ColorRgba,
+    val filamentColors: List<ColorRgba>,
+    val wireframes: Set<ScenePath>,
+    val paintedByTool: ScenePath?,
+    val modelPartsOnly: ScenePath?,
+    val smoothNormals: Boolean,
+    val inAssembly: Boolean,
+    val hiddenCopies: Set<PlateInstanceId>,
+)
+
+/** GLCanvas3D::reload_scene(): the volumes of every copy of the plate's objects, with their parts and paint. */
+private fun loadSceneObjects(input: SceneInput, meshes: MeshCache): List<SceneObject> {
+    val objects = input.objects
+    val color = input.color
+    val filamentColors = input.filamentColors
+    val wireframes = input.wireframes
+    val paintedByTool = input.paintedByTool
+    val modelPartsOnly = input.modelPartsOnly
+    val smoothNormals = input.smoothNormals
+    val inAssembly = input.inAssembly
+    val hiddenCopies = input.hiddenCopies
+    meshes.smoothNormals = smoothNormals
+    meshes.retain(
+        objects.flatMapTo(HashSet()) { plateObject ->
+            listOf(plateObject.mesh.value) +
+                plateObject.parts.map { part -> part.mesh.value } +
+                plateObject.paintedMeshes.map { painted -> painted.mesh.value }
+        },
+    )
+    // The scene draws every copy of every object, numbered in the
+    // plate's order, as the app's selection counts them.
+    var index = 0
+    return objects.flatMap { plateObject ->
+        plateObject.instances.flatMapIndexed { instanceIndex, instance ->
+            // The copy itself is picked and moved; its parts carry its
+            // own index, so they are picked and moved with it.
+            val copyIndex = index++
+            // GLVolumeCollection::update_colors_by_extruder(): every
+            // volume is drawn in the colour of the filament it prints
+            // with; a part without one of its own takes its object's.
+            val objectColor = filamentColors.getOrNull(plateObject.extruderNumber - 1) ?: color
+            // GLGizmoPainterBase: a painting tool of another kind than
+            // colour draws the model parts of its object itself, the
+            // facets it has not painted in the neutral colour.
+            val byTool = plateObject.mesh == paintedByTool
+            // GLCanvas3D::reload_scene(): the volumes of the belt purge prism are translucent.
+            val prism = plateObject.settings.beltPurgeTowerObject
+            val copy = runCatching { SceneLoader.loadObject(copyIndex, plateObject, instance, objectColor, meshes) }.getOrNull()
+                ?.let { if (prism) it.asBeltPurgeTower() else it }
+                ?.let { it.withWireframe(instance.inspection.mesh in wireframes) }
+                ?.let { if (byTool) it.paintedByTool(GizmoColors.NEUTRAL) else it }
+            val shownParts = if (plateObject.mesh == modelPartsOnly) plateObject.parts.filter { it.type == VolumeType.PART } else plateObject.parts
+            val parts = shownParts.mapNotNull { part ->
+                val extruder = part.settings.extruderNumber.takeIf { it > 0 } ?: plateObject.extruderNumber
+                val partColor = filamentColors.getOrNull(extruder - 1) ?: color
+                runCatching { SceneLoader.loadPart(copyIndex, part, instance, partColor, meshes) }.getOrNull()
+                    ?.let { if (prism) it.asBeltPurgeTower() else it }
+                    ?.let { it.withWireframe(part.mesh in wireframes) }
+                    ?.let { if (byTool && part.type == VolumeType.PART) it.paintedByTool(GizmoColors.NEUTRAL) else it }
+                    ?.let { part to it }
+            }
+            // The colours the object is painted with, over its surface, or
+            // the paint of the open painting tool of another kind.
+            val painted = plateObject.paintedMeshes.mapNotNull { mesh ->
+                val paint = when (mesh.kind) {
+                    // A colour of its own: the texture tool's preview of a mix no slot has yet.
+                    PaintKind.COLOR -> mesh.color?.let(::parseFilamentColor) ?: filamentColors.getOrNull(mesh.state - 1) ?: color
+                    PaintKind.TEXTURE_DISPLACEMENT -> GizmoColors.TEXTURE_DISPLACEMENT
+                    else -> if (mesh.state == PaintState.BLOCKER) GizmoColors.BLOCKERS else GizmoColors.ENFORCERS
+                }
+                // The paint of a part lies on the part, where it stands in the object.
+                val part = plateObject.parts.getOrNull(mesh.volume - 1)
+                runCatching { SceneLoader.loadPaintedMesh(copyIndex, mesh, instance, paint, meshes, part) }.getOrNull()
+                    ?.let { if (byTool) it.paintedByTool(paint) else it }
+                    ?.let { part to it }
+            }
+            if (!inAssembly) {
+                listOfNotNull(copy) + parts.map { it.second } + painted.map { it.second }
+            } else {
+                // GLCanvas3D::reload_scene() for the assembly view: the
+                // copy's model parts alone, where it stands in the assembly.
+                val placement = AssemblyPlacement(instance, (plateObject as? PlateObject.ImportedModel)?.frame ?: Transform3.IDENTITY)
+                val hidden = PlateInstanceId(plateObject.mesh, instanceIndex) in hiddenCopies
+                // GLVolume::render(): a hidden volume under paint keeps the paint's colours.
+                val faint = hidden && painted.isNotEmpty()
+                listOfNotNull(copy?.let { placement.place(it, hidden = hidden && !faint, faint = faint) }) +
+                    parts.filter { (part, _) -> part.type == VolumeType.PART }.map { (part, volume) -> placement.place(volume, part.placement, hidden = hidden) } +
+                    painted.map { (part, volume) -> placement.place(volume, part?.placement, faint = hidden) }
+            }
+        }
+    }
+}
+
+/** The meshes the open tools show, which the engine writes for them: the texture tool's view, the cut's and the sections'. */
+@Composable
+private fun PlateToolMeshes(
+    controller: PlateViewController,
+    painting: PaintingView?,
+    textureView: TextureView?,
+    cut: CutView?,
+    smoothNormals: Boolean,
+    brimEars: BrimEarsView?,
+    assembly: AssemblyView?,
+    canvasSection: CanvasSectionView?,
+) {
+    // GLGizmoTextureDisplacement's view of its part: the file the engine wrote for it, with its images.
+    val textureViewPath = textureView?.view
+    LaunchedEffect(textureViewPath) {
+        val loaded = withContext(Dispatchers.IO) { textureViewPath?.let { LoadedTextureView.load(it) } }
+        controller.setTextureViewFile(loaded)
+    }
+    // GLGizmoCut3D: the outline and the section of the plane, which the
+    // engine writes for every position of it.
+    LaunchedEffect(cut?.contour, cut?.section) {
+        val contour = cut?.contour
+        val section = cut?.section
+        val loaded = withContext(Dispatchers.IO) {
+            listOf(contour, section).map { path -> path?.let { runCatching { MeshFiles.read(java.io.File(it.value)).cornerPositions() }.getOrNull() } }
+        }
+        controller.setCutMeshes(loaded[0], loaded[1])
+    }
+    // ModelObjectsClipper::render_cut(): the cut the engine made of the assembly view's section.
+    val sectionPath = assembly?.section
+    LaunchedEffect(sectionPath) {
+        val loaded = withContext(Dispatchers.IO) {
+            sectionPath?.let { runCatching { MeshFiles.read(java.io.File(it.value)).cornerPositions() }.getOrNull() }
+        }
+        controller.setAssemblySection(loaded)
+    }
+    // _render_section_view_caps(): the cut faces the engine made of the plate's objects.
+    val canvasCutPath = canvasSection?.cut
+    LaunchedEffect(canvasCutPath) {
+        val loaded = withContext(Dispatchers.IO) {
+            canvasCutPath?.let { runCatching { MeshFiles.read(java.io.File(it.value)).cornerPositions() }.getOrNull() }
+        }
+        controller.setCanvasSectionCut(loaded)
+    }
+    // ObjectClipper::render_cut() of the painting tool's section, or of the brim ears tool's.
+    val paintCutPath = (painting?.section ?: brimEars?.section)?.cut
+    LaunchedEffect(paintCutPath) {
+        val loaded = withContext(Dispatchers.IO) {
+            paintCutPath?.let { runCatching { MeshFiles.read(java.io.File(it.value)).cornerPositions() }.getOrNull() }
+        }
+        controller.setPaintSectionCut(loaded)
+    }
+    // The dovetail's plane, and the pieces shown in the object's place.
+    val dovetailPaths = listOfNotNull(cut?.groovePlane?.value) + cut?.previewParts?.map { it.mesh.value }.orEmpty()
+    LaunchedEffect(dovetailPaths, smoothNormals) {
+        val loaded = withContext(Dispatchers.IO) {
+            dovetailPaths.mapNotNull { path -> runCatching { MeshFiles.read(java.io.File(path), smoothNormals) }.getOrNull()?.let { path to it } }.toMap()
+        }
+        controller.setCutPartMeshes(loaded)
+    }
+    // The shapes of the cut's connectors.
+    val connectorMeshPaths = cut?.connectors?.mapNotNull { it.mesh?.value }?.distinct().orEmpty()
+    LaunchedEffect(connectorMeshPaths, smoothNormals) {
+        val loaded = withContext(Dispatchers.IO) {
+            connectorMeshPaths.mapNotNull { path -> runCatching { MeshFiles.read(java.io.File(path), smoothNormals) }.getOrNull()?.let { path to it } }.toMap()
+        }
+        controller.setCutConnectorMeshes(loaded)
+    }
+}
+
+/** What the view's [controller] draws for the open tools and the selection, and what it calls back, as they are now. */
+@Composable
+private fun PlateControllerBinding(
+    controller: PlateViewController,
+    objects: List<PlateObject>,
+    onMoveWipeTower: (x: Double, y: Double) -> Unit,
+    painting: PaintingView?,
+    onPaint: (rays: List<PaintRay>, starts: Boolean) -> Unit,
+    onPaintEnd: () -> Unit,
+    textureAdjust: TextureAdjustView?,
+    onTextureAdjust: (TextureAdjustTouch) -> Unit,
+    textureView: TextureView?,
+    cut: CutView?,
+    onCutPlane: (plane: Transform3, finished: Boolean) -> Unit,
+    onFlipCutPlane: () -> Unit,
+    onCutConnector: (CutConnectorEvent) -> Unit,
+    onCutPart: (origin: Vector3, direction: Vector3) -> Unit,
+    onCutLine: (CutLineEvent) -> Unit,
+    onPixelSize: (Double) -> Unit,
+    selectedObject: Int?,
+    selectedObjects: Set<Int>,
+    gizmo: PlateGizmo?,
+    flatteningPlanes: List<FlatteningPlane>,
+    editable: Boolean,
+    onSelectObject: (Int?) -> Unit,
+    onSelectVolume: (index: Int, key: String) -> Unit,
+    onDoubleTapVolume: (index: Int, key: String) -> Unit,
+    onDoubleTap: () -> Unit,
+    selectionMode: Boolean,
+    onToggleObject: (Int) -> Unit,
+    onAddObjects: (Set<Int>) -> Unit,
+    onPlaceObject: (index: Int, placement: Transform3, manipulation: Manipulation) -> Unit,
+    onOpenObjectMenu: (index: Int, position: Offset) -> Unit,
+    onPlaceObjects: (placements: List<Pair<Int, Transform3>>, manipulation: Manipulation) -> Unit,
+    onOpenPlateMenu: ((position: Offset, plate: Int?) -> Unit)?,
+    onSelectPlate: ((Int) -> Unit)?,
+    imexGhosts: ImexGhosts?,
+    exclusion: PlateExclusion?,
+    onImexGhostTap: (head: Int) -> Unit,
+    centerOfMass: CenterOfMassView?,
+    gcodeCenterOfMass: GcodeCenterOfMass?,
+    textDrag: TextDragView?,
+    onTextDragged: (Transform3) -> Unit,
+    onTextTurned: (Double) -> Unit,
+    measure: MeasureView?,
+    onMeasure: (MeasureTouch) -> Unit,
+    brimEars: BrimEarsView?,
+    onBrimEars: (BrimEarsTouch) -> Unit,
+    meshBoolean: MeshBooleanView?,
+    onMeshBooleanPick: (String) -> Unit,
+    moveFrame: Transform3?,
+    assembly: AssemblyView?,
+    onAssemblySelection: (Vector3?) -> Unit,
+    onPlaceInAssembly: (index: Int, assemble: Transform3, manipulation: Manipulation) -> Unit,
+    onAssemblySection: (normal: Vector3, offset: Double) -> Unit,
+    canvasSection: CanvasSectionView?,
+    onSectionAim: (normal: Vector3) -> Unit,
+    selectedVolume: String?,
+    highlightedVolumes: Set<String>,
+    selectedVolumeSphere: BoundingSphere?,
+    groupUniformScale: Boolean,
+    onGroupSphere: (BoundingSphere?) -> Unit,
+    selectedVolumeScale: VolumeScaleFrame?,
+    onPaintSection: (normal: Vector3, offset: Double) -> Unit,
+    onPlaceVolume: (index: Int, change: Transform3, manipulation: VolumeManipulation) -> Unit,
+) {
+    // The copy the cut gizmo is open on, numbered as the scene numbers the copies.
+    val cutIndex = cut?.let { open ->
+        var index = 0
+        var found: Int? = null
+        for (plateObject in objects) {
+            for (instance in plateObject.instances.indices) {
+                if (plateObject.mesh == open.mesh && instance == open.instance) found = index
+                index++
+            }
+        }
+        found
+    }
+
+    // The copies the measuring tool measures, numbered as the scene numbers the copies.
+    val measuredIndexes = measure?.let { open ->
+        var index = 0
+        buildSet {
+            for (plateObject in objects) {
+                for (instance in plateObject.instances.indices) {
+                    if (PlateInstanceId(plateObject.mesh, instance) in open.copies) add(index)
+                    index++
+                }
+            }
+        }
+    }.orEmpty()
+
+    // The copy the mesh boolean tool is open on, numbered as the scene numbers the copies.
+    val meshBooleanIndex = meshBoolean?.let { open ->
+        var index = 0
+        var found: Int? = null
+        for (plateObject in objects) {
+            for (instance in plateObject.instances.indices) {
+                if (PlateInstanceId(plateObject.mesh, instance) == open.copy) found = index
+                index++
+            }
+        }
+        found
+    }
+
+    // The copy the brim ears tool is open on, numbered as the scene numbers the copies.
+    val brimEarsIndex = brimEars?.let { open ->
+        var index = 0
+        var found: Int? = null
+        for (plateObject in objects) {
+            for (instance in plateObject.instances.indices) {
+                if (PlateInstanceId(plateObject.mesh, instance) == open.copy) found = index
+                index++
+            }
+        }
+        found
+    }
+
+    // The copies of the current plate the ghosts are of, numbered as the scene numbers the copies.
+    val sceneGhosts = remember(imexGhosts, objects) {
+        imexGhosts?.let { ghosts ->
+            var index = 0
+            val copies = buildSet {
+                for (plateObject in objects) {
+                    for (instance in plateObject.instances.indices) {
+                        if (PlateInstanceId(plateObject.mesh, instance) in ghosts.copies) add(index)
+                        index++
+                    }
+                }
+            }
+            SceneImexGhosts(
+                ghosts.heads.map { head ->
+                    SceneImexGhostHead(head.head, Affine3(head.transform.columns.toDoubleArray()), ghosts.colors[head.head] ?: ColorRgba(0f, 0f, 0f, 0.55f))
+                },
+                copies,
+            )
+        }
+    }
+
+    // The copies the center of mass markers weigh, numbered as the scene numbers the copies:
+    // the object's own mesh, which stands at the copy's transformation, and its model parts.
+    val sceneMasses = remember(centerOfMass, objects) {
+        centerOfMass?.let { view ->
+            var index = 0
+            objects.flatMap { plateObject ->
+                val parts = plateObject.parts.filter { it.type == VolumeType.PART }.map { it.mesh.value }
+                plateObject.instances.mapIndexedNotNull { instanceIndex, instance ->
+                    val copyIndex = index++
+                    view.objects[plateObject.mesh]?.let { mass ->
+                        val own = instance.inspection.mesh.value
+                        SceneCopyMass(copyIndex, own, setOf(own) + parts, mass, view.plates[PlateInstanceId(plateObject.mesh, instanceIndex)])
+                    }
+                }
+            }
+        }
+    }
+
+    val haptics = LocalHapticFeedback.current
+    SideEffect {
+        controller.setCenterOfMass(sceneMasses, gcodeCenterOfMass)
+        controller.setImexGhosts(sceneGhosts)
+        controller.setExclusion(exclusion)
+        controller.onImexGhostTap = onImexGhostTap
+        controller.onSelectObject = onSelectObject
+        controller.onSelectVolume = onSelectVolume
+        controller.onDoubleTapVolume = onDoubleTapVolume
+        controller.onDoubleTap = onDoubleTap
+        controller.selectionMode = selectionMode
+        controller.onToggleObject = onToggleObject
+        controller.onAddObjects = onAddObjects
+        controller.onSelectPlate = onSelectPlate
+        controller.onPlaceObject = onPlaceObject
+        controller.onPlaceObjects = onPlaceObjects
+        controller.onMoveWipeTower = onMoveWipeTower
+        controller.onPaint = { rays, starts ->
+            onPaint(
+                rays.map { ray ->
+                    val direction = ray.b - ray.a
+                    PaintRay(Vector3(ray.a.x, ray.a.y, ray.a.z), Vector3(direction.x, direction.y, direction.z))
+                },
+                starts,
+            )
+        }
+        controller.onPaintEnd = onPaintEnd
+        controller.onTextureAdjust = onTextureAdjust
+        controller.setTextureAdjust(textureAdjust)
+        controller.setTextureView(textureView)
+        controller.onCutPlane = { plane, finished -> onCutPlane(Transform3(plane.elements().toList()), finished) }
+        controller.onFlipCutPlane = onFlipCutPlane
+        controller.onCutConnector = onCutConnector
+        controller.onCutPart = { ray ->
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            val direction = ray.b - ray.a
+            onCutPart(Vector3(ray.a.x, ray.a.y, ray.a.z), Vector3(direction.x, direction.y, direction.z))
+        }
+        controller.onCutLine = onCutLine
+        controller.onTextDragged = { volume -> onTextDragged(Transform3(volume.elements().toList())) }
+        controller.onTextTurned = onTextTurned
+        controller.setTextDrag(textDrag)
+        controller.onMeasure = onMeasure
+        controller.setMeasure(measure, measuredIndexes)
+        controller.onBrimEars = { touch ->
+            if (touch is BrimEarsTouch.Delete) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            onBrimEars(touch)
+        }
+        controller.setBrimEars(brimEars, brimEarsIndex)
+        controller.onMeshBooleanPick = onMeshBooleanPick
+        controller.setMeshBoolean(meshBoolean, meshBooleanIndex)
+        controller.setMoveFrame(moveFrame)
+        controller.onPixelSize = onPixelSize
+        controller.setCut(cut, cutIndex)
+        controller.setPainting(painting != null)
+        controller.setPaintCursor(painting?.cursor)
+        controller.setVerticalOnly(painting?.verticalOnly == true)
+        controller.setHorizontalOnly(painting?.horizontalOnly == true)
+        // GLGizmoFdmSupports::on_opening() turns the slope on; the painting's
+        // highlight angle sets it (-cos of m_highlight_by_angle_threshold_deg).
+        controller.setSlope(painting?.takeIf { it.kind == PaintKind.SUPPORTS }?.let { -cos(Math.toRadians(it.overhangAngle)).toFloat() })
+        controller.onOpenObjectMenu = { index, x, y ->
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            onOpenObjectMenu(index, Offset(x, y))
+        }
+        controller.onOpenPlateMenu = onOpenPlateMenu?.let { open ->
+            { x, y, plate ->
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                open(Offset(x, y), plate)
+            }
+        }
+        controller.onAssemblySelection = onAssemblySelection
+        controller.onPlaceInAssembly = onPlaceInAssembly
+        controller.onPlaceVolume = onPlaceVolume
+        controller.onAssemblySection = onAssemblySection
+        controller.onSectionAim = onSectionAim
+        controller.setAssembly(assembly)
+        controller.setCanvasSection(canvasSection)
+        controller.setSelection(selectedObject)
+        controller.setSelected(selectedObjects)
+        controller.setGizmo(gizmo)
+        controller.setFlatteningPlanes(flatteningPlanes)
+        controller.setEditable(editable)
+        controller.setSelectedVolume(selectedVolume)
+        controller.setHighlightedVolumes(highlightedVolumes)
+        controller.volumeSphere = selectedVolumeSphere
+        controller.groupUniformScale = groupUniformScale
+        controller.onGroupSphere = onGroupSphere
+        controller.volumeScale = selectedVolumeScale
+        controller.onPaintSection = onPaintSection
+        controller.setPaintSection(painting?.section ?: brimEars?.section)
+        controller.settleVolume(editable, objects)
+    }
+}
 
 /**
  * The camera and scene on the main thread. Every change recomputes the frame
